@@ -1,0 +1,30 @@
+# Routinebound Developer Toolkit — 0.1
+Issue #25. Open the public development build with ?debug=1; use F2 or DEV on mobile. Normal and debug saves use separate localStorage keys. Clone normal only with explicit confirmation; no changes go back to normal. Debug code is not an anticheat boundary; exclude from future release build.
+## Command examples
+```
+help
+money.set 999000000000000
+money.add 1000
+skill.set coding 100
+skill.set judo 100
+skill.set social 100
+skill.maxall
+needs.set health 10
+needs.restore
+time.advance 7d
+time.speed 20
+time.pause
+player.teleport gym
+event.resolve reject
+world.validate
+snapshot.save before
+snapshot.load before
+debug.undo
+scenario.list
+scenario.load rich
+```
+Money currently uses whole euros; signed integer debug balance capped at +/-1e15, no cent precision. Skill edits retain historical memory and reset inactivity. Time advances normally and stops on events. Speed changes apply when resuming auto mode. Teleport bypasses time explicitly. Undo and named snapshots are in-session only; undo restores previous debug command state, including elapsed gameplay since that command. Debug saves persist. Cloning normal replaces the current debug state only; snapshots from earlier in the session remain available. Inspector supports existing variables only: charisma, property purchases, inventory and NPC editing must wait for their systems. 
+## Browser API
+`RoutineboundDebug.execute('money.set 1000000')`, `getState()`, `listCommands()`, `validate()`, `report()`, `inspector()`. Snapshots are cloned; no arbitrary property paths or eval. Commands validate before commit. Report includes game/toolkit/world versions, seed, current state, last 100 command results and validation. Export via the UI. Reports reproduce the final state; the command history alone cannot replay intervening ordinary gameplay.
+## Headless
+Import `runScenario(commands, startState)` from web/debug/core.mjs; deterministic from same fixture, stops on failed command, returns results and final state. Tests via npm test. Future: report import and full gameplay trace, persistent snapshots, condition breakpoints, entity inspectors, release bundle exclusion, browser E2E and richer validation.

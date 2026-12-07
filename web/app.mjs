@@ -1,11 +1,13 @@
 import {world} from './world.mjs';
 import {initial,activities,step,advance,move,decide,load,dayNames,dayIndex,plannedAt,defaultWeek} from './engine.mjs';
-let s=initial(),timer=null,editDay=dayIndex(0),saveWarning='';
-try{const raw=localStorage.getItem('routinebound-v1');if(raw)s=load(raw);editDay=dayIndex(s.hour)}catch{saveWarning='No se pudo cargar la partida anterior. No se sobrescribirá hasta que avances o guardes una rutina.'}
+const debugMode=new URLSearchParams(location.search).get('debug')==='1';
+const saveKey=debugMode?'routinebound-debug-v1':'routinebound-v1';
+let s=initial(),timer=null,editDay=dayIndex(0),saveWarning='',speed=1,refreshDebug=()=>{};
+try{const raw=localStorage.getItem(saveKey);if(raw)s=load(raw);editDay=dayIndex(s.hour)}catch{saveWarning='No se pudo cargar la partida anterior. No se sobrescribirá hasta que avances o guardes una rutina.'}
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{let n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n};
 function btn(text,fn,disabled=false){let b=el('button',text);b.disabled=disabled;b.onclick=fn;return b}
-function save(){try{localStorage.setItem('routinebound-v1',JSON.stringify(s));saveWarning=''}catch{saveWarning='No se pudo guardar localmente.'}}
+function save(){try{localStorage.setItem(saveKey,JSON.stringify(s));saveWarning=''}catch{saveWarning='No se pudo guardar localmente.'}}
 function pause(){if(timer){clearInterval(timer);timer=null}$('auto').textContent='Automático'}
 function run(fn,manual=true){if(manual)pause();s=fn(s);save();render()}
 function render(){
@@ -23,9 +25,12 @@ function render(){
  $('log').replaceChildren(...s.log.map(t=>el('div',t,'log')));$('contacts').replaceChildren(...world.npcs.filter(n=>n.id!=='p').map(n=>el('p',n.name+' · '+n.age+' años · '+n.job)));
  $('event').replaceChildren();if(s.event){pause();let e=el('div',s.event==='project'?'Sara propone un proyecto. ¿Invertir 10 €?':'Sesión especial de judo. ¿Invertir 10 €?','event');e.append(document.createElement('br'),btn('Aceptar',()=>run(x=>decide(x,true)),s.money<10),btn('Rechazar',()=>run(x=>decide(x,false))));$('event').append(e)}
  $('hour').disabled=$('day').disabled=$('week').disabled=$('auto').disabled=!!s.event;
+ refreshDebug();
 }
 $('hour').onclick=()=>run(x=>advance(x,1));$('day').onclick=()=>run(x=>advance(x,24));$('week').onclick=()=>run(x=>advance(x,168));
-$('auto').onclick=()=>{if(timer)pause();else{timer=setInterval(()=>run(x=>advance(x,1),false),600);$('auto').textContent='Pausar'}};
+$('auto').onclick=()=>{if(timer)pause();else{timer=setInterval(()=>run(x=>advance(x,1),false),Math.max(16,600/speed));$('auto').textContent='Pausar'}};
 $('copydays').onclick=()=>{pause();if(confirm('¿Copiar este día a los cinco días laborables?')){const r=[...s.week[editDay]];for(let i=0;i<5;i++)s.week[i]=[...r];save();render()}};
 $('defaultdays').onclick=()=>{pause();if(confirm('¿Restaurar las rutinas semanales predeterminadas?')){s.week=defaultWeek();save();render()}};
 $('reset').onclick=()=>{pause();if(confirm('¿Reiniciar partida?')){editDay=dayIndex(0);run(()=>initial())}};render();
+
+if(debugMode){const {mountDebug}=await import('./debug/ui.mjs');refreshDebug=mountDebug({getState:()=>s,commit:next=>{pause();s=next;save();render()},pause,setSpeed:n=>{speed=n},loadNormal:()=>{const raw=localStorage.getItem('routinebound-v1');if(!raw)throw Error('No hay partida normal guardada');const next=load(raw);s=next;save();render()}});document.body.classList.add('debug-mode');}

@@ -3,3 +3,6 @@ Simulador vital incremental de futuro cercano ficticio. El mundo cambia; tú dec
 
 Node 22+: `npm start` y abrir http://localhost:8080. `npm test` ejecuta pruebas sin dependencias.
 [Diseño](docs/DESIGN.md). Publicación: Settings > Pages > GitHub Actions, workflow Publish prototype. El prototipo no contiene aún la economía ni política completas. Licencia pendiente.
+
+## Desarrollo
+Abre la aplicación con `?debug=1` y pulsa F2 o DEV. [Manual de depuración](docs/DEBUG.md). El guardado de pruebas está separado.
