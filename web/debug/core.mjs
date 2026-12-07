@@ -3,7 +3,7 @@ import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.6';
+export const gameVersion='0.2.7';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;

@@ -80,3 +80,20 @@ test('fractional activity prices, one-cent boundaries and large deltas remain ex
   assert.equal(validMoney(parseEuros('9007199254740991.99')),true);
   assert.throws(()=>parseEuros('9007199254740992.00'),{code:'MONEY_OVERFLOW'});
 });
+
+test('v2 migration preserves schedule and euros, adding default module configuration once',()=>{
+ const s=initial(),{moneyCents,modules,...old}=s;
+ const legacy={...old,version:2,money:3517};
+ const result=load(JSON.stringify(legacy));
+ assert.equal(result.version,4);assert.equal(result.moneyCents,'351700');
+ assert.deepEqual(result.week,s.week);assert.deepEqual(result.modules,s.modules);
+ assert.deepEqual(load(JSON.stringify(result)),result);
+});
+test('planner and settlement agree at exact meal affordability boundary',()=>{
+ for(const [moneyCents,actual,after] of [['299','rest','299'],['300','eat','0'],['301','eat','1']]){
+  const s={...initial(),moneyCents,place:'home',satiety:10};
+  const r=executeCommand(s,{type:'activity',id:'eat'});
+  assert.equal(r.ok,true);assert.equal(r.state.last.actual,actual);assert.equal(r.state.moneyCents,after);
+  assert.equal(r.trace[0].delta.moneyCents,actual==='eat'?'-300':'0');
+ }
+});

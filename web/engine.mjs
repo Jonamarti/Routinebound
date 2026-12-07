@@ -2,9 +2,11 @@ import {world} from './world.mjs';
 import {moduleConfig,validateModules,enabled} from './domain/modules.mjs';
 import {skillKeys as keys,updateLearning} from './domain/learning.mjs';
 import {discoverEvent,resolveEvent,eventIds} from './domain/events.mjs';
-import {initialNeeds,validNeeds,learningQuality,advanceNeeds,prioritizeCare} from './domain/needs.mjs';
+import {initialNeeds,validNeeds,learningQuality,advanceNeeds} from './domain/needs.mjs';
 import {economyRules,validMoney,canAfford,settleHour,migrateLegacyEuros,formatEuros} from './domain/economy.mjs';
 export {learn,decay} from './domain/learning.mjs';
+import {dayNames,dayIndex,defaultWeek,plannedAt,validRoutine as checkRoutine,validWeek as checkWeek,planAction} from './domain/routines.mjs';
+export {dayNames,dayIndex,defaultWeek,plannedAt};
 export const activities={
  sleep:{label:'Dormir',place:'home',energy:10,stress:-3},
  eat:{label:'Comer',place:'home',energy:2,satiety:48,hydration:36,costCents:economyRules.mealCost},
@@ -17,18 +19,10 @@ export const activities={
  social:{label:'Pasear y socializar',place:'park',energy:-2,stress:-5,skill:'social'},
  rest:{label:'Descansar',place:null,energy:3,stress:-4}
 };
-const days=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
-export const dayNames=days;
-export const dayIndex=hour=>(Math.floor(hour/24)+1)%7; // 1 Jan 2030 is Tuesday
-const weekday=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','work','work','work','work','work','work','travel','study','study','travel','train','travel','eat','sleep'];
-const weekend=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','water','travel','eat','rest','rest','travel','train','travel','eat','rest','sleep'];
-export function defaultWeek(){return Array.from({length:7},(_,d)=>[...(d<5?weekday:weekend)])}
 export function initial(profile='full'){return {version:4,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',moneyCents:economyRules.initialBalance,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
-export function validRoutine(r){return Array.isArray(r)&&r.length===24&&r.every(a=>Object.hasOwn(activities,a))}
-export function validWeek(w){return Array.isArray(w)&&w.length===7&&w.every(validRoutine)}
-export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
+export function validRoutine(r){return checkRoutine(r,activities)}
+export function validWeek(w){return checkWeek(w,activities)}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60)}
-function nextDestination(s){for(let h=1;h<=24;h++){const a=activities[plannedAt(s,s.hour+h)];if(a.place)return a.place}return s.place}
 function tick(s,id,planned=id,detail=''){
  const a=activities[id];
  const quality=learningQuality(s);
@@ -44,16 +38,16 @@ function tick(s,id,planned=id,detail=''){
 function travelTo(s,id,planned){if(s.place===id)return tick(s,'rest',planned,'Ya estás en el destino.');s.place=id;note(s,'Desplazamiento: '+world.places.find(p=>p.id===id).name);return tick(s,'travel',planned,'Llegada a '+world.places.find(p=>p.id===id).name)}
 export function move(state,id){if(state.event||state.place===id||!world.places.some(p=>p.id===id))return state;return travelTo(structuredClone(state),id,'travel')}
 export function step(state,action=plannedAt(state)){
- if(state.event)return state;if(!Object.hasOwn(activities,action))throw Error('activity');
- let s=structuredClone(state),id=action;
- if(action==='travel')return travelTo(s,nextDestination(s),action);
- // Critical thirst and fatigue override demanding tasks; hunger prompts care at home.
- id=prioritizeCare(s,id,activities[id].energy,canAfford(s.moneyCents,activities.eat.costCents));
- let a=activities[id];
- if(!canAfford(s.moneyCents,a.costCents??'0')){note(s,'No tienes dinero suficiente para comer.');return tick(s,'rest',action,'Comida no asequible.')}
- if(a.place&&s.place!==a.place)return travelTo(s,a.place,action);
- if(id!==action)note(s,'Necesidad urgente: '+a.label+' sustituye a '+activities[action].label);
- return tick(s,id,action,id===action?'':'Cuidado prioritario');
+ const plan=planAction(state,action,activities,cost=>canAfford(state.moneyCents,cost));
+ if(plan.kind==='blocked')return state;
+ const s=structuredClone(state);
+ if(plan.kind==='travel')return travelTo(s,plan.destination,plan.planned);
+ if(plan.reason==='unaffordable'){
+  note(s,'No tienes dinero suficiente para comer.');
+  return tick(s,plan.actual,plan.planned,'Comida no asequible.');
+ }
+ if(plan.reason==='urgent_care')note(s,'Necesidad urgente: '+activities[plan.actual].label+' sustituye a '+activities[plan.planned].label);
+ return tick(s,plan.actual,plan.planned,plan.reason==='urgent_care'?'Cuidado prioritario':'');
 }
 export function advance(state,hours){if(!Number.isInteger(hours)||hours<0||hours>87600)throw Error('hours');let s=state;for(let i=0;i<hours&&!s.event;i++)s=step(s);return s}
 export function decide(state,accept){return enabled(state,'events')?resolveEvent(state,accept,note):state}
