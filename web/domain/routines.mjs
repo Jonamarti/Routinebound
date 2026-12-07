@@ -21,13 +21,13 @@ export function nextDestination(s,catalog){
 // A decision is not a reservation or settlement; the engine executes exactly
 // one outcome against the same state and the application verifies the delta.
 // Current priority/fallback semantics intentionally match prototype 0.2.5.
-export function planAction(s,action,catalog,canPay){
+export function planAction(s,action,catalog,canPay,canEat=()=>canPay(catalog.eat.costCents)){
  if(s.event)return {kind:'blocked',reason:'event_pending',planned:action};
  if(!Object.hasOwn(catalog,action))throw Error('activity');
  if(action==='travel')return {kind:'travel',reason:'explicit_travel',planned:action,destination:nextDestination(s,catalog)};
- const id=prioritizeCare(s,action,catalog[action].energy,canPay(catalog.eat.costCents));
+ const id=prioritizeCare(s,action,catalog[action].energy,canEat());
  const a=catalog[id];
- if(!canPay(a.costCents??'0'))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
+ if(id==='eat'?!canEat():!canPay(a.costCents??'0'))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
  if(a.place&&s.place!==a.place)return {kind:'travel',reason:'required_place',planned:action,destination:a.place};
  return {kind:'activity',reason:id===action?'scheduled':'urgent_care',planned:action,actual:id};
 }

@@ -43,3 +43,6 @@ Each ordinary action trace includes `moneyLedger` (ordered entries with `reason`
 
 ## Domestic economy laboratory (#24 B)
 `scenario.load domestic` creates an isolated fresh basic-profile fixture; `domestic.inspect`, `domestic.buy rice 4` (at work), `domestic.store rice 4` (at home). Use ordinary movement or `player.teleport` only as explicit debug setup. Each successful purchase/storage takes an hour; exact cash and inventory receipts are in the action trace. Other scenarios and migrated saves have `domestic:null`; commands reject when disabled. This is a laboratory, not complete player-facing food gameplay.
+
+## Cooking and real food (#24 C)
+In the domestic scenario, buy and store rice and vegetables first, then `domestic.cook rice-vegetables 4` and `domestic.eat`. Each operation takes one hour, only purchases debit the food price. Inspect prepared meals and cooked/eaten counters using `domestic.inspect`; ordinary routine eating also consumes real prepared meals in this scenario. Empty pantry does not create food. Save v6 migrates prior lab stocks. Standard menu automation is not yet available.

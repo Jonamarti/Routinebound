@@ -1,4 +1,4 @@
-import {domesticActions} from './domain/domestic.mjs';
+import {domesticActions,hasPreparedMeal} from './domain/domestic.mjs';
 import {world} from './world.mjs';
 import {initial,activities,load,dayNames,dayIndex,plannedAt} from './engine.mjs';
 import {executeCommand,createTraceBuffer} from './application/commands.mjs';
@@ -60,7 +60,7 @@ function renderView(){
  }else if(activeView==='world'){
  let map=el('div','','map');for(const p of world.places){let b=btn(p.icon+' '+p.name,()=>run({type:'move',id:p.id}),!!s.event);b.id='place-'+p.id;b.style.left=p.x+'%';b.style.top=p.y+'%';if(p.id===s.place)b.className='current';map.append(b)}$('map').replaceChildren(map);
  let loc=world.places.find(p=>p.id===s.place);$('location').replaceChildren(el('p',loc.description));if(loc.rooms){let r=el('div','','rooms');for(const name of loc.rooms)r.append(el('span',name));$('location').append(r)}
- $('actions').replaceChildren();for(const [id,a] of Object.entries(activities))if(id!=='travel'&&(!a.place||a.place===s.place)){const b=btn(a.label+(a.costCents?' · '+formatEuros(a.costCents)+' €':''),()=>run({type:'activity',id}),!!s.event||!canAfford(s.moneyCents,a.costCents??'0'));b.id='action-'+id;$('actions').append(b)}
+ $('actions').replaceChildren();for(const [id,a] of Object.entries(activities))if(id!=='travel'&&(!a.place||a.place===s.place)){const realMeal=id==='eat'&&s.domestic!==null;const b=btn(a.label+(realMeal?' · ración preparada':a.costCents?' · '+formatEuros(a.costCents)+' €':''),()=>run({type:'activity',id}),!!s.event||(realMeal?!hasPreparedMeal(s.domestic,s.hour):!canAfford(s.moneyCents,a.costCents??'0')));b.id='action-'+id;$('actions').append(b)}
 
  }else if(activeView==='routine'){
  const today=dayIndex(s.hour), slots=s.week[today], blocks=[];
@@ -71,7 +71,7 @@ function renderView(){
  $('days').replaceChildren();dayNames.forEach((name,i)=>{let b=btn(name,()=>{pause();editDay=i;render()});b.id='routine-day-'+i;b.setAttribute('aria-pressed',String(i===editDay));if(i===editDay)b.className='selected';$('days').append(b)});
  $('routine').replaceChildren();s.week[editDay].forEach((a,i)=>{let r=el('label',String(i).padStart(2,'0')+':00','row'),sel=document.createElement('select');if(editDay===dayIndex(s.hour)&&i===s.hour%24)r.classList.add('current-slot');for(const [id,v] of Object.entries(activities)){let o=el('option',v.label);o.value=id;sel.append(o)}sel.id='routine-slot-'+i;sel.value=a;sel.onfocus=pause;sel.onchange=()=>run({type:'routine.set',day:editDay,hour:i,id:sel.value});r.append(sel);$('routine').append(r)});
  }else if(activeView==='contacts')renderContacts();
- else if(activeView==='economy')$('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(s.moneyCents)+' €'),el('p','Ingreso por hora de trabajo: '+formatEuros(activities.work.incomeCents)+' €'),el('p','Comida: '+formatEuros(activities.eat.costCents)+' € · Gastos diarios de vivienda y servicios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p','Inventario y presupuesto detallado: pendientes.'));
+ else if(activeView==='economy')$('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(s.moneyCents)+' €'),el('p','Ingreso por hora de trabajo: '+formatEuros(activities.work.incomeCents)+' €'),el('p',(s.domestic!==null?'Comida de la despensa (laboratorio)':'Comida: '+formatEuros(activities.eat.costCents)+' €')+' · Gastos diarios de vivienda y servicios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p','Inventario y presupuesto detallado: pendientes.'));
  else if(activeView==='journal')$('log').replaceChildren(...s.log.map(t=>el('div',t,'log')));
  const target=focused&&$(focused);if(target&&target!==document.activeElement&&!target.disabled&&$('view-'+activeView).contains(target))target.focus({preventScroll:true});
 }

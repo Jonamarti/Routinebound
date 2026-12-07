@@ -44,3 +44,6 @@ Pure lot primitives and conservation tests, no live game/save changes. See [inve
 
 ## Domestic inventory cut B (#24)
 Save v5, dormant domestic domain by default, isolated scenario with explicit stock and conservation; purchase/store use same transactional hour and money ledger, trace includes inventoryLedger. See INVENTORY.md. Gate requires domestic and domestic-commands suites and at least 100 tests. No normal food behavior changed. Next recipes and consumption.
+
+## Domestic cut C (0.2.8, #24)
+Save v6, explicit recipe transformation and real meal consumption in lab only, same single hour and settlement path. Planner has read-only food feasibility query, trace reconciles implicit and explicit consumption. See INVENTORY.md. Gate ≥121 tests; next #55 standard weekly provisioning/menu and normal activation after QA.

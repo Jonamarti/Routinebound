@@ -7,9 +7,9 @@ import {availableQuantity} from '../web/domain/inventory.mjs';
 import {runScenario} from '../web/debug/core.mjs';
 const lab=(hour=0,place='work',moneyCents='45000')=>({...initial('basic'),hour,place,moneyCents,domestic:initializeDomestic(hour)});
 const buy=(s,quantity=4,product='rice')=>executeCommand(s,{type:'domestic.buy',product,quantity});
-test('v4 migrates to dormant v5 and legacy meals unchanged',()=>{
+test('v4 migrates to dormant v6 and legacy meals unchanged',()=>{
  const s=initial(),{domestic,...old}=s;
- const t=load(JSON.stringify({...old,version:4}));assert.deepEqual(t,s);assert.equal(t.version,5);
+ const t=load(JSON.stringify({...old,version:4}));assert.deepEqual(t,s);assert.equal(t.version,6);
  assert.equal(step(t,'eat').moneyCents,'44700');assert.equal(buy(t).code,'DOMESTIC_DISABLED');
  assert.throws(()=>load(JSON.stringify({...old,version:5})));
  assert.throws(()=>load(JSON.stringify({...s,version:4})));

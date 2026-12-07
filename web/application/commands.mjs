@@ -6,7 +6,7 @@ import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenc
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
 export function assertState(s){
- requireValue(s&&s.version===5,'STATE_VERSION');
+ requireValue(s&&s.version===6,'STATE_VERSION');
  requireValue(s.seed===world.seed,'STATE_SEED');
  requireValue(validMoney(s.moneyCents),'STATE_MONEY');
  requireValue(Number.isSafeInteger(s.hour)&&s.hour>=0&&s.hour<=100_000_000,'STATE_CLOCK');
@@ -20,7 +20,9 @@ export function createTraceBuffer(limit=200){
  const items=[];return Object.freeze({append(records){for(const r of records){items.push(structuredClone(r));if(items.length>limit)items.shift()}},read(){return structuredClone(items)},clear(){items.length=0}});
 }
 function trace(before,after,command,target,code,domesticCommand=null){
- const plan=domesticCommand?planDomestic(before.domestic,domesticCommand,before.hour,before.place):null;
+ const implicitMeal=after.hour>before.hour&&before.domestic!==null&&after.last?.actual==='eat';
+ const action=domesticCommand??(implicitMeal?{type:'domestic.eat'}:null);
+ const plan=action?planDomestic(before.domestic,action,before.hour,before.place):null;
  const elapsed=after.hour>before.hour;
  const expectedDomestic=elapsed&&before.domestic!==null?advanceDomestic(plan?plan.domestic:before.domestic,after.hour):null;
  requireValue(JSON.stringify(after.domestic)===JSON.stringify(expectedDomestic?expectedDomestic.domestic:before.domestic),'INVENTORY_CONSERVATION');
@@ -72,10 +74,12 @@ export function executeCommand(state,command,{traceLimit=200}={}){
     const before=next;next=check(decide(next,command.accept));requireValue(next.event===null&&next.hour===before.hour,'EVENT_CONTRACT');push(trace(before,next,command.type,command.accept?'accept':'reject','OK'));break;
    }
    case 'domestic.buy':
-   case 'domestic.store': {
+   case 'domestic.store':
+   case 'domestic.cook':
+   case 'domestic.eat': {
     requireValue(!next.event,'EVENT_PENDING');attemptedHour=next.hour;const before=next;
     next=check(executeDomesticHour(before,command));requireValue(next.hour===before.hour+1,'TIME_CONSERVATION');
-    push(trace(before,next,command.type,command.product,'OK',command));break;
+    push(trace(before,next,command.type,command.recipe??command.product??'meal','OK',command));break;
    }
    case 'routine.set':
     requireValue(validIndex(command.day,7)&&validIndex(command.hour,24),'INVALID_SLOT');requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
