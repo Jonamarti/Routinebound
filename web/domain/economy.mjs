@@ -79,7 +79,7 @@ export function settleHour(balance,id,activity,hourAfter){
   requireMoney(canAfford(balance,cost),'INSUFFICIENT_FUNDS');
   const movements=[];
   if(income!=='0')movements.push({reason:'activity.income',target:id,deltaCents:income,requiresFunds:false});
-  if(cost!=='0')movements.push({reason:'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
+  if(cost!=='0')movements.push({reason:id==='domestic.buy'?'inventory.purchase':'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
   if(hourAfter%24===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});
   return settle(balance,movements);
 }

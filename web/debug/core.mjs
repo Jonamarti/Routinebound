@@ -1,3 +1,4 @@
+import {initializeDomestic} from '../domain/domestic.mjs';
 import {initial} from '../engine.mjs';
 import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
@@ -28,6 +29,7 @@ function debugMoney(raw){const cents=parseEuros(raw);requireValue(BigInt(cents)>
 function restoreNeeds(s){Object.assign(s,restoredNeeds())}
 const scenarios=new Map([
  ['reference',()=>initial()],
+ ['domestic',()=>{const s=initial('basic');s.domestic=initializeDomestic(s.hour);return s}],
  ['rich',()=>{const s=initial();setMoney(s,parseEuros('999000000000000'));return s}],
  ['expert',()=>{const s=initial();for(const k of Object.keys(s.skills))setSkill(s,k,100);return s}],
  ['survival',()=>{const s=initial();s.moneyCents='0';s.energy=8;s.satiety=4;s.hydration=5;s.hygiene=15;s.health=20;s.stress=90;return s}]
@@ -43,6 +45,9 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['profile.set',edit('profile.set <full|learning|basic>',1,(s,[name])=>configure(s,moduleConfig(name)))],
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
+ ['domestic.inspect',read('Inventario doméstico de laboratorio',0,s=>s.domestic)],
+ ['domestic.buy',edit('domestic.buy <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.buy',product,quantity:number(n,1,100,true)}))],
+ ['domestic.store',edit('domestic.store <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.store',product,quantity:number(n,1,100,true)}))],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,debugMoney(n));return s})],
  ['money.add',edit('money.add <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,checkedAdd(s.moneyCents,debugMoney(n)));return s})],
@@ -61,7 +66,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['snapshot.load',edit('snapshot.load <nombre>',1,(_,[name])=>{requireValue(snapshots.has(name),'Snapshot no encontrado');return clone(snapshots.get(name))})],
  ['debug.undo',{help:'Deshacer la última modificación de depuración',argc:0,kind:'undo'}],
  ['scenario.list',read('Listar escenarios de prueba',0,()=>[...scenarios.keys()])],
- ['scenario.load',edit('scenario.load <reference|rich|expert|survival>',1,(_,[name])=>{requireValue(scenarios.has(name),'Escenario desconocido');return scenarios.get(name)()})]
+ ['scenario.load',edit('scenario.load <reference|rich|expert|survival|domestic>',1,(_,[name])=>{requireValue(scenarios.has(name),'Escenario desconocido');return scenarios.get(name)()})]
  ]);
  function listCommands(){return [...commands].map(([name,v])=>({name,help:v.help,kind:v.kind}))}
  function getSnapshot(){return clone(getState())}
@@ -89,7 +94,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
    }
    const entry={command:line,hour:before.hour,ok:true,result};
    // Do not store repeated full-state read results in history.
-   record({...entry,result:['state.get','trace.list'].includes(name)?'snapshot read':result});return clone(entry);
+   record({...entry,result:['state.get','trace.list','domestic.inspect'].includes(name)?'snapshot read':result});return clone(entry);
   }catch(e){const entry={command:typeof line==='string'?line.slice(0,256):'(invalid)',hour:before?.hour??null,ok:false,error:String(e.message||e)};record(entry);return entry}
  }
  function report(){return {toolkitVersion,gameVersion,worldVersion:world.version,seed:world.seed,state:getSnapshot(),history:clone(history),trace:clone(getTrace()),snapshots:[...snapshots.keys()],validation:(()=>{try{validate(getSnapshot());return {ok:true}}catch(e){return {ok:false,error:e.message}}})()}}

@@ -1,3 +1,4 @@
+import {advanceDomestic,validateDomestic,domesticActions,planDomestic} from './domain/domestic.mjs';
 import {world} from './world.mjs';
 import {moduleConfig,validateModules,enabled} from './domain/modules.mjs';
 import {skillKeys as keys,updateLearning} from './domain/learning.mjs';
@@ -19,18 +20,18 @@ export const activities={
  social:{label:'Pasear y socializar',place:'park',energy:-2,stress:-5,skill:'social'},
  rest:{label:'Descansar',place:null,energy:3,stress:-4}
 };
-export function initial(profile='full'){return {version:4,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',moneyCents:economyRules.initialBalance,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
+export function initial(profile='full'){return {version:5,domestic:null,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',moneyCents:economyRules.initialBalance,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
 export function validRoutine(r){return checkRoutine(r,activities)}
 export function validWeek(w){return checkWeek(w,activities)}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60)}
-function tick(s,id,planned=id,detail=''){
- const a=activities[id];
+function tick(s,id,planned=id,detail='',activity=activities[id]){
+ const a=activity;
  const quality=learningQuality(s);
  const {needs,deficits}=advanceNeeds(s,id,a);
  Object.assign(s,needs);
  s.moneyCents=settleHour(s.moneyCents,id,a,s.hour+1).balance;
  if(enabled(s,'learning'))updateLearning(s,a.skill,quality);
- s.hour++;s.last={planned,actual:id,detail};
+ s.hour++;if(s.domestic!==null)s.domestic=advanceDomestic(s.domestic,s.hour).domestic;s.last={planned,actual:id,detail};
  if(s.hour%24===0){note(s,'Gastos diarios de vivienda y servicios: '+formatEuros(economyRules.dailyHousing)+' €');if(deficits)note(s,'Necesidades críticas: revisa la rutina.')}
  if(enabled(s,'events'))discoverEvent(s,a.skill,note);
  return s;
@@ -49,15 +50,23 @@ export function step(state,action=plannedAt(state)){
  if(plan.reason==='urgent_care')note(s,'Necesidad urgente: '+activities[plan.actual].label+' sustituye a '+activities[plan.planned].label);
  return tick(s,plan.actual,plan.planned,plan.reason==='urgent_care'?'Cuidado prioritario':'');
 }
+export function executeDomesticHour(state,command){
+ if(state.event)throw Object.assign(new Error('EVENT_PENDING'),{code:'EVENT_PENDING'});
+ const plan=planDomestic(state.domestic,command,state.hour,state.place);
+ const s=structuredClone(state);s.domestic=plan.domestic;
+ return tick(s,command.type,command.type,'',plan.activity);
+}
 export function advance(state,hours){if(!Number.isInteger(hours)||hours<0||hours>87600)throw Error('hours');let s=state;for(let i=0;i<hours&&!s.event;i++)s=step(s);return s}
 export function decide(state,accept){return enabled(state,'events')?resolveEvent(state,accept,note):state}
 export function load(raw){
  let s=JSON.parse(raw);
- if(s?.version===1&&validRoutine(s.routine)){const {routine,...old}=s;const {moneyCents,...defaults}=initial();s={...defaults,money:450,...old,version:3,modules:moduleConfig(),week:Array.from({length:7},()=>[...routine])};note(s,'Partida migrada: tu rutina diaria se conserva los siete días.')}
+ if(s?.version===1&&validRoutine(s.routine)){const {routine,...old}=s;const {moneyCents,domestic,...defaults}=initial();s={...defaults,money:450,...old,version:3,modules:moduleConfig(),week:Array.from({length:7},()=>[...routine])};note(s,'Partida migrada: tu rutina diaria se conserva los siete días.')}
  if(s?.version===2){s={...s,version:3,modules:moduleConfig()};}
  if(s?.version===3){if(Object.hasOwn(s,'moneyCents'))throw Error('Ambiguous legacy money');const {money,...old}=s;s={...old,version:4,moneyCents:migrateLegacyEuros(money)};}
+ if(s?.version===4){if(Object.hasOwn(s,'domestic'))throw Error('Ambiguous legacy inventory');s={...s,version:5,domestic:null};}
  const bounded=v=>Number.isFinite(v)&&v>=0&&v<=100;
- if(s?.version!==4||Object.hasOwn(s,'money')||!validWeek(s.week)||!validMoney(s.moneyCents)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||(Object.hasOwn(activities,s.last?.planned)&&Object.hasOwn(activities,s.last?.actual)&&typeof s.last.detail==='string')))throw Error('Invalid save');
+ if(s?.version!==5||Object.hasOwn(s,'money')||!validWeek(s.week)||!validMoney(s.moneyCents)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||((Object.hasOwn(activities,s.last?.planned)||Object.hasOwn(domesticActions,s.last?.planned))&&(Object.hasOwn(activities,s.last?.actual)||Object.hasOwn(domesticActions,s.last?.actual))&&typeof s.last.detail==='string')))throw Error('Invalid save');
+ if(s.domestic!==null)validateDomestic(s.domestic,s.hour);
  validateModules(s.modules);if(new Set(s.seen).size!==s.seen.length||s.event&&!s.seen.includes(s.event))throw Error('Historial de eventos inválido');if(s.event&&!s.modules.events)throw Error('Evento pendiente con módulo desactivado');
  return s;
 }

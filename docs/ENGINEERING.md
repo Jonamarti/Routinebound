@@ -41,3 +41,6 @@ Save schema v4 stores moneyCents as canonical signed decimal strings; BigInt ari
 
 ## Domestic inventory cut A (#24)
 Pure lot primitives and conservation tests, no live game/save changes. See [inventory contracts](INVENTORY.md). Gate requires inventory suite and at least 86 tests. Next cut B, then recipe/consumption and UI; do not activate incomplete food mechanics.
+
+## Domestic inventory cut B (#24)
+Save v5, dormant domestic domain by default, isolated scenario with explicit stock and conservation; purchase/store use same transactional hour and money ledger, trace includes inventoryLedger. See INVENTORY.md. Gate requires domestic and domestic-commands suites and at least 100 tests. No normal food behavior changed. Next recipes and consumption.
