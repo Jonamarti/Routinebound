@@ -19,7 +19,7 @@ test('receive is immutable and capacity is exact',()=>{
  assert.equal(usedCapacity(r.inventory),3);
 });
 test('FIFO selects oldest receipt then stable lot ID, not array order',()=>{
- let s=make();s=receive(s,lot('z','rice',3),4);s=receive(s,lot('b','rice',2),2);s=receive(s,lot('a','rice',3),2);
+ let s=make();s=receive(s,lot('b','rice',2),2);s=receive(s,lot('a','rice',3),2);s=receive(s,lot('z','rice',3),4);s.lots.reverse();
  const r=removeQuantity(freeze(s),'rice',6,4);
  assert.deepEqual(r.receipt.lots,[{id:'a',quantity:3},{id:'b',quantity:2},{id:'z',quantity:1}]);
  assert.equal(usedCapacity(r.inventory),2);assert.equal(usedCapacity(s),8);
