@@ -1,0 +1,73 @@
+import {initial,load,step,move,decide,activities,plannedAt,defaultWeek} from '../engine.mjs';
+import {world} from '../world.mjs';
+const needs=['energy','satiety','hydration','hygiene','health','stress'];
+const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
+const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
+export function assertState(s){
+ requireValue(s&&s.version===3,'STATE_VERSION');
+ requireValue(s.seed===world.seed,'STATE_SEED');
+ requireValue(Number.isSafeInteger(s.money),'STATE_MONEY');
+ requireValue(Number.isSafeInteger(s.hour)&&s.hour>=0&&s.hour<=100_000_000,'STATE_CLOCK');
+ requireValue(Array.isArray(s.seen)&&new Set(s.seen).size===s.seen.length,'STATE_EVENT_HISTORY');
+ requireValue(s.event===null||s.seen.includes(s.event),'STATE_PENDING_EVENT');
+ try{load(JSON.stringify(s))}catch(e){throw Object.assign(new Error('Invalid state: '+e.message),{code:'STATE_SCHEMA'})}
+ return true;
+}
+export function createTraceBuffer(limit=200){
+ requireValue(Number.isInteger(limit)&&limit>0&&limit<=10000,'TRACE_LIMIT');
+ const items=[];return Object.freeze({append(records){for(const r of records){items.push(structuredClone(r));if(items.length>limit)items.shift()}},read(){return structuredClone(items)},clear(){items.length=0}});
+}
+function trace(before,after,command,target,code){
+ const delta={money:after.money-before.money,needs:Object.fromEntries(needs.map(k=>[k,after[k]-before[k]])),skills:Object.fromEntries(Object.keys(before.skills).map(k=>[k,after.skills[k]-before.skills[k]]))};
+ return {actor:'p',hourBefore:before.hour,hourAfter:after.hour,command,target,code,planned:after.hour>before.hour?after.last?.planned??null:null,actual:after.hour>before.hour?after.last?.actual??null:null,detail:after.hour>before.hour?after.last?.detail??'':'',placeBefore:before.place,placeAfter:after.place,eventBefore:before.event,eventAfter:after.event,delta};
+}
+function outcome(before,after){if(after===before)return 'NO_CHANGE';if(after.last?.actual==='travel')return 'TRAVEL';if(after.last?.planned!==after.last?.actual)return 'SUBSTITUTED';return 'OK'}
+export function executeCommand(state,command,{traceLimit=200}={}){
+ let records=[],count=0,attemptedHour=null;
+ function push(r){count++;records.push(r);if(records.length>traceLimit)records.shift()}
+ function check(next){assertState(next);return next}
+ try{
+  requireValue(Number.isInteger(traceLimit)&&traceLimit>=1&&traceLimit<=10000,'TRACE_LIMIT');
+  assertState(state);requireValue(command&&typeof command==='object'&&typeof command.type==='string','COMMAND_INVALID');
+  let next=structuredClone(state),code='OK';
+  function tick(action){
+   attemptedHour=next.hour;const before=next;
+   const candidate=step(before,action);
+   check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
+   push(trace(before,candidate,command.type,action,outcome(before,candidate)));next=candidate;
+  }
+  switch(command.type){
+   case 'advance': {
+    requireValue(Number.isInteger(command.hours)&&command.hours>=1&&command.hours<=8760,'INVALID_DURATION');
+    for(let i=0;i<command.hours&&!next.event;i++)tick(plannedAt(next));
+    if(next.event)code='EVENT_PENDING';
+    break;
+   }
+   case 'activity':
+    requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
+    requireValue(!next.event,'EVENT_PENDING');tick(command.id);break;
+   case 'move': {
+    requireValue(world.places.some(p=>p.id===command.id),'UNKNOWN_PLACE');requireValue(!next.event,'EVENT_PENDING');
+    if(next.place===command.id){code='ALREADY_THERE';break}
+    attemptedHour=next.hour;const before=next;next=check(move(next,command.id));requireValue(next.hour===before.hour+1,'TIME_CONSERVATION');push(trace(before,next,command.type,command.id,'TRAVEL'));break;
+   }
+   case 'event.resolve': {
+    requireValue(typeof command.accept==='boolean','INVALID_DECISION');requireValue(next.event!==null,'NO_EVENT');
+    requireValue(!command.accept||next.money>=10,'INSUFFICIENT_FUNDS');
+    const before=next;next=check(decide(next,command.accept));requireValue(next.event===null&&next.hour===before.hour,'EVENT_CONTRACT');push(trace(before,next,command.type,command.accept?'accept':'reject','OK'));break;
+   }
+   case 'routine.set':
+    requireValue(validIndex(command.day,7)&&validIndex(command.hour,24),'INVALID_SLOT');requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
+    next.week[command.day][command.hour]=command.id;push(trace(state,next,command.type,command.day+':'+command.hour+':'+command.id,'OK'));break;
+   case 'routine.copyWorkdays':
+    requireValue(validIndex(command.day,7),'INVALID_DAY');{const template=[...next.week[command.day]];for(let i=0;i<5;i++)next.week[i]=[...template]}
+    push(trace(state,next,command.type,String(command.day),'OK'));break;
+   case 'routine.restore':
+    next.week=defaultWeek();push(trace(state,next,command.type,null,'OK'));break;
+   default:throw Object.assign(new Error('Unknown command'),{code:'UNKNOWN_COMMAND'});
+  }
+  check(next);
+  return {ok:true,code,state:next,trace:records,traceCount:count,traceDropped:count-records.length};
+ }catch(e){return {ok:false,code:e.code||'INTERNAL_ERROR',error:e.message,attemptedHour,state,trace:[],traceCount:0,traceDropped:0}}
+}
+export function replay(start,commands){requireValue(Array.isArray(commands)&&commands.length<=1000,'REPLAY_LIMIT');let state=structuredClone(start);assertState(state);const outcomes=[];for(const cmd of commands){const r=executeCommand(state,cmd);outcomes.push({ok:r.ok,code:r.code,trace:r.trace,traceDropped:r.traceDropped});if(!r.ok)break;state=r.state}return {state,outcomes,ok:outcomes.every(r=>r.ok)}}
