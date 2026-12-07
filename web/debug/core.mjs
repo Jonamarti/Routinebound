@@ -1,8 +1,9 @@
-import {initial,load,advance,decide} from '../engine.mjs';
+import {initial} from '../engine.mjs';
+import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.2';
+export const gameVersion='0.2.3';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
@@ -15,7 +16,7 @@ function number(raw,min,max,integer=false){requireValue(typeof raw==='string'&&/
 function enumValue(raw,choices){requireValue(choices.includes(raw),'Valor desconocido. Opciones: '+choices.join(', '));return raw}
 function duration(raw){const m=/^(\d+)([hdw]?)$/.exec(raw);requireValue(m,'Duración: 12h, 7d o 2w');const n=Number(m[1])*({h:1,d:24,w:168,'':1}[m[2]]);requireValue(Number.isSafeInteger(n)&&n>=1&&n<=8760,'Duración máxima: 8760 horas');return n}
 function snapshotName(raw){requireValue(/^[A-Za-z0-9_-]{1,32}$/.test(raw),'Nombre de snapshot: 1–32 letras, números, guiones');return raw}
-export function validate(state){requireValue(state?.version===initial().version,'Versión de estado incorrecta');const s=load(JSON.stringify(state));requireValue(Number.isSafeInteger(s.money)&&Math.abs(s.money)<=Number.MAX_SAFE_INTEGER,'Saldo no entero o inseguro');requireValue(s.hour<=100_000_000,'Reloj fuera de rango');requireValue(s.seed===world.seed,'Semilla incompatible con el mundo de referencia');requireValue(!s.event||s.seen.includes(s.event),'Evento pendiente no registrado');validateWorld(world);return true}
+export function validate(state){assertState(state);validateWorld(world);return true}
 export function inspectorFields(s){return [{label:'Saldo (€)',value:s.money,min:-moneyLimit,max:moneyLimit,step:1,command:'money.set'},...needs.map(k=>({label:labels[k],value:s[k],min:0,max:100,step:.1,command:'needs.set '+k})),...Object.keys(s.skills).map(k=>({label:labels[k]||k,value:s.skills[k],min:0,max:100,step:.1,command:'skill.set '+k}))]}
 const read=(help,argc,fn)=>({help,argc,kind:'read',fn});
 const edit=(help,argc,fn)=>({help,argc,kind:'edit',fn});
@@ -29,14 +30,17 @@ const scenarios=new Map([
  ['expert',()=>{const s=initial();for(const k of Object.keys(s.skills))setSkill(s,k,100);return s}],
  ['survival',()=>{const s=initial();s.money=0;s.energy=8;s.satiety=4;s.hydration=5;s.hygiene=15;s.health=20;s.stress=90;return s}]
 ]);
-export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
+export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTrace=()=>[],appendTrace=()=>{}}){
  const history=[],undo=[],snapshots=new Map();
+ let pendingTrace=[];
+ function normalCommand(s,command){const r=executeCommand(s,command);requireValue(r.ok,r.code+': '+(r.error||'command failed'));pendingTrace=r.trace;return r.state}
  const commands=new Map([
  ['module.list',read('Módulos, dependencias y estado',0,s=>moduleStatus(s))],
  ['module.set',edit('module.set <learning|events> <on|off>',2,(s,[id,value])=>setModule(s,id,enumValue(value,['on','off'])==='on'))],
  ['profile.list',read('Perfiles de laboratorio disponibles',0,()=>Object.keys(profiles))],
  ['profile.set',edit('profile.set <full|learning|basic>',1,(s,[name])=>configure(s,moduleConfig(name)))],
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
+ ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros>',1,(s,[n])=>{setMoney(s,number(n,-moneyLimit,moneyLimit,true));return s})],
  ['money.add',edit('money.add <euros>',1,(s,[n])=>{setMoney(s,s.money+number(n,-moneyLimit,moneyLimit,true));return s})],
@@ -46,9 +50,9 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
  ['needs.restore',edit('Restaurar necesidades y eliminar estrés',0,s=>{restoreNeeds(s);return s})],
  ['time.pause',control('Pausar el avance automático',0,()=> 'Simulación pausada')],
  ['time.speed',control('time.speed <1–100>: velocidad al reanudar',1,(_,[n])=>{const speed=number(n,1,100,true);setSpeed(speed);return 'Velocidad x'+speed+' al reanudar'})],
- ['time.advance',edit('time.advance <12h|7d|2w> (máx. 1 año; se detiene ante eventos)',1,(s,[n])=>advance(s,duration(n)))],
+ ['time.advance',edit('time.advance <12h|7d|2w> (máx. 1 año; se detiene ante eventos)',1,(s,[n])=>normalCommand(s,{type:'advance',hours:duration(n)}))],
  ['player.teleport',edit('player.teleport <home|work|park|gym|school>',1,(s,[id])=>{s.place=enumValue(id,world.places.map(p=>p.id));return s})],
- ['event.resolve',edit('event.resolve <accept|reject>',1,(s,[choice])=>{enumValue(choice,['accept','reject']);requireValue(s.event!==null,'No hay evento pendiente');const next=decide(s,choice==='accept');requireValue(next!==s,'No se pudo resolver el evento');return next})],
+ ['event.resolve',edit('event.resolve <accept|reject>',1,(s,[choice])=>{enumValue(choice,['accept','reject']);requireValue(s.event!==null,'No hay evento pendiente');return normalCommand(s,{type:'event.resolve',accept:choice==='accept'})})],
  ['world.validate',read('Validar estado y mundo de referencia',0,s=>{validate(s);return 'Estado y mundo válidos'})],
  ['snapshot.save',control('snapshot.save <nombre> (máx. 10)',1,(s,[name])=>{snapshotName(name);requireValue(snapshots.has(name)||snapshots.size<10,'Límite de snapshots alcanzado');snapshots.set(name,clone(s));return 'Snapshot guardado: '+name})],
  ['snapshot.list',read('Listar snapshots de esta sesión',0,()=>[...snapshots.keys()])],
@@ -61,7 +65,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
  function getSnapshot(){return clone(getState())}
  function record(entry){history.push(clone(entry));if(history.length>100)history.shift()}
  function execute(line){
-  let before;
+  let before;pendingTrace=[];
   try{
    requireValue(typeof line==='string'&&line.length<=256&&line.trim().length>0,'Comando vacío o demasiado largo');
    const [name,...args]=line.trim().split(/\s+/);const def=commands.get(name);
@@ -77,16 +81,16 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
      requireValue(undo.length>0,'No hay modificaciones para deshacer');const next=clone(undo.at(-1));validate(next);commit(next);undo.pop();result='Cambio deshecho';
     }else{
      const next=def.fn(clone(before),args);validate(next);
-     commit(clone(next));undo.push(before);if(undo.length>20)undo.shift();
+     commit(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();
      result={hour:next.hour,advancedHours:next.hour-before.hour,money:next.money,event:next.event};
     }
    }
    const entry={command:line,hour:before.hour,ok:true,result};
    // Do not store repeated full-state read results in history.
-   record({...entry,result:name==='state.get'?'snapshot read':result});return clone(entry);
+   record({...entry,result:['state.get','trace.list'].includes(name)?'snapshot read':result});return clone(entry);
   }catch(e){const entry={command:typeof line==='string'?line.slice(0,256):'(invalid)',hour:before?.hour??null,ok:false,error:String(e.message||e)};record(entry);return entry}
  }
- function report(){return {toolkitVersion,gameVersion,worldVersion:world.version,seed:world.seed,state:getSnapshot(),history:clone(history),snapshots:[...snapshots.keys()],validation:(()=>{try{validate(getSnapshot());return {ok:true}}catch(e){return {ok:false,error:e.message}}})()}}
+ function report(){return {toolkitVersion,gameVersion,worldVersion:world.version,seed:world.seed,state:getSnapshot(),history:clone(history),trace:clone(getTrace()),snapshots:[...snapshots.keys()],validation:(()=>{try{validate(getSnapshot());return {ok:true}}catch(e){return {ok:false,error:e.message}}})()}}
  return Object.freeze({execute,getState:getSnapshot,listCommands,validate:()=>validate(getSnapshot()),report,history:()=>clone(history),inspector:()=>inspectorFields(getSnapshot()),modules:()=>moduleStatus(getSnapshot())});
 }
 export function runScenario(commands,start=initial()){

@@ -31,3 +31,6 @@ Import `runScenario(commands, startState)` from web/debug/core.mjs; deterministi
 
 ## Laboratory modules (0.2)
 `module.list`, `module.set events off`, `module.set learning off`, `profile.list`, `profile.set basic|learning|full`. Events requires learning; resolve pending event before disabling events. Learning freezes skill/memory/idle while time and costs continue; events off prevents offers. Profile saved with state; v2 migrates to full. Debug controls are not normal gameplay options.
+
+## Action trace (0.2.3)
+`trace.list` and the Trazas button show the most recent 200 ordinary action records in the browser session. Reports include the same trace; each record includes simulated hours, actor, action, target, reason, actual activity, location and actual money/needs/skills deltas. A failed command keeps the prior state and stops the auto clock; a failed multi-hour command rolls back the whole command. Trace is not persistent or a complete replay log. Debug injection/undo are separately recorded in command history.
