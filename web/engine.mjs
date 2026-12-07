@@ -2,6 +2,7 @@ import {world} from './world.mjs';
 import {moduleConfig,validateModules,enabled} from './domain/modules.mjs';
 import {skillKeys as keys,updateLearning} from './domain/learning.mjs';
 import {discoverEvent,resolveEvent,eventIds} from './domain/events.mjs';
+import {initialNeeds,validNeeds,learningQuality,advanceNeeds,prioritizeCare} from './domain/needs.mjs';
 export {learn,decay} from './domain/learning.mjs';
 export const activities={
  sleep:{label:'Dormir',place:'home',energy:10,stress:-3},
@@ -15,14 +16,13 @@ export const activities={
  social:{label:'Pasear y socializar',place:'park',energy:-2,stress:-5,skill:'social'},
  rest:{label:'Descansar',place:null,energy:3,stress:-4}
 };
-const clamp=v=>Math.max(0,Math.min(100,v));
 const days=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
 export const dayNames=days;
 export const dayIndex=hour=>(Math.floor(hour/24)+1)%7; // 1 Jan 2030 is Tuesday
 const weekday=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','work','work','work','work','work','work','travel','study','study','travel','train','travel','eat','sleep'];
 const weekend=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','water','travel','eat','rest','rest','travel','train','travel','eat','rest','sleep'];
 export function defaultWeek(){return Array.from({length:7},(_,d)=>[...(d<5?weekday:weekend)])}
-export function initial(profile='full'){return {version:3,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',money:450,energy:85,satiety:85,hydration:85,hygiene:90,health:100,stress:10,skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
+export function initial(profile='full'){return {version:3,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',money:450,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
 export function validRoutine(r){return Array.isArray(r)&&r.length===24&&r.every(a=>Object.hasOwn(activities,a))}
 export function validWeek(w){return Array.isArray(w)&&w.length===7&&w.every(validRoutine)}
 export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
@@ -30,11 +30,9 @@ function note(s,msg){s.log=[msg,...s.log].slice(0,60)}
 function nextDestination(s){for(let h=1;h<=24;h++){const a=activities[plannedAt(s,s.hour+h)];if(a.place)return a.place}return s.place}
 function tick(s,id,planned=id,detail=''){
  const a=activities[id];
- const quality=Math.max(.15,Math.min(1,s.energy/45,s.satiety/40,s.hydration/40,s.health/60,1-s.stress/130));
- s.energy=clamp(s.energy+(a.energy||0));
- s.satiety=clamp(s.satiety-3+(a.satiety||0));s.hydration=clamp(s.hydration-2.5+(a.hydration||0));s.hygiene=clamp(s.hygiene-1+(a.hygiene||0));s.stress=clamp(s.stress+(a.stress||0));
- const deficits=[s.energy,s.satiety,s.hydration,s.hygiene].filter(v=>v<15).length;
- s.health=clamp(s.health-(deficits*.4)-(s.stress>90?.2:0)+(deficits===0&&s.stress<70&&id==='sleep'?.35:0));
+ const quality=learningQuality(s);
+ const {needs,deficits}=advanceNeeds(s,id,a);
+ Object.assign(s,needs);
  s.money+=(a.money||0)-(a.cost||0);
  if(enabled(s,'learning'))updateLearning(s,a.skill,quality);
  s.hour++;s.last={planned,actual:id,detail};
@@ -49,9 +47,7 @@ export function step(state,action=plannedAt(state)){
  let s=structuredClone(state),id=action;
  if(action==='travel')return travelTo(s,nextDestination(s),action);
  // Critical thirst and fatigue override demanding tasks; hunger prompts care at home.
- if(s.hydration<12&&id!=='sleep'&&id!=='eat')id='water';
- else if(s.energy<10&&(activities[id].energy||0)<0)id='sleep';
- else if(s.satiety<12&&s.money>=3&&id!=='sleep'&&id!=='eat')id='eat';
+ id=prioritizeCare(s,id,activities[id].energy,s.money>=activities.eat.cost);
  let a=activities[id];
  if(a.cost&&s.money<a.cost){note(s,'No tienes dinero suficiente para comer.');return tick(s,'rest',action,'Comida no asequible.')}
  if(a.place&&s.place!==a.place)return travelTo(s,a.place,action);
@@ -65,7 +61,7 @@ export function load(raw){
  if(s?.version===1&&validRoutine(s.routine)){const {routine,...old}=s;s={...initial(),...old,version:3,modules:moduleConfig(),week:Array.from({length:7},()=>[...routine])};note(s,'Partida migrada: tu rutina diaria se conserva los siete días.')}
  if(s?.version===2){s={...s,version:3,modules:moduleConfig()};}
  const bounded=v=>Number.isFinite(v)&&v>=0&&v<=100;
- if(s?.version!==3||!validWeek(s.week)||!Number.isSafeInteger(s.money)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!['energy','satiety','hydration','hygiene','health','stress'].every(k=>bounded(s[k]))||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||(Object.hasOwn(activities,s.last?.planned)&&Object.hasOwn(activities,s.last?.actual)&&typeof s.last.detail==='string')))throw Error('Invalid save');
+ if(s?.version!==3||!validWeek(s.week)||!Number.isSafeInteger(s.money)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||(Object.hasOwn(activities,s.last?.planned)&&Object.hasOwn(activities,s.last?.actual)&&typeof s.last.detail==='string')))throw Error('Invalid save');
  validateModules(s.modules);if(new Set(s.seen).size!==s.seen.length||s.event&&!s.seen.includes(s.event))throw Error('Historial de eventos inválido');if(s.event&&!s.modules.events)throw Error('Evento pendiente con módulo desactivado');
  return s;
 }

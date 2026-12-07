@@ -3,12 +3,12 @@ import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.3';
+export const gameVersion='0.2.4';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
 export const moneyLimit=1_000_000_000_000_000;
-const needs=['energy','satiety','hydration','hygiene','health','stress'];
+import {needKeys as needs,restoredNeeds} from '../domain/needs.mjs';
 const labels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés',coding:'Programación',judo:'Judo',social:'Habilidades sociales'};
 const clone=structuredClone;
 function requireValue(ok,msg){if(!ok)throw Error(msg)}
@@ -23,7 +23,7 @@ const edit=(help,argc,fn)=>({help,argc,kind:'edit',fn});
 const control=(help,argc,fn)=>({help,argc,kind:'control',fn});
 function setSkill(s,k,v){enumValue(k,Object.keys(s.skills));s.skills[k]=v;s.memory[k]=Math.max(s.memory[k],v);s.idle[k]=0}
 function setMoney(s,v){requireValue(Number.isSafeInteger(v)&&Math.abs(v)<=moneyLimit,'Saldo fuera del límite de depuración');s.money=v}
-function restoreNeeds(s){for(const k of needs)s[k]=k==='stress'?0:100}
+function restoreNeeds(s){Object.assign(s,restoredNeeds())}
 const scenarios=new Map([
  ['reference',()=>initial()],
  ['rich',()=>{const s=initial();setMoney(s,999_000_000_000_000);return s}],
