@@ -1,16 +1,86 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: npm test
-      - run: node --check web/debug/ui.mjs
-      - run: node --check web/app.mjs
-      - run: node --check server.mjs
+          node-version-file: .nvmrc
+      - name: Validate exact commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run gate
+  package:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify package commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+  deploy:
+    needs: package
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for attempt in {1..12}; do
+            if count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '.artifacts | map(select(.name == "github-pages" and .expired == false and .size_in_bytes > 0)) | length'); then
+              if [[ "$count" == "1" ]]; then
+                echo "Pages artifact available for run $GITHUB_RUN_ID"
+                exit 0
+              fi
+              if [[ "$count" != "0" ]]; then
+                echo "::error::Ambiguous Pages artifacts: $count"
+                exit 1
+              fi
+            fi
+            if [[ "$attempt" != "12" ]]; then sleep 5; fi
+          done
+          echo "::error::No valid github-pages artifact visible for this run"
+          exit 1
+      - name: Reject stale main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Deploy exact tested artifact
+        id: deployment
+        uses: actions/deploy-pages@v4
