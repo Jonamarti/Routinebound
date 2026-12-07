@@ -1,7 +1,8 @@
 import {initial,load,advance,decide} from '../engine.mjs';
 import {world,validateWorld} from '../world.mjs';
-export const toolkitVersion='0.1.0';
-export const gameVersion='0.2.1';
+import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
+export const toolkitVersion='0.2.0';
+export const gameVersion='0.2.2';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
@@ -31,6 +32,10 @@ const scenarios=new Map([
 export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
  const history=[],undo=[],snapshots=new Map();
  const commands=new Map([
+ ['module.list',read('Módulos, dependencias y estado',0,s=>moduleStatus(s))],
+ ['module.set',edit('module.set <learning|events> <on|off>',2,(s,[id,value])=>setModule(s,id,enumValue(value,['on','off'])==='on'))],
+ ['profile.list',read('Perfiles de laboratorio disponibles',0,()=>Object.keys(profiles))],
+ ['profile.set',edit('profile.set <full|learning|basic>',1,(s,[name])=>configure(s,moduleConfig(name)))],
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros>',1,(s,[n])=>{setMoney(s,number(n,-moneyLimit,moneyLimit,true));return s})],
@@ -82,7 +87,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{}}){
   }catch(e){const entry={command:typeof line==='string'?line.slice(0,256):'(invalid)',hour:before?.hour??null,ok:false,error:String(e.message||e)};record(entry);return entry}
  }
  function report(){return {toolkitVersion,gameVersion,worldVersion:world.version,seed:world.seed,state:getSnapshot(),history:clone(history),snapshots:[...snapshots.keys()],validation:(()=>{try{validate(getSnapshot());return {ok:true}}catch(e){return {ok:false,error:e.message}}})()}}
- return Object.freeze({execute,getState:getSnapshot,listCommands,validate:()=>validate(getSnapshot()),report,history:()=>clone(history),inspector:()=>inspectorFields(getSnapshot())});
+ return Object.freeze({execute,getState:getSnapshot,listCommands,validate:()=>validate(getSnapshot()),report,history:()=>clone(history),inspector:()=>inspectorFields(getSnapshot()),modules:()=>moduleStatus(getSnapshot())});
 }
 export function runScenario(commands,start=initial()){
  requireValue(Array.isArray(commands)&&commands.length<=100,'Máximo 100 comandos');

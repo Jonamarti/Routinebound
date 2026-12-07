@@ -28,3 +28,6 @@ Money currently uses whole euros; signed integer debug balance capped at +/-1e15
 `RoutineboundDebug.execute('money.set 1000000')`, `getState()`, `listCommands()`, `validate()`, `report()`, `inspector()`. Snapshots are cloned; no arbitrary property paths or eval. Commands validate before commit. Report includes game/toolkit/world versions, seed, current state, last 100 command results and validation. Export via the UI. Reports reproduce the final state; the command history alone cannot replay intervening ordinary gameplay.
 ## Headless
 Import `runScenario(commands, startState)` from web/debug/core.mjs; deterministic from same fixture, stops on failed command, returns results and final state. Tests via npm test. Future: report import and full gameplay trace, persistent snapshots, condition breakpoints, entity inspectors, release bundle exclusion, browser E2E and richer validation.
+
+## Laboratory modules (0.2)
+`module.list`, `module.set events off`, `module.set learning off`, `profile.list`, `profile.set basic|learning|full`. Events requires learning; resolve pending event before disabling events. Learning freezes skill/memory/idle while time and costs continue; events off prevents offers. Profile saved with state; v2 migrates to full. Debug controls are not normal gameplay options.

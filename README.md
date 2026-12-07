@@ -6,3 +6,5 @@ Node 22+: `npm start` y abrir http://localhost:8080. `npm test` ejecuta pruebas 
 
 ## Desarrollo
 Abre la aplicación con `?debug=1` y pulsa F2 o DEV. [Manual de depuración](docs/DEBUG.md). El guardado de pruebas está separado.
+
+Engineering rules: [docs/ENGINEERING.md](docs/ENGINEERING.md).
