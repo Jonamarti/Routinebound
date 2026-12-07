@@ -79,8 +79,8 @@ test('urgent care, travel and affordability continue to use actual executed acti
   const cases=[
     [{place:'work',hydration:5,energy:2,satiety:2},'work','water'],
     [{place:'work',hydration:85,energy:2,satiety:2},'work','travel'],
-    [{place:'home',satiety:2,money:3},'rest','eat'],
-    [{place:'home',satiety:2,money:2},'eat','rest'],
+    [{place:'home',satiety:2,moneyCents:'300'},'rest','eat'],
+    [{place:'home',satiety:2,moneyCents:'200'},'eat','rest'],
     [{place:'home',hydration:5,energy:2},'travel','rest'],
     [{place:'gym',hydration:5,energy:2},'travel','travel'],
     [{place:'home',energy:5,hydration:5},'sleep','sleep']
@@ -96,11 +96,11 @@ test('urgent care, travel and affordability continue to use actual executed acti
 });
 test('movement and midnight diagnostics retain previous physiological and financial effects',()=>{
   for(const profile of profiles){
-    const s={...initial(profile),hour:23,energy:0,satiety:1,hydration:1,hygiene:1,health:50,money:100};
-    const t=move(s,'gym');assert.equal(t.hour,24);assert.equal(t.money,88);
+    const s={...initial(profile),hour:23,energy:0,satiety:1,hydration:1,hygiene:1,health:50,moneyCents:'10000'};
+    const t=move(s,'gym');assert.equal(t.hour,24);assert.equal(t.moneyCents,'8800');
     assert.deepEqual(readNeeds(t),legacyHour(s,'travel',activities.travel).needs);
     assert.ok(t.log.includes('Necesidades críticas: revisa la rutina.'));
-    assert.ok(t.log.includes('Gastos diarios de vivienda y servicios: 12 €'));
+    assert.ok(t.log.includes('Gastos diarios de vivienda y servicios: 12,00 €'));
   }
 });
 test('learning uses pre-tick quality rather than the reduced post-tick needs',()=>{

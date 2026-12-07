@@ -21,7 +21,7 @@ function execute(args, options = {}) {
 
 try {
   requireGate(process.versions.node.split('.')[0] === '22', 'Gate requires Node 22');
-  const required = ['commands', 'debug', 'engine', 'modules', 'needs', 'economy'].map(name => join('test', name + '.test.mjs'));
+  const required = ['commands', 'debug', 'engine', 'modules', 'needs', 'economy', 'currency'].map(name => join('test', name + '.test.mjs'));
   for (const path of required) requireGate(statSync(path).isFile(), 'Missing required test file: ' + path);
   const files = ['server.mjs', ...modules('web'), ...modules('test'), ...modules('scripts')];
   for (const file of files.sort()) {
@@ -33,7 +33,7 @@ try {
   requireGate(result.status === 0, 'Test runner failed: ' + result.status);
   const summary = Object.fromEntries([...result.stdout.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\r?$/gm)]
     .map(match => [match[1], Number(match[2])]));
-  requireGate(summary.tests >= 56 && summary.pass === summary.tests &&
+  requireGate(summary.tests >= 66 && summary.pass === summary.tests &&
     ['fail', 'cancelled', 'skipped', 'todo'].every(key => summary[key] === 0),
     'Incomplete or invalid test summary: ' + JSON.stringify(summary));
   console.log('Gate passed: ' + summary.tests + ' tests; ' + files.length + ' syntax checks.');

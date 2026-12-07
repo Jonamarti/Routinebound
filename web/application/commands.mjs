@@ -1,13 +1,13 @@
 import {initial,load,step,move,decide,activities,plannedAt,defaultWeek} from '../engine.mjs';
 import {world} from '../world.mjs';
 import {needKeys as needs} from '../domain/needs.mjs';
-import {economyRules,validMoney,canAfford,settleHour,settleOpportunity} from '../domain/economy.mjs';
+import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
 export function assertState(s){
- requireValue(s&&s.version===3,'STATE_VERSION');
+ requireValue(s&&s.version===4,'STATE_VERSION');
  requireValue(s.seed===world.seed,'STATE_SEED');
- requireValue(validMoney(s.money),'STATE_MONEY');
+ requireValue(validMoney(s.moneyCents),'STATE_MONEY');
  requireValue(Number.isSafeInteger(s.hour)&&s.hour>=0&&s.hour<=100_000_000,'STATE_CLOCK');
  requireValue(Array.isArray(s.seen)&&new Set(s.seen).size===s.seen.length,'STATE_EVENT_HISTORY');
  requireValue(s.event===null||s.seen.includes(s.event),'STATE_PENDING_EVENT');
@@ -20,14 +20,14 @@ export function createTraceBuffer(limit=200){
 }
 function trace(before,after,command,target,code){
  const settlement=after.hour>before.hour
-   ?settleHour(before.money,after.last.actual,activities[after.last.actual],after.hour)
+   ?settleHour(before.moneyCents,after.last.actual,activities[after.last.actual],after.hour)
    :command==='event.resolve'
-     ?settleOpportunity(before.money,before.event,target==='accept')
-     :{balance:before.money,entries:[]};
+     ?settleOpportunity(before.moneyCents,before.event,target==='accept')
+     :{balance:before.moneyCents,entries:[]};
  // Reconcile the actual resulting state against the expected movements; this
  // does not mutate or post again. Any inconsistency rejects the whole command.
- requireValue(settlement.balance===after.money,'MONEY_CONSERVATION');
- const delta={money:after.money-before.money,needs:Object.fromEntries(needs.map(k=>[k,after[k]-before[k]])),skills:Object.fromEntries(Object.keys(before.skills).map(k=>[k,after.skills[k]-before.skills[k]]))};
+ requireValue(settlement.balance===after.moneyCents,'MONEY_CONSERVATION');
+ const delta={moneyCents:differenceCents(after.moneyCents,before.moneyCents),needs:Object.fromEntries(needs.map(k=>[k,after[k]-before[k]])),skills:Object.fromEntries(Object.keys(before.skills).map(k=>[k,after.skills[k]-before.skills[k]]))};
  return {actor:'p',hourBefore:before.hour,hourAfter:after.hour,command,target,code,planned:after.hour>before.hour?after.last?.planned??null:null,actual:after.hour>before.hour?after.last?.actual??null:null,detail:after.hour>before.hour?after.last?.detail??'':'',placeBefore:before.place,placeAfter:after.place,eventBefore:before.event,eventAfter:after.event,delta,moneyLedger:settlement.entries};
 }
 function outcome(before,after){if(after===before)return 'NO_CHANGE';if(after.last?.actual==='travel')return 'TRAVEL';if(after.last?.planned!==after.last?.actual)return 'SUBSTITUTED';return 'OK'}
@@ -62,7 +62,7 @@ export function executeCommand(state,command,{traceLimit=200}={}){
    }
    case 'event.resolve': {
     requireValue(typeof command.accept==='boolean','INVALID_DECISION');requireValue(next.event!==null,'NO_EVENT');
-    requireValue(!command.accept||canAfford(next.money,economyRules.opportunityCost),'INSUFFICIENT_FUNDS');
+    requireValue(!command.accept||canAfford(next.moneyCents,economyRules.opportunityCost),'INSUFFICIENT_FUNDS');
     const before=next;next=check(decide(next,command.accept));requireValue(next.event===null&&next.hour===before.hour,'EVENT_CONTRACT');push(trace(before,next,command.type,command.accept?'accept':'reject','OK'));break;
    }
    case 'routine.set':

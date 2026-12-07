@@ -1,48 +1,89 @@
-// Core single-wallet accounting. Whole euros, signed safe integers; no clock or state mutation.
-// External counterparties are abstract in this prototype, not yet simulated accounts.
+// Exact signed cents, stored as canonical decimal strings (JSON-safe).
+// BigInt arithmetic avoids floating-point and preserves the existing rich scenarios.
+export const maxMoneyCents='900719925474099199';
+const MAX=BigInt(maxMoneyCents);
 export const economyRules=Object.freeze({
-  initialBalance:450, hourlyWage:9, mealCost:3, dailyHousing:12, opportunityCost:10
+  initialBalance:'45000', hourlyWage:'900', mealCost:'300', dailyHousing:'1200', opportunityCost:'1000'
 });
-export const validMoney=amount=>Number.isSafeInteger(amount);
+const canonical=/^(?:0|-?[1-9]\d{0,17})$/;
 function requireMoney(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
-function validCost(cost){return validMoney(cost)&&cost>=0;}
+export function validMoney(value){
+  if(typeof value!=='string'||!canonical.test(value))return false;
+  const n=BigInt(value);return n>=-MAX&&n<=MAX;
+}
+const validCost=cost=>validMoney(cost)&&BigInt(cost)>=0n;
+function checkedCents(value){
+  requireMoney(value>=-MAX&&value<=MAX,'MONEY_OVERFLOW');return value.toString();
+}
 export function checkedAdd(balance,delta){
   requireMoney(validMoney(balance)&&validMoney(delta),'INVALID_MONEY');
-  const next=balance+delta;
-  requireMoney(validMoney(next),'MONEY_OVERFLOW');
-  return next;
+  return checkedCents(BigInt(balance)+BigInt(delta));
+}
+export function differenceCents(after,before){
+  requireMoney(validMoney(after)&&validMoney(before),'INVALID_MONEY');
+  return (BigInt(after)-BigInt(before)).toString();
 }
 export function canAfford(balance,cost){
   requireMoney(validMoney(balance)&&validCost(cost),'INVALID_MONEY');
-  return cost===0||balance>=cost;
+  return cost==='0'||BigInt(balance)>=BigInt(cost);
 }
-// Post actual movements in order, never silently round or allow an unsafe intermediate.
-// A fresh result is returned only after all entries succeed.
+// Inputs are euros as text; never convert currency through Number.
+export function parseEuros(text){
+  requireMoney(typeof text==='string'&&/^-?\d{1,16}(?:[.,]\d{1,2})?$/.test(text),'INVALID_MONEY');
+  const negative=text.startsWith('-');
+  const [whole,fraction='']=text.replace(/^-/,'').split(/[.,]/);
+  const cents=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+  return checkedCents(negative?-cents:cents);
+}
+export function formatEuros(cents,separator=','){
+  requireMoney(validMoney(cents)&&(separator===','||separator==='.'),'INVALID_MONEY');
+  const n=BigInt(cents),abs=n<0n?-n:n;
+  return (n<0n?'-':'')+(abs/100n).toString()+separator+(abs%100n).toString().padStart(2,'0');
+}
+export function migrateLegacyEuros(value){
+  requireMoney(Number.isSafeInteger(value),'INVALID_LEGACY_MONEY');
+  return checkedCents(BigInt(value)*100n);
+}
+// Round once at settlement, not per intermediate calculation. A debit (player
+// pays) uses ceil, a credit (player receives) uses floor. Exact residual is
+// the counterparty's benefit, in fractions of a cent; a matched transfer
+// must use the quoted amount on both sides, never independently round each side.
+export function quoteRatio(amountCents,numerator,denominator,direction){
+  requireMoney(validCost(amountCents),'INVALID_MONEY');
+  requireMoney(typeof numerator==='string'&&/^(?:0|[1-9]\d{0,17})$/.test(numerator)&&
+    typeof denominator==='string'&&/^[1-9]\d{0,17}$/.test(denominator),'INVALID_RATIO');
+  requireMoney(direction==='debit'||direction==='credit','INVALID_DIRECTION');
+  const n=BigInt(amountCents)*BigInt(numerator),d=BigInt(denominator);
+  const quotient=n/d,remainder=n%d;
+  const extra=direction==='debit'&&remainder!==0n?1n:0n;
+  const adjustment=direction==='debit'?(extra*d-remainder):remainder;
+  return {amountCents:checkedCents(quotient+extra),direction,
+    roundingBenefitNumerator:adjustment.toString(),roundingBenefitDenominator:denominator};
+}
 function settle(balance,movements){
   requireMoney(validMoney(balance),'INVALID_MONEY');
   const entries=[];
-  for(const {reason,target,delta,requiresFunds} of movements){
-    if(requiresFunds)requireMoney(canAfford(balance,-delta),'INSUFFICIENT_FUNDS');
-    const before=balance;
-    balance=checkedAdd(balance,delta);
-    entries.push({reason,target,delta,before,after:balance});
+  for(const {reason,target,deltaCents,requiresFunds} of movements){
+    if(requiresFunds)requireMoney(canAfford(balance,(-BigInt(deltaCents)).toString()),'INSUFFICIENT_FUNDS');
+    const beforeCents=balance;
+    balance=checkedAdd(balance,deltaCents);
+    entries.push({reason,target,deltaCents,beforeCents,afterCents:balance});
   }
   return {balance,entries};
 }
 export function settleHour(balance,id,activity,hourAfter){
   requireMoney(Number.isSafeInteger(hourAfter)&&hourAfter>0,'INVALID_SETTLEMENT_HOUR');
-  const income=activity.money===undefined?0:activity.money;
-  const cost=activity.cost===undefined?0:activity.cost;
+  const income=activity.incomeCents===undefined?'0':activity.incomeCents;
+  const cost=activity.costCents===undefined?'0':activity.costCents;
   requireMoney(validCost(income)&&validCost(cost),'INVALID_MONEY');
   requireMoney(canAfford(balance,cost),'INSUFFICIENT_FUNDS');
   const movements=[];
-  if(income)movements.push({reason:'activity.income',target:id,delta:income,requiresFunds:false});
-  if(cost)movements.push({reason:'activity.cost',target:id,delta:-cost,requiresFunds:true});
-  // Housing is mandatory and may create debt; voluntary purchases never do.
-  if(hourAfter%24===0)movements.push({reason:'daily.housing',target:'housing',delta:-economyRules.dailyHousing,requiresFunds:false});
+  if(income!=='0')movements.push({reason:'activity.income',target:id,deltaCents:income,requiresFunds:false});
+  if(cost!=='0')movements.push({reason:'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
+  if(hourAfter%24===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});
   return settle(balance,movements);
 }
 export function settleOpportunity(balance,event,accept){
   requireMoney(typeof accept==='boolean','INVALID_DECISION');
-  return settle(balance,accept?[{reason:'event.investment',target:event,delta:-economyRules.opportunityCost,requiresFunds:true}]:[]);
+  return settle(balance,accept?[{reason:'event.investment',target:event,deltaCents:(-BigInt(economyRules.opportunityCost)).toString(),requiresFunds:true}]:[]);
 }
