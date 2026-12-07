@@ -3,13 +3,13 @@ import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.6';
+export const gameVersion='0.2.7';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
-export const moneyLimit=1_000_000_000_000_000;
+export const moneyLimitCents='100000000000000000';
 import {needKeys as needs,restoredNeeds} from '../domain/needs.mjs';
-import {validMoney,checkedAdd} from '../domain/economy.mjs';
+import {validMoney,checkedAdd,parseEuros,formatEuros} from '../domain/economy.mjs';
 const labels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés',coding:'Programación',judo:'Judo',social:'Habilidades sociales'};
 const clone=structuredClone;
 function requireValue(ok,msg){if(!ok)throw Error(msg)}
@@ -18,18 +18,19 @@ function enumValue(raw,choices){requireValue(choices.includes(raw),'Valor descon
 function duration(raw){const m=/^(\d+)([hdw]?)$/.exec(raw);requireValue(m,'Duración: 12h, 7d o 2w');const n=Number(m[1])*({h:1,d:24,w:168,'':1}[m[2]]);requireValue(Number.isSafeInteger(n)&&n>=1&&n<=8760,'Duración máxima: 8760 horas');return n}
 function snapshotName(raw){requireValue(/^[A-Za-z0-9_-]{1,32}$/.test(raw),'Nombre de snapshot: 1–32 letras, números, guiones');return raw}
 export function validate(state){assertState(state);validateWorld(world);return true}
-export function inspectorFields(s){return [{label:'Saldo (€)',value:s.money,min:-moneyLimit,max:moneyLimit,step:1,command:'money.set'},...needs.map(k=>({label:labels[k],value:s[k],min:0,max:100,step:.1,command:'needs.set '+k})),...Object.keys(s.skills).map(k=>({label:labels[k]||k,value:s.skills[k],min:0,max:100,step:.1,command:'skill.set '+k}))]}
+export function inspectorFields(s){return [{label:'Saldo (€)',value:formatEuros(s.moneyCents,'.'),inputMode:'decimal',command:'money.set'},...needs.map(k=>({label:labels[k],value:s[k],min:0,max:100,step:.1,command:'needs.set '+k})),...Object.keys(s.skills).map(k=>({label:labels[k]||k,value:s.skills[k],min:0,max:100,step:.1,command:'skill.set '+k}))]}
 const read=(help,argc,fn)=>({help,argc,kind:'read',fn});
 const edit=(help,argc,fn)=>({help,argc,kind:'edit',fn});
 const control=(help,argc,fn)=>({help,argc,kind:'control',fn});
 function setSkill(s,k,v){enumValue(k,Object.keys(s.skills));s.skills[k]=v;s.memory[k]=Math.max(s.memory[k],v);s.idle[k]=0}
-function setMoney(s,v){requireValue(validMoney(v)&&Math.abs(v)<=moneyLimit,'Saldo fuera del límite de depuración');s.money=v}
+function setMoney(s,v){requireValue(validMoney(v)&&BigInt(v)>=-BigInt(moneyLimitCents)&&BigInt(v)<=BigInt(moneyLimitCents),'Saldo fuera del límite de depuración');s.moneyCents=v}
+function debugMoney(raw){const cents=parseEuros(raw);requireValue(BigInt(cents)>=-BigInt(moneyLimitCents)&&BigInt(cents)<=BigInt(moneyLimitCents),'Importe fuera del límite de depuración');return cents}
 function restoreNeeds(s){Object.assign(s,restoredNeeds())}
 const scenarios=new Map([
  ['reference',()=>initial()],
- ['rich',()=>{const s=initial();setMoney(s,999_000_000_000_000);return s}],
+ ['rich',()=>{const s=initial();setMoney(s,parseEuros('999000000000000'));return s}],
  ['expert',()=>{const s=initial();for(const k of Object.keys(s.skills))setSkill(s,k,100);return s}],
- ['survival',()=>{const s=initial();s.money=0;s.energy=8;s.satiety=4;s.hydration=5;s.hygiene=15;s.health=20;s.stress=90;return s}]
+ ['survival',()=>{const s=initial();s.moneyCents='0';s.energy=8;s.satiety=4;s.hydration=5;s.hygiene=15;s.health=20;s.stress=90;return s}]
 ]);
 export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTrace=()=>[],appendTrace=()=>{}}){
  const history=[],undo=[],snapshots=new Map();
@@ -43,8 +44,8 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
  ['state.get',read('Copia completa del estado',0,s=>s)],
- ['money.set',edit('money.set <euros>',1,(s,[n])=>{setMoney(s,number(n,-moneyLimit,moneyLimit,true));return s})],
- ['money.add',edit('money.add <euros>',1,(s,[n])=>{setMoney(s,checkedAdd(s.money,number(n,-moneyLimit,moneyLimit,true)));return s})],
+ ['money.set',edit('money.set <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,debugMoney(n));return s})],
+ ['money.add',edit('money.add <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,checkedAdd(s.moneyCents,debugMoney(n)));return s})],
  ['skill.set',edit('skill.set <coding|judo|social> <0–100>',2,(s,[k,n])=>{setSkill(s,k,number(n,0,100));return s})],
  ['skill.maxall',edit('Maximizar habilidades existentes',0,s=>{for(const k of Object.keys(s.skills))setSkill(s,k,100);return s})],
  ['needs.set',edit('needs.set <energy|satiety|hydration|hygiene|health|stress> <0–100>',2,(s,[k,n])=>{s[enumValue(k,needs)]=number(n,0,100);return s})],
@@ -83,7 +84,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
     }else{
      const next=def.fn(clone(before),args);validate(next);
      commit(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();
-     result={hour:next.hour,advancedHours:next.hour-before.hour,money:next.money,event:next.event};
+     result={hour:next.hour,advancedHours:next.hour-before.hour,moneyCents:next.moneyCents,event:next.event};
     }
    }
    const entry={command:line,hour:before.hour,ok:true,result};

@@ -25,9 +25,9 @@ export function planAction(s,action,catalog,canPay){
  if(s.event)return {kind:'blocked',reason:'event_pending',planned:action};
  if(!Object.hasOwn(catalog,action))throw Error('activity');
  if(action==='travel')return {kind:'travel',reason:'explicit_travel',planned:action,destination:nextDestination(s,catalog)};
- const id=prioritizeCare(s,action,catalog[action].energy,canPay(catalog.eat.cost));
+ const id=prioritizeCare(s,action,catalog[action].energy,canPay(catalog.eat.costCents));
  const a=catalog[id];
- if(!canPay(a.cost??0))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
+ if(!canPay(a.costCents??'0'))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
  if(a.place&&s.place!==a.place)return {kind:'travel',reason:'required_place',planned:action,destination:a.place};
  return {kind:'activity',reason:id===action?'scheduled':'urgent_care',planned:action,actual:id};
 }

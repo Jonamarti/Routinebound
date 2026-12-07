@@ -4,8 +4,8 @@ import {activities,initial,step,advance,load,plannedAt as enginePlannedAt} from 
 import {dayNames,dayIndex,defaultWeek,validRoutine,validWeek,plannedAt,nextDestination,planAction} from '../web/domain/routines.mjs';
 import {executeCommand} from '../web/application/commands.mjs';
 
-const pay=balance=>cost=>cost===0||balance>=cost;
-const plan=(state,id,balance=100000)=>planAction(state,id,activities,pay(balance));
+const pay=balance=>cost=>cost==='0'||BigInt(balance)>=BigInt(cost);
+const plan=(state,id,balance='10000000')=>planAction(state,id,activities,pay(balance));
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 
 // Frozen 0.2.5 decision order, expressed separately from the extracted planner.
@@ -23,9 +23,9 @@ function legacy(state,action,canPay){
  let id=action;
  if(state.hydration<12&&id!=='sleep'&&id!=='eat')id='water';
  else if(state.energy<10&&(activities[id].energy||0)<0)id='sleep';
- else if(state.satiety<12&&canPay(activities.eat.cost)&&id!=='sleep'&&id!=='eat')id='eat';
+ else if(state.satiety<12&&canPay(activities.eat.costCents)&&id!=='sleep'&&id!=='eat')id='eat';
  const selected=activities[id];
- if(!canPay(selected.cost??0))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
+ if(!canPay(selected.costCents??'0'))return {kind:'activity',reason:'unaffordable',planned:action,actual:'rest'};
  if(selected.place&&state.place!==selected.place)return {kind:'travel',reason:'required_place',planned:action,destination:selected.place};
  return {kind:'activity',reason:id===action?'scheduled':'urgent_care',planned:action,actual:id};
 }
@@ -49,7 +49,7 @@ test('planner matches frozen decision policy for care, routing and cost boundari
  const base=initial();let cells=0;
  for(const hour of [9,23,96,167])for(const place of ['home','work','gym','park','school'])
  for(const energy of [9,10,85])for(const hydration of [11,12,85])for(const satiety of [11,12,85])
- for(const balance of [-1,0,activities.eat.cost-1,activities.eat.cost])for(const action of Object.keys(activities)){
+ for(const balance of ['-1','0',(BigInt(activities.eat.costCents)-1n).toString(),activities.eat.costCents])for(const action of Object.keys(activities)){
   const s={...base,hour,place,energy,hydration,satiety};
   assert.deepEqual(plan(s,action,balance),legacy(s,action,pay(balance)));cells++;
  }
