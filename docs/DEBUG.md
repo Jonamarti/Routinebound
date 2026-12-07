@@ -34,3 +34,6 @@ Import `runScenario(commands, startState)` from web/debug/core.mjs; deterministi
 
 ## Action trace (0.2.3)
 `trace.list` and the Trazas button show the most recent 200 ordinary action records in the browser session. Reports include the same trace; each record includes simulated hours, actor, action, target, reason, actual activity, location and actual money/needs/skills deltas. A failed command keeps the prior state and stops the auto clock; a failed multi-hour command rolls back the whole command. Trace is not persistent or a complete replay log. Debug injection/undo are separately recorded in command history.
+
+## Money ledger (0.2.5)
+Each ordinary action trace includes `moneyLedger` (ordered entries with `reason`, `target`, `delta`, `before`, `after`). Free actions and routine edits have an empty ledger; actual salary, meal, midnight housing and accepted opportunities have distinct receipts. `MONEY_OVERFLOW` rejects the whole command (including previous hours); `MONEY_CONSERVATION` indicates a failed reconciliation. Debug money.set/add remain explicit injections, not ordinary income. Whole euros and save v3 retained; no persistent accounting journal yet.

@@ -3,12 +3,13 @@ import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.4';
+export const gameVersion='0.2.5';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
 export const moneyLimit=1_000_000_000_000_000;
 import {needKeys as needs,restoredNeeds} from '../domain/needs.mjs';
+import {validMoney,checkedAdd} from '../domain/economy.mjs';
 const labels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés',coding:'Programación',judo:'Judo',social:'Habilidades sociales'};
 const clone=structuredClone;
 function requireValue(ok,msg){if(!ok)throw Error(msg)}
@@ -22,7 +23,7 @@ const read=(help,argc,fn)=>({help,argc,kind:'read',fn});
 const edit=(help,argc,fn)=>({help,argc,kind:'edit',fn});
 const control=(help,argc,fn)=>({help,argc,kind:'control',fn});
 function setSkill(s,k,v){enumValue(k,Object.keys(s.skills));s.skills[k]=v;s.memory[k]=Math.max(s.memory[k],v);s.idle[k]=0}
-function setMoney(s,v){requireValue(Number.isSafeInteger(v)&&Math.abs(v)<=moneyLimit,'Saldo fuera del límite de depuración');s.money=v}
+function setMoney(s,v){requireValue(validMoney(v)&&Math.abs(v)<=moneyLimit,'Saldo fuera del límite de depuración');s.money=v}
 function restoreNeeds(s){Object.assign(s,restoredNeeds())}
 const scenarios=new Map([
  ['reference',()=>initial()],
@@ -43,7 +44,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros>',1,(s,[n])=>{setMoney(s,number(n,-moneyLimit,moneyLimit,true));return s})],
- ['money.add',edit('money.add <euros>',1,(s,[n])=>{setMoney(s,s.money+number(n,-moneyLimit,moneyLimit,true));return s})],
+ ['money.add',edit('money.add <euros>',1,(s,[n])=>{setMoney(s,checkedAdd(s.money,number(n,-moneyLimit,moneyLimit,true)));return s})],
  ['skill.set',edit('skill.set <coding|judo|social> <0–100>',2,(s,[k,n])=>{setSkill(s,k,number(n,0,100));return s})],
  ['skill.maxall',edit('Maximizar habilidades existentes',0,s=>{for(const k of Object.keys(s.skills))setSkill(s,k,100);return s})],
  ['needs.set',edit('needs.set <energy|satiety|hydration|hygiene|health|stress> <0–100>',2,(s,[k,n])=>{s[enumValue(k,needs)]=number(n,0,100);return s})],

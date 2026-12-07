@@ -3,15 +3,16 @@ import {moduleConfig,validateModules,enabled} from './domain/modules.mjs';
 import {skillKeys as keys,updateLearning} from './domain/learning.mjs';
 import {discoverEvent,resolveEvent,eventIds} from './domain/events.mjs';
 import {initialNeeds,validNeeds,learningQuality,advanceNeeds,prioritizeCare} from './domain/needs.mjs';
+import {economyRules,validMoney,canAfford,settleHour} from './domain/economy.mjs';
 export {learn,decay} from './domain/learning.mjs';
 export const activities={
  sleep:{label:'Dormir',place:'home',energy:10,stress:-3},
- eat:{label:'Comer',place:'home',energy:2,satiety:48,hydration:36,cost:3},
+ eat:{label:'Comer',place:'home',energy:2,satiety:48,hydration:36,cost:economyRules.mealCost},
  hygiene:{label:'Aseo personal',place:'home',hygiene:55,stress:-2},
  water:{label:'Beber agua',place:null,hydration:50},
  travel:{label:'Desplazamiento',place:null,energy:-2,stress:1},
  study:{label:'Estudiar programación',place:'school',energy:-5,stress:2,skill:'coding'},
- work:{label:'Trabajar',place:'work',energy:-6,stress:3,money:9},
+ work:{label:'Trabajar',place:'work',energy:-6,stress:3,money:economyRules.hourlyWage},
  train:{label:'Entrenar judo',place:'gym',energy:-9,stress:-4,hygiene:-7,skill:'judo'},
  social:{label:'Pasear y socializar',place:'park',energy:-2,stress:-5,skill:'social'},
  rest:{label:'Descansar',place:null,energy:3,stress:-4}
@@ -22,7 +23,7 @@ export const dayIndex=hour=>(Math.floor(hour/24)+1)%7; // 1 Jan 2030 is Tuesday
 const weekday=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','work','work','work','work','work','work','travel','study','study','travel','train','travel','eat','sleep'];
 const weekend=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','water','travel','eat','rest','rest','travel','train','travel','eat','rest','sleep'];
 export function defaultWeek(){return Array.from({length:7},(_,d)=>[...(d<5?weekday:weekend)])}
-export function initial(profile='full'){return {version:3,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',money:450,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
+export function initial(profile='full'){return {version:3,modules:moduleConfig(profile),seed:2030,hour:0,place:'home',money:economyRules.initialBalance,...initialNeeds(),skills:{coding:0,judo:0,social:0},memory:{coding:0,judo:0,social:0},idle:{coding:0,judo:0,social:0},week:defaultWeek(),event:null,seen:[],last:null,log:['2030: comienza tu historia.']}}
 export function validRoutine(r){return Array.isArray(r)&&r.length===24&&r.every(a=>Object.hasOwn(activities,a))}
 export function validWeek(w){return Array.isArray(w)&&w.length===7&&w.every(validRoutine)}
 export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
@@ -33,10 +34,10 @@ function tick(s,id,planned=id,detail=''){
  const quality=learningQuality(s);
  const {needs,deficits}=advanceNeeds(s,id,a);
  Object.assign(s,needs);
- s.money+=(a.money||0)-(a.cost||0);
+ s.money=settleHour(s.money,id,a,s.hour+1).balance;
  if(enabled(s,'learning'))updateLearning(s,a.skill,quality);
  s.hour++;s.last={planned,actual:id,detail};
- if(s.hour%24===0){s.money-=12;note(s,'Gastos diarios de vivienda y servicios: 12 €');if(deficits)note(s,'Necesidades críticas: revisa la rutina.')}
+ if(s.hour%24===0){note(s,'Gastos diarios de vivienda y servicios: '+economyRules.dailyHousing+' €');if(deficits)note(s,'Necesidades críticas: revisa la rutina.')}
  if(enabled(s,'events'))discoverEvent(s,a.skill,note);
  return s;
 }
@@ -47,9 +48,9 @@ export function step(state,action=plannedAt(state)){
  let s=structuredClone(state),id=action;
  if(action==='travel')return travelTo(s,nextDestination(s),action);
  // Critical thirst and fatigue override demanding tasks; hunger prompts care at home.
- id=prioritizeCare(s,id,activities[id].energy,s.money>=activities.eat.cost);
+ id=prioritizeCare(s,id,activities[id].energy,canAfford(s.money,activities.eat.cost));
  let a=activities[id];
- if(a.cost&&s.money<a.cost){note(s,'No tienes dinero suficiente para comer.');return tick(s,'rest',action,'Comida no asequible.')}
+ if(!canAfford(s.money,a.cost??0)){note(s,'No tienes dinero suficiente para comer.');return tick(s,'rest',action,'Comida no asequible.')}
  if(a.place&&s.place!==a.place)return travelTo(s,a.place,action);
  if(id!==action)note(s,'Necesidad urgente: '+a.label+' sustituye a '+activities[action].label);
  return tick(s,id,action,id===action?'':'Cuidado prioritario');
@@ -61,7 +62,7 @@ export function load(raw){
  if(s?.version===1&&validRoutine(s.routine)){const {routine,...old}=s;s={...initial(),...old,version:3,modules:moduleConfig(),week:Array.from({length:7},()=>[...routine])};note(s,'Partida migrada: tu rutina diaria se conserva los siete días.')}
  if(s?.version===2){s={...s,version:3,modules:moduleConfig()};}
  const bounded=v=>Number.isFinite(v)&&v>=0&&v<=100;
- if(s?.version!==3||!validWeek(s.week)||!Number.isSafeInteger(s.money)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||(Object.hasOwn(activities,s.last?.planned)&&Object.hasOwn(activities,s.last?.actual)&&typeof s.last.detail==='string')))throw Error('Invalid save');
+ if(s?.version!==3||!validWeek(s.week)||!validMoney(s.money)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||(Object.hasOwn(activities,s.last?.planned)&&Object.hasOwn(activities,s.last?.actual)&&typeof s.last.detail==='string')))throw Error('Invalid save');
  validateModules(s.modules);if(new Set(s.seen).size!==s.seen.length||s.event&&!s.seen.includes(s.event))throw Error('Historial de eventos inválido');if(s.event&&!s.modules.events)throw Error('Evento pendiente con módulo desactivado');
  return s;
 }
