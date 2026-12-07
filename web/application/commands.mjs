@@ -1,6 +1,6 @@
 import {initial,load,step,move,decide,activities,plannedAt,defaultWeek} from '../engine.mjs';
 import {world} from '../world.mjs';
-const needs=['energy','satiety','hydration','hygiene','health','stress'];
+import {needKeys as needs} from '../domain/needs.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
 export function assertState(s){
