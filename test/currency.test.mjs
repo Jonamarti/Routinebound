@@ -50,7 +50,7 @@ test('v3 migration exact including rich and negative legacy balances',()=>{
   for(const money of [0,450,-17,999000000000000,Number.MAX_SAFE_INTEGER,-Number.MAX_SAFE_INTEGER]){
     const {moneyCents,domestic,...old}=initial('basic');
     const migrated=load(JSON.stringify({...old,version:3,money}));
-    assert.equal(migrated.version,5);assert.equal(migrated.moneyCents,(BigInt(money)*100n).toString());assert.equal(Object.hasOwn(migrated,'money'),false);
+    assert.equal(migrated.version,6);assert.equal(migrated.moneyCents,(BigInt(money)*100n).toString());assert.equal(Object.hasOwn(migrated,'money'),false);
     assert.deepEqual(load(JSON.stringify(migrated)),migrated);
     assert.equal(migrateLegacyEuros(money),migrated.moneyCents);
   }
@@ -85,7 +85,7 @@ test('v2 migration preserves schedule and euros, adding default module configura
  const s=initial(),{moneyCents,modules,domestic,...old}=s;
  const legacy={...old,version:2,money:3517};
  const result=load(JSON.stringify(legacy));
- assert.equal(result.version,5);assert.equal(result.moneyCents,'351700');
+ assert.equal(result.version,6);assert.equal(result.moneyCents,'351700');
  assert.deepEqual(result.week,s.week);assert.deepEqual(result.modules,s.modules);
  assert.deepEqual(load(JSON.stringify(result)),result);
 });

@@ -4,7 +4,7 @@ import {assertState,executeCommand} from '../application/commands.mjs';
 import {world,validateWorld} from '../world.mjs';
 import {moduleConfig,moduleStatus,configure,setModule,profiles} from '../domain/modules.mjs';
 export const toolkitVersion='0.2.0';
-export const gameVersion='0.2.7';
+export const gameVersion='0.2.8';
 export const normalKey='routinebound-v1';
 export const debugKey='routinebound-debug-v1';
 export const storageKey=enabled=>enabled?debugKey:normalKey;
@@ -47,6 +47,8 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
  ['domestic.inspect',read('Inventario doméstico de laboratorio',0,s=>s.domestic)],
  ['domestic.buy',edit('domestic.buy <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.buy',product,quantity:number(n,1,100,true)}))],
+ ['domestic.cook',edit('domestic.cook <rice-vegetables> <raciones 1–4>',2,(s,[recipe,n])=>normalCommand(s,{type:'domestic.cook',recipe,quantity:number(n,1,4,true)}))],
+ ['domestic.eat',edit('Consumir una ración preparada en casa',0,s=>normalCommand(s,{type:'domestic.eat'}))],
  ['domestic.store',edit('domestic.store <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.store',product,quantity:number(n,1,100,true)}))],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,debugMoney(n));return s})],
