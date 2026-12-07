@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "gate": "node scripts/gate.mjs"
   },
   "engines": {
     "node": ">=22 <23"
