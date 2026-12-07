@@ -1,3 +1,4 @@
+import {domesticActions} from './domain/domestic.mjs';
 import {world} from './world.mjs';
 import {initial,activities,load,dayNames,dayIndex,plannedAt} from './engine.mjs';
 import {executeCommand,createTraceBuffer} from './application/commands.mjs';
@@ -42,7 +43,7 @@ function render(){
  let g=el('div','','stats');for(const [k,v] of [['Fecha',date.toISOString().slice(0,10)],['Hora',dayNames[dayIndex(s.hour)]+' '+String(s.hour%24).padStart(2,'0')+':00'],['Dinero',formatEuros(s.moneyCents)+' €'],['Próxima actividad',activities[plannedAt(s)].label]]){let n=el('div',k,'stat');n.append(el('strong',v));g.append(n)}$('stats').replaceChildren(g);
  const critical=needKeys.filter(criticalNeed).map(k=>needLabels[k]+': '+Math.round(s[k])+'%');
  const urgent=$('urgent'), urgentText=critical.length?'Atención · '+critical.join(' · '):'';urgent.hidden=!critical.length;if(urgent.textContent!==urgentText)urgent.textContent=urgentText;
- $('last').textContent=s.last?'Última acción: '+activities[s.last.actual].label+(s.last.detail?' · '+s.last.detail:''):'Tu historia comienza en casa.';
+ $('last').textContent=s.last?'Última acción: '+(activities[s.last.actual]??domesticActions[s.last.actual]).label+(s.last.detail?' · '+s.last.detail:''):'Tu historia comienza en casa.';
  $('warning').textContent=[saveWarning,commandWarning].filter(Boolean).join(' · ');
  $('event').replaceChildren();if(s.event){pause();let e=el('div',(s.event==='project'?'Sara propone un proyecto.':'Sesión especial de judo.')+' ¿Invertir '+formatEuros(economyRules.opportunityCost)+' €?','event');e.append(document.createElement('br'),btn('Aceptar',()=>run({type:'event.resolve',accept:true}),!canAfford(s.moneyCents,economyRules.opportunityCost)),btn('Rechazar',()=>run({type:'event.resolve',accept:false})));$('event').append(e)}
  $('hour').disabled=$('day').disabled=$('week').disabled=$('auto').disabled=!!s.event;

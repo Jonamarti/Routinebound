@@ -74,3 +74,12 @@ test('pending opportunity keeps exact affordability and one settlement outside m
   }finally{x.close()}
  }
 });
+
+test('domestic laboratory last action renders without breaking the HUD',async()=>{
+ const {initializeDomestic}=await import('../web/domain/domestic.mjs');
+ const {executeCommand}=await import('../web/application/commands.mjs');
+ const start={...initial('basic'),place:'work',domestic:initializeDomestic(0)};
+ const result=executeCommand(start,{type:'domestic.buy',product:'rice',quantity:1});
+ assert.ok(result.ok,result.error);const x=await session(result.state);
+ try{assert.match(x.get('last').textContent,/Comprar provisiones/);x.get('hour').click();assert.equal(x.state().hour,2)}finally{x.close()}
+});

@@ -48,15 +48,15 @@ test('exact matched transfer and repeated cent changes conserve money',()=>{
 });
 test('v3 migration exact including rich and negative legacy balances',()=>{
   for(const money of [0,450,-17,999000000000000,Number.MAX_SAFE_INTEGER,-Number.MAX_SAFE_INTEGER]){
-    const {moneyCents,...old}=initial('basic');
+    const {moneyCents,domestic,...old}=initial('basic');
     const migrated=load(JSON.stringify({...old,version:3,money}));
-    assert.equal(migrated.version,4);assert.equal(migrated.moneyCents,(BigInt(money)*100n).toString());assert.equal(Object.hasOwn(migrated,'money'),false);
+    assert.equal(migrated.version,5);assert.equal(migrated.moneyCents,(BigInt(money)*100n).toString());assert.equal(Object.hasOwn(migrated,'money'),false);
     assert.deepEqual(load(JSON.stringify(migrated)),migrated);
     assert.equal(migrateLegacyEuros(money),migrated.moneyCents);
   }
 });
 test('invalid and ambiguous saves are rejected rather than silently rounded',()=>{
-  const s=initial(),{moneyCents,...old}=s;
+  const s=initial(),{moneyCents,domestic,...old}=s;
   for(const money of [1.01,NaN,Infinity,'450',null,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>load(JSON.stringify({...old,version:3,money})));
   assert.throws(()=>load(JSON.stringify({...s,version:3,money:450})));
   assert.throws(()=>load(JSON.stringify({...s,money:450})));
@@ -82,10 +82,10 @@ test('fractional activity prices, one-cent boundaries and large deltas remain ex
 });
 
 test('v2 migration preserves schedule and euros, adding default module configuration once',()=>{
- const s=initial(),{moneyCents,modules,...old}=s;
+ const s=initial(),{moneyCents,modules,domestic,...old}=s;
  const legacy={...old,version:2,money:3517};
  const result=load(JSON.stringify(legacy));
- assert.equal(result.version,4);assert.equal(result.moneyCents,'351700');
+ assert.equal(result.version,5);assert.equal(result.moneyCents,'351700');
  assert.deepEqual(result.week,s.week);assert.deepEqual(result.modules,s.modules);
  assert.deepEqual(load(JSON.stringify(result)),result);
 });

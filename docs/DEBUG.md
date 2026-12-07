@@ -40,3 +40,6 @@ Each ordinary action trace includes `moneyLedger` (ordered entries with `reason`
 
 ## Exact cents (0.2.7)
 `money.set 35,17`, `money.add 0.01`: both separators accepted, at most two decimal places. State uses `moneyCents` as an exact decimal string; trace delta uses `moneyCents` and ledger uses `deltaCents`, `beforeCents`, `afterCents`. UI and inspector display euros. Prior saves migrate automatically without losing cents or large balances.
+
+## Domestic economy laboratory (#24 B)
+`scenario.load domestic` creates an isolated fresh basic-profile fixture; `domestic.inspect`, `domestic.buy rice 4` (at work), `domestic.store rice 4` (at home). Use ordinary movement or `player.teleport` only as explicit debug setup. Each successful purchase/storage takes an hour; exact cash and inventory receipts are in the action trace. Other scenarios and migrated saves have `domestic:null`; commands reject when disabled. This is a laboratory, not complete player-facing food gameplay.
