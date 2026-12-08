@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initial,load,step} from '../web/engine.mjs';
 import {formatEuros} from '../web/domain/economy.mjs';
-import {initialCamera,cameraAt,zoomCamera,panCamera,centerCamera,cameraTransform} from '../web/ui/map-camera.mjs';
+import {initialCamera,cameraAt,zoomCamera,panCamera,centerCamera,cameraTransform,zoomAround} from '../web/ui/map-camera.mjs';
 import {world} from '../web/world.mjs';
 
 // Minimal DOM contract harness; executes the real browser adapter, not a copy.
 // Real-browser layout, focus semantics and accessibility still require E2E.
 class Element {
- constructor(tag,doc){this.tagName=tag;this.doc=doc;this.children=[];this.attrs=new Map();this.style={};this.hidden=false;this.disabled=false;this._text='';this.id='';this.value='';this.className='';this.classList={add:n=>{this.className+=' '+n}}}
+ constructor(tag,doc){this.tagName=tag;this.doc=doc;this.children=[];this.attrs=new Map();this.style={};this.hidden=false;this.disabled=false;this._text='';this.id='';this.value='';this.className='';this.listeners=new Map();this.captured=new Set();this.classList={add:n=>{this.className+=' '+n}}}
+ addEventListener(type,fn){const listeners=this.listeners.get(type)??[];listeners.push(fn);this.listeners.set(type,listeners)}
+ getBoundingClientRect(){return {left:0,top:0,width:400,height:300}}
+ setPointerCapture(id){this.captured.add(id)}
+ emit(type,data={}){const e={target:this,pointerType:'mouse',pointerId:1,button:0,detail:1,clientX:200,clientY:150,defaultPrevented:false,stopped:false,...data,preventDefault(){this.defaultPrevented=true},stopImmediatePropagation(){this.stopped=true}};for(const fn of this.listeners.get(type)??[]){fn(e);if(e.stopped)break}return e}
  get textContent(){return this._text+this.children.map(n=>n.textContent).join('')}
  set textContent(v){this._text=String(v);this.children=[]}
  append(...nodes){this.children.push(...nodes)}
@@ -57,7 +61,7 @@ test('critical alerts and event decisions remain accessible outside world view',
  const x=await session(start);try{x.get('tab-profile').click();assert.equal(x.get('urgent').hidden,false);assert.match(x.get('urgent').textContent,/Hidratación/);assert.equal(x.get('week').disabled,true);const reject=x.get('event').children[0].children.find(n=>n.textContent==='Rechazar');assert.ok(reject);reject.click();assert.equal(x.state().event,null);assert.equal(x.state().hour,start.hour);assert.equal(x.get('week').disabled,false);assert.equal(x.get('view-profile').hidden,false)}finally{x.close()}
 });
 test('world actions, global advance and economy remain synchronized with saved state',async()=>{
- const x=await session();try{x.get('place-gym').click();assert.equal(x.state().place,'gym');assert.equal(x.state().hour,1);x.get('action-train').click();assert.equal(x.state().hour,2);x.get('tab-economy').click();assert.ok(x.get('economy-info').textContent.includes(formatEuros(x.state().moneyCents)+' €'));x.get('hour').click();assert.equal(x.state().hour,3);x.get('tab-journal').click();assert.ok(x.get('log').children.length>0)}finally{x.close()}
+ const x=await session();try{x.get('place-gym').click();x.get('go-destination').click();assert.equal(x.state().place,'gym');assert.equal(x.state().hour,1);x.get('action-train').click();assert.equal(x.state().hour,2);x.get('tab-economy').click();assert.ok(x.get('economy-info').textContent.includes(formatEuros(x.state().moneyCents)+' €'));x.get('hour').click();assert.equal(x.state().hour,3);x.get('tab-journal').click();assert.ok(x.get('log').children.length>0)}finally{x.close()}
 });
 
 test('cent-accurate HUD, prices and affordability at the exact boundary',async()=>{
@@ -109,7 +113,7 @@ test('map camera, detail level and navigation never consume game time or mutate 
 test('map destination fallback uses normal movement and updates only one current marker',async()=>{
  const x=await session();try{
   assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
-  x.get('destination').value='gym';x.get('go-destination').click();
+  x.get('destination').value='gym';x.get('destination').onchange();x.get('go-destination').click();
   assert.equal(x.state().hour,1);assert.equal(x.state().place,'gym');
   assert.equal(x.get('place-gym').getAttribute('aria-current'),'location');assert.equal(x.get('place-home').getAttribute('aria-current'),null);
   assert.match(x.get('world-location').textContent,/Dojo/);assert.equal(x.get('world-needs').children.length,6);
@@ -130,4 +134,59 @@ test('map assets reuse vector components, with detail isolated from domain state
  const details=readFileSync(new URL('../web/city-detail.svg',import.meta.url),'utf8');
  assert.ok(map.includes('viewBox="0 0 900 600"'));assert.ok(details.includes('viewBox="0 0 900 600"'));
  for(const id of ['apartment','shop','dojo','civic','tree','bench','lamp','crosswalk']){assert.ok(map.includes('id="'+id+'"'));assert.ok(map.includes('href="#'+id+'"'))}
+});
+
+test('selecting a marker only inspects the place; an explicit move consumes one hour',async()=>{
+ const x=await session();try{
+  const before=x.state();assert.equal(x.get('go-destination').disabled,true);
+  x.get('place-gym').click();assert.deepEqual(x.state(),before);assert.equal(x.get('selected-name').textContent,'Dojo');
+  assert.equal(x.get('place-gym').getAttribute('aria-pressed'),'true');assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
+  assert.equal(x.get('go-destination').disabled,false);x.get('go-destination').click();
+  assert.equal(x.state().hour,before.hour+1);assert.equal(x.state().place,'gym');assert.equal(x.get('go-destination').disabled,true)
+ }finally{x.close()}
+});
+test('pending events still allow place inspection but block confirmation',async()=>{
+ let start=initial();start.place='school';start.skills.coding=4.9;start.memory.coding=4.9;start=step(start,'study');assert.ok(start.event);
+ const x=await session(start);try{
+  const before=x.state();x.get('place-home').click();assert.match(x.get('selected-facts').textContent,/20 viviendas/);
+  assert.equal(x.get('go-destination').disabled,true);x.get('go-destination').click();assert.deepEqual(x.state(),before)
+ }finally{x.close()}
+});
+test('anchored zoom keeps a scene point stationary or tracks a moving midpoint',()=>{
+ const c=cameraAt(2,10,-10),from={x:65,y:40},to={x:70,y:50};
+ const next=zoomAround(c,2.5,from,to);
+ for(const axis of ['x','y'])assert.ok(Math.abs((from[axis]-50-c[axis])/c.zoom-(to[axis]-50-next[axis])/next.zoom)<1e-10);
+ assert.deepEqual(zoomAround(c,0,from),initialCamera());
+});
+test('wheel zoom is anchored and does not intercept controls or browser shortcuts',async()=>{
+ const x=await session();try{
+  const frame=x.get('map'),scene=x.get('map-scene'),before=x.state();
+  const e=frame.emit('wheel',{target:scene,clientX:300,clientY:150,deltaY:-100});
+  assert.equal(e.defaultPrevented,true);assert.equal(x.get('map-zoom').textContent,'125 %');assert.equal(scene.style.transform,'translate(-6.25%, 0%) scale(1.25)');
+  for(const data of [{target:x.get('map-plus'),deltaY:-100},{target:scene,deltaY:-100,ctrlKey:true},{target:scene,deltaY:-100,metaKey:true}])assert.equal(frame.emit('wheel',data).defaultPrevented,false);
+  assert.equal(x.get('map-zoom').textContent,'125 %');assert.deepEqual(x.state(),before)
+ }finally{x.close()}
+});
+test('drag suppresses accidental pointer clicks but leaves keyboard activation available',async()=>{
+ const x=await session();try{
+  const frame=x.get('map'),scene=x.get('map-scene'),marker=x.get('place-gym'),before=x.state();
+  x.get('map-plus').click();frame.emit('pointerdown',{target:marker,clientX:200,clientY:150});
+  assert.equal(frame.emit('pointermove',{target:marker,clientX:203,clientY:150}).defaultPrevented,false);
+  assert.equal(frame.emit('pointermove',{target:marker,clientX:240,clientY:150}).defaultPrevented,true);
+  assert.ok(frame.captured.has(1));assert.equal(scene.style.transform,'translate(10%, 0%) scale(1.5)');
+  frame.emit('pointerup');assert.equal(frame.emit('click',{target:marker,detail:0}).stopped,false);
+  assert.equal(frame.emit('click',{target:marker,detail:1}).stopped,true);
+  frame.emit('pointerdown',{target:marker});frame.emit('pointerup',{target:marker});
+  assert.equal(frame.emit('click',{target:marker,detail:1}).stopped,false);assert.deepEqual(x.state(),before)
+ }finally{x.close()}
+});
+test('two-touch pinch scales around midpoint and releases without leaving a stuck gesture',async()=>{
+ const x=await session();try{
+  const frame=x.get('map'),scene=x.get('map-scene'),before=x.state();
+  const touch=(type,pointerId,clientX,extra={})=>frame.emit(type,{target:scene,pointerId,pointerType:'touch',clientX,clientY:150,...extra});
+  touch('pointerdown',1,150);touch('pointerdown',2,250);touch('pointermove',1,100);touch('pointermove',2,300);
+  assert.equal(x.get('map-zoom').textContent,'200 %');assert.equal(scene.style.transform,'translate(0%, 0%) scale(2)');
+  touch('pointercancel',1,100);touch('pointerup',2,300);touch('pointerdown',3,200);touch('pointerup',3,200);
+  assert.equal(frame.emit('click',{target:scene}).stopped,false);assert.deepEqual(x.state(),before)
+ }finally{x.close()}
 });
