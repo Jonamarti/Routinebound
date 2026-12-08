@@ -21,8 +21,8 @@
 <div id="map" class="map-frame" aria-label="Mapa del barrio"><div id="map-scene" class="map"></div><div class="map-controls" aria-label="Cámara del mapa">
 <button id="map-center" title="Centrar en el personaje" aria-label="Centrar en el personaje">◎</button><button id="map-plus" aria-label="Acercar">+</button><button id="map-minus" aria-label="Alejar">−</button>
 <div class="map-pan"><button id="map-up" aria-label="Mover vista hacia arriba">↑</button><button id="map-left" aria-label="Mover vista hacia la izquierda">←</button><button id="map-right" aria-label="Mover vista hacia la derecha">→</button><button id="map-down" aria-label="Mover vista hacia abajo">↓</button></div></div></div>
-<div class="map-destinations"><label for="destination">Destino</label><select id="destination"></select><button id="go-destination">Ir</button></div>
-<p class="map-note">Selecciona un destino o usa los controles de cámara. Los edificios de fondo son decorativos; el desplazamiento sigue el motor horario actual.</p></div>
+<section class="map-selection" aria-label="Lugar seleccionado"><div class="map-destinations"><label for="destination">Lugar</label><select id="destination"></select><button id="go-destination">Ir al lugar</button></div><div class="selected-summary"><strong id="selected-name"></strong><p id="selected-description"></p><p id="selected-facts"></p></div></section>
+<p class="map-note">Arrastra, usa la rueda o pellizca para explorar. Selecciona un lugar para consultarlo; confirma con «Ir al lugar». Los edificios de fondo son decorativos.</p></div>
 <aside class="world-context" aria-label="Información del personaje">
 <section class="context-card"><h3>Actividad</h3><div id="world-location"></div><p id="last"></p></section>
 <details class="context-card" open><summary>Necesidades</summary><div id="world-needs"></div></details>
