@@ -47,3 +47,15 @@ footer{padding:8px;font-size:10px}.dev-panel{margin-bottom:12px}.critical{color:
 .map-frame[data-detail=near] .map{background-image:url(city-detail.svg),url(city.svg);background-size:100% 100%,100% 100%}
 .map-frame[data-detail=district] .map{background-image:url(city.svg)}
 @media(max-width:800px){.map-frame{aspect-ratio:3/2}.map-controls{right:4px;bottom:4px}.map-controls button{min-width:36px;min-height:36px}.map-pan{grid-template-columns:repeat(2,36px)}}
+
+/* Direct manipulation applies only to the map, not the scrollable page. */
+.map-frame .map{touch-action:none;user-select:none;cursor:grab}
+.map-frame .map:active{cursor:grabbing}
+.map-frame .map button{cursor:pointer}
+.map-frame .map button.selected-place{outline:2px solid var(--accent);outline-offset:3px}
+.map-frame .map button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.map-selection{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.selected-summary{margin:6px 0 0}.selected-summary strong{font-size:13px;color:var(--accent)}
+.selected-summary p{margin:2px 0;font-size:12px;color:var(--muted)}.selected-summary p:empty{display:none}
+.map-destinations button{white-space:nowrap}
+@media(max-width:350px){.map-destinations{flex-wrap:wrap}.map-destinations select{flex:1 1 50%}.map-destinations button{flex:1}}
