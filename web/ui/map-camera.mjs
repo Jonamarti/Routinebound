@@ -4,6 +4,7 @@ const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 export const initialCamera=()=>({zoom:1,x:0,y:0});
 export function cameraAt(zoom,x=0,y=0){
  const z=clamp(Number.isFinite(zoom)?zoom:1,1,3);
+ if(z===1)return initialCamera();
  const edge=(z-1)*50;
  return {zoom:z,x:clamp(Number.isFinite(x)?x:0,-edge,edge),y:clamp(Number.isFinite(y)?y:0,-edge,edge)};
 }
