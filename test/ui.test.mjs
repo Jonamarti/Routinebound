@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initial,load,step} from '../web/engine.mjs';
 import {formatEuros} from '../web/domain/economy.mjs';
+import {initialCamera,cameraAt,zoomCamera,panCamera,centerCamera,cameraTransform} from '../web/ui/map-camera.mjs';
+import {world} from '../web/world.mjs';
 
 // Minimal DOM contract harness; executes the real browser adapter, not a copy.
 // Real-browser layout, focus semantics and accessibility still require E2E.
@@ -82,4 +84,50 @@ test('domestic laboratory last action renders without breaking the HUD',async()=
  const result=executeCommand(start,{type:'domestic.buy',product:'rice',quantity:1});
  assert.ok(result.ok,result.error);const x=await session(result.state);
  try{assert.match(x.get('last').textContent,/Comprar provisiones/);x.get('hour').click();assert.equal(x.state().hour,2)}finally{x.close()}
+});
+
+test('camera is bounded, pure, and does not expose map outside its scene',()=>{
+ const a=initialCamera();assert.deepEqual(a,{zoom:1,x:0,y:0});
+ assert.deepEqual(panCamera(a,100,-100),a);assert.deepEqual(a,initialCamera());
+ const b=zoomCamera(a,10);assert.equal(b.zoom,3);
+ assert.deepEqual(panCamera(b,500,-500),{zoom:3,x:100,y:-100});
+ assert.deepEqual(cameraAt(NaN,Infinity,-Infinity),a);
+ for(const place of world.places){const c=centerCamera(b,place);assert.ok(Math.abs(c.x)<=100&&Math.abs(c.y)<=100);assert.ok(cameraTransform(c).endsWith('scale(3)'))}
+ assert.deepEqual(zoomCamera(panCamera(b,40,40),-10),a);
+});
+test('map camera, detail level and navigation never consume game time or mutate save',async()=>{
+ const x=await session();try{
+  const before=x.state();assert.equal(x.get('map-zoom').textContent,'100 %');
+  assert.equal(x.get('map-minus').disabled,true);x.get('map-plus').click();x.get('map-plus').click();
+  assert.equal(x.get('map-zoom').textContent,'200 %');assert.equal(x.get('map').getAttribute('data-detail'),'near');
+  x.get('map-left').click();x.get('map-center').click();
+  assert.deepEqual(x.state(),before);x.get('tab-profile').click();x.get('tab-world').click();
+  assert.equal(x.get('map-zoom').textContent,'200 %');assert.equal(x.get('map-scene').children.length,world.places.length);
+  x.get('map-minus').click();assert.equal(x.get('map').getAttribute('data-detail'),'district');assert.deepEqual(x.state(),before);
+ }finally{x.close()}
+});
+test('map destination fallback uses normal movement and updates only one current marker',async()=>{
+ const x=await session();try{
+  assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
+  x.get('destination').value='gym';x.get('go-destination').click();
+  assert.equal(x.state().hour,1);assert.equal(x.state().place,'gym');
+  assert.equal(x.get('place-gym').getAttribute('aria-current'),'location');assert.equal(x.get('place-home').getAttribute('aria-current'),null);
+  assert.match(x.get('world-location').textContent,/Dojo/);assert.equal(x.get('world-needs').children.length,6);
+  assert.equal(x.get('world-next').children.length,3);x.get('view-agenda').click();assert.equal(x.get('view-routine').hidden,false);assert.equal(x.state().hour,1)
+ }finally{x.close()}
+});
+test('compact HUD displays only three state groups, with map details outside it',async()=>{
+ const x=await session();try{
+  assert.equal(x.get('stats').children[0].children.length,3);
+  assert.ok(x.get('view-world').contains(x.get('last')));
+  assert.ok(x.get('view-world').contains(x.get('world-needs')));
+  assert.match(x.get('world-next').textContent,/Ahora \(plan\)/);
+  assert.ok(!x.get('view-world').contains(x.get('event')));
+ }finally{x.close()}
+});
+test('map assets reuse vector components, with detail isolated from domain state',()=>{
+ const map=readFileSync(new URL('../web/city.svg',import.meta.url),'utf8');
+ const details=readFileSync(new URL('../web/city-detail.svg',import.meta.url),'utf8');
+ assert.ok(map.includes('viewBox="0 0 900 600"'));assert.ok(details.includes('viewBox="0 0 900 600"'));
+ for(const id of ['apartment','shop','dojo','civic','tree','bench','lamp','crosswalk']){assert.ok(map.includes('id="'+id+'"'));assert.ok(map.includes('href="#'+id+'"'))}
 });
