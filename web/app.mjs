@@ -1,4 +1,5 @@
 import {domesticActions} from './domain/domestic.mjs';
+import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './ui/map-camera.mjs';
 import {world} from './world.mjs';
 import {initial,activities,load,dayNames,dayIndex,plannedAt} from './engine.mjs';
 import {executeCommand,createTraceBuffer} from './application/commands.mjs';
@@ -11,13 +12,41 @@ let s=initial(),timer=null,editDay=dayIndex(0),saveWarning='',speed=1,refreshDeb
 try{const raw=localStorage.getItem(saveKey);if(raw)s=load(raw);editDay=dayIndex(s.hour)}catch{saveWarning='No se pudo cargar la partida anterior. No se sobrescribirá hasta que avances o guardes una rutina.'}
 const $=id=>document.getElementById(id);
 const views=['world','profile','contacts','routine','economy','journal','settings'];
-let activeView='world',activeContact=null;
+let activeView='world',activeContact=null,camera=initialCamera();
 const needLabels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés'};
 const criticalNeed=k=>k==='stress'?s[k]>75:s[k]<25;
 function showView(view){if(!views.includes(view))return;activeView=view;for(const id of views){$('view-'+id).hidden=id!==view;const tab=$('tab-'+id);if(id===view)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current')}renderView()}
 for(const view of views)$('tab-'+view).onclick=()=>showView(view);
 const el=(tag,text,cls)=>{let n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n};
 function btn(text,fn,disabled=false){let b=el('button',text);b.disabled=disabled;b.onclick=fn;return b}
+function updateCamera(){
+ const scene=$('map-scene');scene.style.transform=cameraTransform(camera);
+ $('map-zoom').textContent=Math.round(camera.zoom*100)+' %';
+ $('map-plus').disabled=camera.zoom>=3;$('map-minus').disabled=camera.zoom<=1;
+ for(const id of ['map-up','map-down','map-left','map-right'])$(id).disabled=camera.zoom===1;
+ for(const marker of scene.children)marker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
+}
+$('map-plus').onclick=()=>{camera=zoomCamera(camera,.5);updateCamera()};
+$('map-minus').onclick=()=>{camera=zoomCamera(camera,-.5);updateCamera()};
+$('map-center').onclick=()=>{camera=centerCamera(camera,world.places.find(p=>p.id===s.place));updateCamera()};
+for(const [id,dx,dy] of [['map-up',0,20],['map-down',0,-20],['map-left',20,0],['map-right',-20,0]])$(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera()};
+for(const p of world.places){const option=el('option',p.name);option.value=p.id;$('destination').append(option)}
+$('destination').value=s.place;
+$('go-destination').onclick=()=>run({type:'move',id:$('destination').value});
+$('view-agenda').onclick=()=>showView('routine');
+function renderNeeds(target){
+ const rows=needKeys.map(k=>{const n=needLabels[k],row=el('div',n+' '+Math.round(s[k])+'%','row'),p=document.createElement('progress');p.max=100;p.value=s[k];p.setAttribute('aria-label',n);if(criticalNeed(k))row.classList.add('critical');row.append(p);return row});
+ $(target).replaceChildren(...rows);
+}
+function upcoming(){
+ const entries=[];let previous=null;
+ for(let offset=0;offset<168&&entries.length<3;offset++){
+  const h=s.hour+offset,id=plannedAt({...s,hour:h});if(id===previous)continue;previous=id;
+  const time=String(h%24).padStart(2,'0')+':00',prefix=offset===0?'Ahora (plan) · ':Math.floor(h/24)!==Math.floor(s.hour/24)?dayNames[dayIndex(h)]+' '+time+' · ':time+' · ';
+  entries.push(el('li',prefix+activities[id].label));
+ }
+ $('world-next').replaceChildren(...entries);
+}
 function contactRelation(player,npc){return player.parents.includes(npc.id)?'Familia':player.friends.includes(npc.id)?'Amistad':'Conocido'}
 function renderContacts(){
  const player=world.npcs.find(n=>n.id==='p'), known=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
@@ -36,11 +65,11 @@ function renderContacts(){
 }
 $('contact-back').onclick=()=>{const id=activeContact;activeContact=null;renderContacts();$('contact-'+id)?.focus()};
 function save(){try{localStorage.setItem(saveKey,JSON.stringify(s));saveWarning=''}catch{saveWarning='No se pudo guardar localmente.'}}
-function pause(){if(timer){clearInterval(timer);timer=null}$('auto').textContent='Automático'}
+function pause(){if(timer){clearInterval(timer);timer=null}$('auto').textContent='▶ Auto';$('auto').setAttribute('aria-pressed','false')}
 function run(command,manual=true){if(manual)pause();const result=executeCommand(s,command);if(!result.ok){pause();commandWarning=result.code+(result.attemptedHour===null?'':' · hora '+result.attemptedHour);render();return result}commandWarning='';s=result.state;traces.append(result.trace);save();render();return result}
 function render(){
  const date=new Date(Date.UTC(2030,0,1)+s.hour*3600000);
- let g=el('div','','stats');for(const [k,v] of [['Fecha',date.toISOString().slice(0,10)],['Hora',dayNames[dayIndex(s.hour)]+' '+String(s.hour%24).padStart(2,'0')+':00'],['Dinero',formatEuros(s.moneyCents)+' €'],['Próxima actividad',activities[plannedAt(s)].label]]){let n=el('div',k,'stat');n.append(el('strong',v));g.append(n)}$('stats').replaceChildren(g);
+ let g=el('div','','stats');for(const [k,v] of [['Fecha',date.toISOString().slice(0,10)],['Hora',dayNames[dayIndex(s.hour)]+' '+String(s.hour%24).padStart(2,'0')+':00'],['Saldo',formatEuros(s.moneyCents)+' €']]){let n=el('div',k,'stat');n.append(el('strong',v));g.append(n)}$('stats').replaceChildren(g);
  const critical=needKeys.filter(criticalNeed).map(k=>needLabels[k]+': '+Math.round(s[k])+'%');
  const urgent=$('urgent'), urgentText=critical.length?'Atención · '+critical.join(' · '):'';urgent.hidden=!critical.length;if(urgent.textContent!==urgentText)urgent.textContent=urgentText;
  $('last').textContent=s.last?'Última acción: '+(activities[s.last.actual]??domesticActions[s.last.actual]).label+(s.last.detail?' · '+s.last.detail:''):'Tu historia comienza en casa.';
@@ -54,12 +83,15 @@ function renderView(){
  if(activeView==='profile'){
  const player=world.npcs.find(n=>n.id==='p');
  $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),el('p','Familia: '+world.npcs.filter(n=>player.parents.includes(n.id)).map(n=>n.name).join(', ')),el('p','Intereses e historia personal: todavía no disponibles en el prototipo.'));
- $('needs').replaceChildren();for(const k of needKeys){const n=needLabels[k];let row=el('div',n+' '+Math.round(s[k])+'%','row'),p=document.createElement('progress');p.max=100;p.value=s[k];p.setAttribute('aria-label',n);if(criticalNeed(k))row.classList.add('critical');row.append(p);$('needs').append(row)}
+ renderNeeds('needs');
  $('skills').replaceChildren();for(const [k,n] of Object.entries({coding:'Programación',judo:'Judo',social:'Social'})){let row=el('div',n+' '+s.skills[k].toFixed(1),'row'),p=document.createElement('progress');p.max=100;p.value=s.skills[k];p.setAttribute('aria-label',n);row.append(p);$('skills').append(row)}
 
  }else if(activeView==='world'){
- let map=el('div','','map');for(const p of world.places){let b=btn(p.icon+' '+p.name,()=>run({type:'move',id:p.id}),!!s.event);b.id='place-'+p.id;b.style.left=p.x+'%';b.style.top=p.y+'%';if(p.id===s.place)b.className='current';map.append(b)}$('map').replaceChildren(map);
- let loc=world.places.find(p=>p.id===s.place);$('location').replaceChildren(el('p',loc.description));if(loc.rooms){let r=el('div','','rooms');for(const name of loc.rooms)r.append(el('span',name));$('location').append(r)}
+ const scene=$('map-scene');if(!scene.children.length)for(const p of world.places){const b=btn(p.icon+' '+p.name,()=>run({type:'move',id:p.id}));b.id='place-'+p.id;b.style.left=p.x+'%';b.style.top=p.y+'%';scene.append(b)}
+ for(const p of world.places){const b=$('place-'+p.id);b.disabled=!!s.event;b.className=p.id===s.place?'current':'';b.setAttribute('aria-label',p.name+(p.id===s.place?' (ubicación actual)':' · Ir'))}
+ $('go-destination').disabled=!!s.event;updateCamera();
+ renderNeeds('world-needs');upcoming();
+ let loc=world.places.find(p=>p.id===s.place);$('world-location').textContent='En '+loc.name;$('location').replaceChildren(el('p',loc.description));if(loc.rooms){let r=el('div','','rooms');for(const name of loc.rooms)r.append(el('span',name));$('location').append(r)}
  $('actions').replaceChildren();for(const [id,a] of Object.entries(activities))if(id!=='travel'&&(!a.place||a.place===s.place)){const b=btn(a.label+(a.costCents?' · '+formatEuros(a.costCents)+' €':''),()=>run({type:'activity',id}),!!s.event||!canAfford(s.moneyCents,a.costCents??'0'));b.id='action-'+id;$('actions').append(b)}
 
  }else if(activeView==='routine'){
@@ -76,9 +108,9 @@ function renderView(){
  const target=focused&&$(focused);if(target&&target!==document.activeElement&&!target.disabled&&$('view-'+activeView).contains(target))target.focus({preventScroll:true});
 }
 $('hour').onclick=()=>run({type:'advance',hours:1});$('day').onclick=()=>run({type:'advance',hours:24});$('week').onclick=()=>run({type:'advance',hours:168});
-$('auto').onclick=()=>{if(timer)pause();else{timer=setInterval(()=>run({type:'advance',hours:1},false),Math.max(16,600/speed));$('auto').textContent='Pausar'}};
+$('auto').onclick=()=>{if(timer)pause();else{timer=setInterval(()=>run({type:'advance',hours:1},false),Math.max(16,600/speed));$('auto').textContent='Ⅱ Pausa';$('auto').setAttribute('aria-pressed','true')}};
 $('copydays').onclick=()=>{pause();if(confirm('¿Copiar este día a los cinco días laborables?')){run({type:'routine.copyWorkdays',day:editDay})}};
 $('defaultdays').onclick=()=>{pause();if(confirm('¿Restaurar las rutinas semanales predeterminadas?')){run({type:'routine.restore'})}};
-$('reset').onclick=()=>{pause();if(confirm('¿Reiniciar partida?')){editDay=dayIndex(0);activeContact=null;s=initial();traces.clear();commandWarning='';save();render()}};render();
+$('reset').onclick=()=>{pause();if(confirm('¿Reiniciar partida?')){editDay=dayIndex(0);activeContact=null;camera=initialCamera();s=initial();$('destination').value=s.place;traces.clear();commandWarning='';save();render()}};$('auto').setAttribute('aria-pressed','false');render();
 
 if(debugMode){const {mountDebug}=await import('./debug/ui.mjs');refreshDebug=mountDebug({getState:()=>s,commit:next=>{pause();s=next;save();render()},getTrace:()=>traces.read(),appendTrace:records=>traces.append(records),pause,setSpeed:n=>{speed=n},loadNormal:()=>{const raw=localStorage.getItem('routinebound-v1');if(!raw)throw Error('No hay partida normal guardada');const next=load(raw);s=next;traces.clear();save();render()}});document.body.classList.add('debug-mode');}
