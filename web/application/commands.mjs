@@ -1,5 +1,5 @@
 import {initial,load,step,move,decide,activities,plannedAt,defaultWeek,executeDomesticHour} from '../engine.mjs';
-import {advanceDomestic,planDomestic} from '../domain/domestic.mjs';
+import {advanceDomestic,planDomestic,hasPreparedMeal} from '../domain/domestic.mjs';
 import {planProvision} from './provisioning.mjs';
 import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
@@ -55,7 +55,7 @@ export function executeCommand(state,command,{traceLimit=200}={}){
    const menu=before.domestic?.menu;
    if(automatic&&menu?.mode==='automatic'&&(action==='rest'||action==='eat')&&
      before.energy>=10&&before.hydration>=12&&
-     prioritizeCare(before,action,-2,false)===action){
+     prioritizeCare(before,action,-2,hasPreparedMeal(before.domestic,before.hour))===action){
     const summary=menuSummary(menu,before.hour);
     // Eat an existing portion first at a meal slot, even if below stock target.
     const target=action==='eat'?1:summary.targetPortions;
