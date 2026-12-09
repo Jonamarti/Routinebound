@@ -33,7 +33,7 @@ try {
   requireGate(result.status === 0, 'Test runner failed: ' + result.status);
   const summary = Object.fromEntries([...result.stdout.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\r?$/gm)]
     .map(match => [match[1], Number(match[2])]));
-  requireGate(summary.tests >= 267 && summary.pass === summary.tests &&
+  requireGate(summary.tests >= 275 && summary.pass === summary.tests &&
     ['fail', 'cancelled', 'skipped', 'todo'].every(key => summary[key] === 0),
     'Incomplete or invalid test summary: ' + JSON.stringify(summary));
   console.log('Gate passed: ' + summary.tests + ' tests; ' + files.length + ' syntax checks.');
