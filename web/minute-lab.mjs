@@ -2,6 +2,7 @@
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations} from './application/minute-engine.mjs';
 import {activities} from './engine.mjs';
+import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
 import {clockParts,MAX_MINUTE,addMinutes} from './domain/clock.mjs';
 import {dayNames} from './domain/routines.mjs';
@@ -22,7 +23,8 @@ const labels={EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda e
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
- confirmReset=()=>globalThis.confirm('¿Reiniciar únicamente el laboratorio granular?')}={}){
+ confirmReset=()=>globalThis.confirm('¿Reiniciar únicamente la partida granular?'),
+ confirmRoutine=message=>globalThis.confirm(message)}={}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  let state=createMinuteGame(),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
@@ -97,7 +99,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type==='routine.set'?'Rutina guardada.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();
  }
  function bars(id,values,names){
@@ -131,9 +133,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('start').disabled=busy||!!a||!choice||wrong||!affordable;
   $('travel').disabled=busy||!!a||$('destination').value===state.place;
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?'No hay fondos suficientes.':'Las acciones iniciadas avanzan con el reloj.';
-  $('edit').disabled=busy||!!a;
-  bars('needs',readMinuteNeeds(state.needs),needLabels);bars('skills',state.skills,skillLabels);
+  $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
+  const needs=readMinuteNeeds(state.needs);
+  bars('needs',needs,needLabels);bars('world-needs',needs,needLabels);bars('skills',state.skills,skillLabels);
   $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
+  $('world-plan').textContent=$('plan').textContent;
+  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),el('p','Comida: '+formatEuros(economyRules.mealCost)+' € por ración · Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p','Compra de ingredientes y despensa: pendientes de integración granular.'));
+  shell.refresh(state);
   const blocks=[];
   state.week[time.dayIndex].forEach((id,h)=>{const last=blocks.at(-1);if(last?.id===id)last.end=h+1;else blocks.push({id,start:h,end:h+1});});
   $('agenda').replaceChildren(...blocks.map(b=>{
@@ -144,6 +150,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('breakdown').replaceChildren(...Object.entries(report?.minutes??{}).map(([id,n])=>el('li',activities[id].label+': '+duration(n))));
   $('log').replaceChildren(...state.log.map(line=>el('p',line)));
  }
+ const shell=mountMinuteShell({doc,getState:()=>state,render});
  $('action').onchange=$('destination').onchange=render;
  for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
  $('finish').onclick=()=>{const p=activityProgress(state.timeline);if(p)fast(p.remaining);};
@@ -156,7 +163,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
- $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame();locked=false;target=null;report=null;status='Laboratorio reiniciado.';save();syncEdit();render();};
+ $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
+ $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame();locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();shell.reset();render();};
  render();
  return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
 }
