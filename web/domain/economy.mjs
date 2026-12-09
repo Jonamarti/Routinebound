@@ -102,3 +102,15 @@ export function settleOpportunity(balance,event,accept){
    const result=settle(balance,credit==='0'?[]:[{reason:'activity.income',target:'work',deltaCents:credit,requiresFunds:false}]);
    return {...result,remainder:Number(accrued%60n),elapsedMinutes,paidMinutes,practiceMinutes};
  }
+
+// Called exactly once after a committed elapsed minute. One-time purchases
+// are charged only upon completion; housing is due once at each midnight.
+export function settleMinuteEnd(balance,id,activity,minuteAfter,completed){
+ requireMoney(Number.isSafeInteger(minuteAfter)&&minuteAfter>0&&minuteAfter<=6_000_000_000&&typeof completed==='boolean','INVALID_SETTLEMENT_MINUTE');
+ const cost=activity.costCents??'0';
+ requireMoney(validCost(cost),'INVALID_MONEY');
+ const movements=[];
+ if(completed&&cost!=='0')movements.push({reason:'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
+ if(minuteAfter%1440===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});
+ return settle(balance,movements);
+}
