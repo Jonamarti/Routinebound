@@ -1,8 +1,9 @@
 import {initial,load,step,move,decide,activities,plannedAt,defaultWeek,executeDomesticHour} from '../engine.mjs';
-import {advanceDomestic,planDomestic} from '../domain/domestic.mjs';
-import {configureMenu} from '../domain/menu.mjs';
+import {advanceDomestic,planDomestic,hasPreparedMeal} from '../domain/domestic.mjs';
+import {planProvision} from './provisioning.mjs';
+import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
-import {needKeys as needs} from '../domain/needs.mjs';
+import {prioritizeCare,needKeys as needs} from '../domain/needs.mjs';
 import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
@@ -48,8 +49,24 @@ export function executeCommand(state,command,{traceLimit=200}={}){
   requireValue(Number.isInteger(traceLimit)&&traceLimit>=1&&traceLimit<=10000,'TRACE_LIMIT');
   assertState(state);requireValue(command&&typeof command==='object'&&typeof command.type==='string','COMMAND_INVALID');
   let next=structuredClone(state),code='OK';
-  function tick(action){
+  function tick(action,automatic=false){
    attemptedHour=next.hour;const before=next;
+   // Only scheduled leisure/meal slots may be repurposed; never manual actions.
+   const menu=before.domestic?.menu;
+   if(automatic&&menu?.mode==='automatic'&&(action==='rest'||action==='eat')&&
+     before.energy>=10&&before.hydration>=12&&
+     prioritizeCare(before,action,-2,hasPreparedMeal(before.domestic,before.hour))===action){
+    const summary=menuSummary(menu,before.hour);
+    // Eat an existing portion first at a meal slot, even if below stock target.
+    const target=action==='eat'?1:summary.targetPortions;
+    const plan=planProvision(before,{targetPortions:target,budgetCents:summary.remainingCents});
+    const first=plan.commands[0];
+    if(first){
+     const candidate=first.type==='move'?move(before,first.id):executeDomesticHour(before,first);
+     check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
+     push(trace(before,candidate,command.type,action,'AUTO_PROVISION',first.type==='move'?null:first));next=candidate;return;
+    }
+   }
    const candidate=step(before,action);
    check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
    push(trace(before,candidate,command.type,action,outcome(before,candidate)));next=candidate;
@@ -57,7 +74,7 @@ export function executeCommand(state,command,{traceLimit=200}={}){
   switch(command.type){
    case 'advance': {
     requireValue(Number.isInteger(command.hours)&&command.hours>=1&&command.hours<=8760,'INVALID_DURATION');
-    for(let i=0;i<command.hours&&!next.event;i++)tick(plannedAt(next));
+    for(let i=0;i<command.hours&&!next.event;i++)tick(plannedAt(next),true);
     if(next.event)code='EVENT_PENDING';
     break;
    }
