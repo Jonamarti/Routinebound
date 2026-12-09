@@ -12,7 +12,7 @@ import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
-import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortions} from '../domain/minute-food.mjs';
+import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -82,7 +82,10 @@ export function executeMinuteCommand(state,command){
     check(!a.place||a.place===s.place,'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
      (!(fixed.has(cmd.id)||isFood)||duration===expected),'INVALID_DURATION');
-    if(isFood)planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
+    if(isFood){
+     planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
+     quoteMinuteFoodCompletion(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
+    }
     check(canAfford(s.moneyCents,a.costCents??'0'),'INSUFFICIENT_FUNDS');
     const percent=cmd.practicePercent??(eligible(cmd.id)?100:0);
     check(validPercent(percent)&&(eligible(cmd.id)||percent===0),'INVALID_PRACTICE');
@@ -155,7 +158,7 @@ export function executeMinuteCommand(state,command){
     while(s.timeline.minute<until){
      if(!s.timeline.activity){
       if(!automatic)break;
-      const decision=planFoodProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortions(s.food)>0}:{});
+      const decision=planFoodProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortionsAt(s.food,s.timeline.minute+minuteDurations.eat)>0}:{});
       if(decision.duration>MAX_MINUTE-s.timeline.minute){code='CLOCK_HORIZON';break;}
       begin(decision,true);
       decisions.push({minute:s.timeline.minute,...decision});
