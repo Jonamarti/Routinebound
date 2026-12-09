@@ -77,6 +77,10 @@ export function executeMinuteCommand(state,command){
     const until=addMinutes(s.timeline.minute,command.minutes);
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
      const active=s.timeline.activity,a=activities[active.id];
+     // A normal affordability block must preserve the elapsed prefix even
+     // if an earlier minute crossed midnight. Stop before the unpaid final
+     // minute; the caller can cancel or otherwise resolve the blockage.
+     if(s.timeline.minute+1===active.end&&!canAfford(s.moneyCents,a.costCents??'0')){code='INSUFFICIENT_FUNDS';break;}
      const offset=s.timeline.minute-active.start;
      // A deterministic distribution of effective practice over the occupied
      // interval; neither extra elapsed time nor extra paid time is created.
