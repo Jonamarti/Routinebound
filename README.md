@@ -5,6 +5,6 @@ Node 22+: `npm start` y abrir http://localhost:8080. `npm test` ejecuta pruebas 
 [Diseño](docs/DESIGN.md). Publicación: Settings > Pages > GitHub Actions, workflow CI (main: test → package → deploy). El prototipo no contiene aún la economía ni política completas. Licencia pendiente.
 
 ## Desarrollo
-Abre la aplicación con `?debug=1` y pulsa F2 o DEV. [Manual de depuración](docs/DEBUG.md). El guardado de pruebas está separado.
+La entrada principal abre el motor granular (`minute.html`). El prototipo horario sigue disponible en `hourly.html`; `?debug=1` en la entrada principal abre su depuración, con F2 o DEV. [Manual de depuración](docs/DEBUG.md). Los tres guardados (granular, horario y depuración horaria) son independientes; no se migran partidas antiguas. La alimentación del motor granular conserva temporalmente el coste directo y los viajes una duración de 30 minutos.
 
 Engineering rules: [docs/ENGINEERING.md](docs/ENGINEERING.md).
