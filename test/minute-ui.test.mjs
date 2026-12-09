@@ -40,13 +40,13 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
  return {app,get,data,queue,step,drain,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
-test('granular browser page has unique controls, entry and a link from normal game',()=>{
+test('granular browser page has unique controls, entry and a link from hourly prototype',()=>{
  assert.equal(new Set(ids).size,ids.length);
  for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){
   assert.ok(ids.includes('m-'+id),id);
  }
  assert.match(html,/src="minute-lab-entry\.mjs"/);
- assert.match(readFileSync(new URL('../web/index.html',import.meta.url),'utf8'),/href="minute\.html"/);
+ assert.match(readFileSync(new URL('../web/hourly.html',import.meta.url),'utf8'),/href="minute\.html"/);
 });
 test('real manual action completes in one minute with independent local save',()=>{
  const data=new Map([['routinebound-v1','legacy']]);
