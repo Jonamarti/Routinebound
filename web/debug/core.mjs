@@ -1,3 +1,4 @@
+import {planProvision,executeProvision} from '../application/provisioning.mjs';
 import {initializeDomestic} from '../domain/domestic.mjs';
 import {initial} from '../engine.mjs';
 import {assertState,executeCommand} from '../application/commands.mjs';
@@ -36,8 +37,9 @@ const scenarios=new Map([
 ]);
 export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTrace=()=>[],appendTrace=()=>{}}){
  const history=[],undo=[],snapshots=new Map();
- let pendingTrace=[];
+ let pendingTrace=[],pendingResult=null;
  function normalCommand(s,command){const r=executeCommand(s,command);requireValue(r.ok,r.code+': '+(r.error||'command failed'));pendingTrace=r.trace;return r.state}
+ function provisionOptions([target,budget]){return {targetPortions:number(target,1,4,true),budgetCents:parseEuros(budget)}}
  const commands=new Map([
  ['module.list',read('Módulos, dependencias y estado',0,s=>moduleStatus(s))],
  ['module.set',edit('module.set <learning|events> <on|off>',2,(s,[id,value])=>setModule(s,id,enumValue(value,['on','off'])==='on'))],
@@ -45,6 +47,8 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['profile.set',edit('profile.set <full|learning|basic>',1,(s,[name])=>configure(s,moduleConfig(name)))],
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
+ ['domestic.quote',read('domestic.quote <raciones 1–4> <presupuesto euros>',2,(s,args)=>planProvision(s,provisionOptions(args)))],
+ ['domestic.provision',edit('domestic.provision <raciones 1–4> <presupuesto euros>',2,(s,args)=>{const r=executeProvision(s,provisionOptions(args));pendingTrace=r.trace;pendingResult={status:r.status,reason:r.reason,purchaseCents:r.purchaseCents,projectedHours:r.plan.projectedHours};return r.state})],
  ['domestic.inspect',read('Inventario doméstico de laboratorio',0,s=>s.domestic)],
  ['domestic.buy',edit('domestic.buy <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.buy',product,quantity:number(n,1,100,true)}))],
  ['domestic.cook',edit('domestic.cook <rice-vegetables> <raciones 1–4>',2,(s,[recipe,n])=>normalCommand(s,{type:'domestic.cook',recipe,quantity:number(n,1,4,true)}))],
@@ -74,7 +78,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  function getSnapshot(){return clone(getState())}
  function record(entry){history.push(clone(entry));if(history.length>100)history.shift()}
  function execute(line){
-  let before;pendingTrace=[];
+  let before;pendingTrace=[];pendingResult=null;
   try{
    requireValue(typeof line==='string'&&line.length<=256&&line.trim().length>0,'Comando vacío o demasiado largo');
    const [name,...args]=line.trim().split(/\s+/);const def=commands.get(name);
@@ -90,8 +94,8 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
      requireValue(undo.length>0,'No hay modificaciones para deshacer');const next=clone(undo.at(-1));validate(next);commit(next);undo.pop();result='Cambio deshecho';
     }else{
      const next=def.fn(clone(before),args);validate(next);
-     commit(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();
-     result={hour:next.hour,advancedHours:next.hour-before.hour,moneyCents:next.moneyCents,event:next.event};
+     if(!pendingResult||pendingTrace.length){commit(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();}
+     result={hour:next.hour,advancedHours:next.hour-before.hour,moneyCents:next.moneyCents,event:next.event,...(pendingResult??{})};
     }
    }
    const entry={command:line,hour:before.hour,ok:true,result};
