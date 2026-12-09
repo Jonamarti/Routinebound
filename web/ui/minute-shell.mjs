@@ -1,0 +1,75 @@
+// Shared map camera and gesture primitives; view/navigation state never
+// mutates the simulated world. Travel is still an explicit engine command.
+import {world} from '../world.mjs';
+import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './map-camera.mjs';
+import {mountMapGestures} from './map-gestures.mjs';
+
+export const minuteViews=Object.freeze(['world','profile','contacts','routine','economy','journal','settings']);
+export function mountMinuteShell({doc,getState,render}){
+ const $=id=>doc.getElementById('m-'+id);
+ const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
+ const scene=$('map-scene'),frame=$('map'),markers=new Map();
+ let camera=initialCamera(),view='world',contact=null;
+ const player=world.npcs.find(n=>n.id==='p');
+ const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
+ const relation=n=>player.parents.includes(n.id)?'Familia':'Amistad';
+ function showView(id){
+  if(!minuteViews.includes(id))return;
+  view=id;
+  for(const name of minuteViews){
+   $('view-'+name).hidden=name!==id;
+   if(name===id)$('tab-'+name).setAttribute('aria-current','page');
+   else $('tab-'+name).removeAttribute('aria-current');
+  }
+ }
+ for(const id of minuteViews)$('tab-'+id).onclick=()=>showView(id);
+ $('view-agenda').onclick=()=>showView('routine');
+ function updateCamera(){
+  scene.style.transform=cameraTransform(camera);frame.setAttribute('data-detail',camera.zoom>=2?'near':'district');
+  $('map-zoom').textContent=Math.round(camera.zoom*100)+' %';
+  $('map-plus').disabled=camera.zoom>=3;$('map-minus').disabled=camera.zoom<=1;
+  for(const id of ['map-up','map-down','map-left','map-right'])$(id).disabled=camera.zoom===1;
+  for(const marker of markers.values())marker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
+ }
+ for(const p of world.places){
+  const n=el('button',p.icon+' '+p.name);n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
+  n.onclick=()=>{$('destination').value=p.id;render();};scene.append(n);markers.set(p.id,n);
+ }
+ $('map-plus').onclick=()=>{camera=zoomCamera(camera,.5);updateCamera();};
+ $('map-minus').onclick=()=>{camera=zoomCamera(camera,-.5);updateCamera();};
+ $('map-center').onclick=()=>{camera=centerCamera(camera,world.places.find(p=>p.id===getState().place));updateCamera();};
+ for(const [id,dx,dy] of [['map-up',0,20],['map-down',0,-20],['map-left',20,0],['map-right',-20,0]])
+  $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
+ mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
+ function renderContact(){
+  const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
+  if(n)$('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p','Horarios e intereses: aún no simulados.'));
+ }
+ const contactButtons=new Map();
+ for(const n of contacts){
+  const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
+  b.onclick=()=>{contact=n.id;renderContact();$('contact-back').focus();};$('contacts').append(b);contactButtons.set(n.id,b);
+ }
+ $('contact-back').onclick=()=>{const b=contactButtons.get(contact);contact=null;renderContact();b?.focus();};
+ $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),
+  el('p','Familia: '+contacts.filter(n=>player.parents.includes(n.id)).map(n=>n.name).join(', ')),
+  el('p','Intereses e historia personal: todavía no disponibles.'));
+ function refresh(state){
+  const loc=world.places.find(p=>p.id===state.place);
+  const selected=world.places.find(p=>p.id===$('destination').value)??loc;
+  for(const p of world.places){
+   const b=markers.get(p.id);b.className=(p.id===loc.id?'current ':'')+(p.id===selected.id?'selected-place':'');
+   b.setAttribute('aria-label',p.name+(p.id===loc.id?' (ubicación actual)':' · Consultar'));
+   b.setAttribute('aria-pressed',String(p.id===selected.id));
+   if(p.id===loc.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');
+  }
+  $('selected-name').textContent=selected.name;$('selected-description').textContent=selected.description;
+  $('selected-facts').textContent=selected.id==='home'?world.building.floors+' plantas · '+world.building.units.length+' viviendas · '+world.building.shops.length+' locales':'';
+  $('location').replaceChildren(el('p',loc.description));
+  if(loc.rooms){const rooms=el('div');rooms.className='rooms';for(const name of loc.rooms)rooms.append(el('span',name));$('location').append(rooms);}
+  updateCamera();
+ }
+ function reset(){contact=null;renderContact();camera=initialCamera();showView('world');}
+ showView(view);renderContact();updateCamera();
+ return {refresh,reset,getView:()=>view};
+}
