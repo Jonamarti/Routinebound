@@ -1,7 +1,8 @@
 // Browser adapter for the minute laboratory. All gameplay mutations use
 // executeMinuteCommand; timers schedule commands but never own game time.
-import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations} from './application/minute-engine.mjs';
-import {activities} from './engine.mjs';
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
+import {foodQuantity,preparedPortions} from './domain/minute-food.mjs';
+import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
 import {clockParts,MAX_MINUTE,addMinutes} from './domain/clock.mjs';
@@ -9,7 +10,7 @@ import {dayNames} from './domain/routines.mjs';
 import {activityProgress} from './domain/timeline.mjs';
 import {minutePlannedAt} from './domain/minute-routines.mjs';
 import {readMinuteNeeds} from './domain/minute-needs.mjs';
-import {canAfford,economyRules,formatEuros} from './domain/economy.mjs';
+import {canAfford,economyRules,formatEuros,parseEuros} from './domain/economy.mjs';
 
 export const minuteSaveKey='routinebound-minute-lab-v2';
 export const fastChunkMinutes=120;
@@ -19,7 +20,7 @@ const skillLabels={coding:'Programación',judo:'Judo',social:'Social'};
 const placeName=id=>world.places.find(p=>p.id===id).name;
 const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
 const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
-const labels={EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+const labels={FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
@@ -49,6 +50,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('speed').value='5';
  function syncEdit(){ $('edit-action').value=state.week[Number($('edit-day').value)][Number($('edit-hour').value)]; }
  syncEdit();
+ function syncFood(){const d=state.food;$('food-target').value=String(d?.target??14);$('food-budget').value=formatEuros(d?.budgetCents??'4400');}
+ syncFood();
  $('edit-day').onchange=$('edit-hour').onchange=syncEdit;
  function stop(message){
   generation++;
@@ -82,7 +85,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(!r.ok){stop();render();return;}
   collect(r);
   if(target!==null&&state.timeline.minute>=target)target=null;
-  if(r.code==='EVENT_PENDING'||r.code==='INSUFFICIENT_FUNDS'||r.code==='CLOCK_HORIZON'){
+  if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'){
    stop(labels[r.code]);render();return;
   }
   if(mode==='fast'&&target===null){stop('Salto completado.');render();return;}
@@ -99,8 +102,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':'Actividad iniciada. Puedes avanzar el reloj.';}
-  render();
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Menú automático guardado.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  render();return r;
  }
  function bars(id,values,names){
   $(id).replaceChildren(...Object.entries(names).map(([k,name])=>{
@@ -129,16 +132,33 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('accept').disabled=locked||!pending||!canAfford(state.moneyCents,economyRules.opportunityCost);
   $('reject').disabled=locked||!pending;
   const choice=activities[$('action').value],wrong=!!choice?.place&&choice.place!==state.place;
-  const affordable=choice&&canAfford(state.moneyCents,choice.costCents??'0');
+  const prepared=state.food!=null&&$('action').value==='eat';
+  const affordable=choice&&(prepared?preparedPortions(state.food)>0:canAfford(state.moneyCents,choice.costCents??'0'));
   $('start').disabled=busy||!!a||!choice||wrong||!affordable;
   $('travel').disabled=busy||!!a||$('destination').value===state.place;
-  $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?'No hay fondos suficientes.':'Las acciones iniciadas avanzan con el reloj.';
+  $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
   const needs=readMinuteNeeds(state.needs);
   bars('needs',needs,needLabels);bars('world-needs',needs,needLabels);bars('skills',state.skills,skillLabels);
   $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
   $('world-plan').textContent=$('plan').textContent;
-  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),el('p','Comida: '+formatEuros(economyRules.mealCost)+' € por ración · Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p','Compra de ingredientes y despensa: pendientes de integración granular.'));
+  const food=state.food;
+  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),el('p','Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p',food?'Las raciones preparadas no tienen un coste adicional al consumirlas.':'Comida de coste directo: '+formatEuros(economyRules.mealCost)+' € por ración.'));
+  $('food-enable').hidden=!!food;$('food-enable').disabled=busy||!!a||!!food;
+  $('food-config').hidden=!food;$('food-save').disabled=busy||!!a||!food;
+  $('food-target').disabled=$('food-budget').disabled=busy||!!a||!food;
+  const foodStatus=$('food-status');
+  if(food){
+   const ready=preparedPortions(food),remaining=BigInt(food.budgetCents)-BigInt(food.weekSpentCents);
+   foodStatus.replaceChildren(
+    el('p','Menú '+(food.mode==='automatic'?'automático':'manual')+' · Objetivo: '+food.target+' raciones por lote'),
+    el('p','Nevera: '+foodQuantity(food,'fridge','meal')+' · Congelador: '+foodQuantity(food,'freezer','meal')+' · Total preparado: '+ready),
+    el('p','Bolsa: '+foodQuantity(food,'bag')+' ingredientes · Despensa: '+foodQuantity(food,'pantry')+' ingredientes'),
+    el('p','Presupuesto semanal: '+formatEuros(food.budgetCents)+' € · Gastado: '+formatEuros(food.weekSpentCents)+' €'),
+    el('p','Raciones cocinadas: '+food.cooked+' · Consumidas: '+food.eaten+' · Desechadas: '+food.homeWaste.meal),
+    el('p',ready?'Hay raciones disponibles.':remaining<=0n?'Sin raciones; presupuesto agotado.':'Sin raciones; la rutina buscará ingredientes y tiempo para cocinar.'));
+  }else foodStatus.textContent='Modo de coste directo. Activa el menú para probar la compra y preparación reales; el hogar empieza sin ingredientes ni raciones.';
+
   shell.refresh(state);
   const blocks=[];
   state.week[time.dayIndex].forEach((id,h)=>{const last=blocks.at(-1);if(last?.id===id)last.end=h+1;else blocks.push({id,start:h,end:h+1});});
@@ -165,7 +185,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
  $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
  $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};
- $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame();locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();shell.reset();render();};
+ $('food-enable').onclick=()=>{const r=manual({type:'food.enable'},{clearTarget:true});if(r?.ok)syncFood();};
+ $('food-save').onclick=()=>{try{const target=Number($('food-target').value),budgetCents=parseEuros($('food-budget').value);const r=manual({type:'food.configure',mode:'automatic',target,budgetCents});if(r?.ok)syncFood();}catch{status=labels.FOOD_CONFIG;render();}};
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame();locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();shell.reset();render();};
  render();
  return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
 }
