@@ -1,3 +1,4 @@
+import {menuSummary} from '../domain/menu.mjs';
 import {planProvision,executeProvision} from '../application/provisioning.mjs';
 import {initializeDomestic} from '../domain/domestic.mjs';
 import {initial} from '../engine.mjs';
@@ -47,6 +48,8 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['profile.set',edit('profile.set <full|learning|basic>',1,(s,[name])=>configure(s,moduleConfig(name)))],
  ['help',read('Lista de comandos y argumentos',0,()=>listCommands())],
  ['trace.list',read('Últimas acciones ordinarias de esta sesión',0,()=>getTrace())],
+ ['menu.inspect',read('Configuración y gasto semanal',0,s=>s.domestic?.menu?menuSummary(s.domestic.menu,s.hour):null)],
+ ['menu.configure',edit('menu.configure <manual|automatic> <euros/semana> <raciones L,M,X,J,V,S,D>',3,(s,[mode,budget,targets])=>normalCommand(s,{type:'menu.configure',mode,budgetCents:parseEuros(budget),dailyTargets:targets.split(',').map(n=>number(n,1,4,true))}))],
  ['domestic.quote',read('domestic.quote <raciones 1–4> <presupuesto euros>',2,(s,args)=>planProvision(s,provisionOptions(args)))],
  ['domestic.provision',edit('domestic.provision <raciones 1–4> <presupuesto euros>',2,(s,args)=>{const r=executeProvision(s,provisionOptions(args));pendingTrace=r.trace;pendingResult={status:r.status,reason:r.reason,purchaseCents:r.purchaseCents,projectedHours:r.plan.projectedHours};return r.state})],
  ['domestic.inspect',read('Inventario doméstico de laboratorio',0,s=>s.domestic)],
