@@ -302,3 +302,40 @@ test('food shortage notice is visible across views and does not create abstract 
   x.click('tab-journal');assert.match(x.get('summary').textContent,/Bloques sin raciones: 1/);
  }finally{x.dispose();}
 });
+
+test('walking mode displays estimates and exact moving marker, then redirects from the road',()=>{
+ const x=session({state:createMinuteGame({profile:'basic'})});
+ try{
+  x.click('tab-settings');x.click('mobility-enable');
+  assert.match(x.get('mobility-status').textContent,/Red peatonal activa/);
+  x.click('tab-world');x.click('place-work');
+  assert.match(x.get('travel-quote').textContent,/960 m · 12 min a pie/);
+  x.click('travel');x.click('plus5');x.drain();
+  assert.equal(x.state().place,null);assert.match(x.get('place').textContent,/Vía pública/);
+  assert.equal(x.get('walker').hidden,false);
+  assert.equal(x.get('walker').style.left,(20+52*400/960)+'%');
+  assert.equal(x.get('place-home').getAttribute('aria-current'),null);
+  assert.match(x.get('remaining').textContent,/560 m a pie/);
+  x.click('place-home');assert.match(x.get('travel-quote').textContent,/400 m · 5 min a pie/);
+  x.click('redirect');assert.equal(x.state().timeline.activity.end,10);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,10);assert.equal(x.state().place,'home');
+  assert.equal(x.get('walker').hidden,true);
+  assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
+ }finally{x.dispose();}
+});
+test('roadside cancellation is visible and survives browser reload',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true})});
+ x.click('place-work');x.click('travel');x.click('plus5');x.drain();x.click('cancel');
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.equal(y.get('walker').hidden,false);
+  assert.match(y.get('location').textContent,/vía pública/i);
+  y.get('action').value='eat';y.get('action').onchange();
+  assert.equal(y.get('start').disabled,true);
+  y.click('place-work');assert.match(y.get('travel-quote').textContent,/560 m · 7 min/);
+  y.click('travel');y.click('finish');y.drain();
+  assert.equal(y.state().place,'work');assert.equal(y.state().timeline.minute,12);
+ }finally{y.dispose();}
+});
