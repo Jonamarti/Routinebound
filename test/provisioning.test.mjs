@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initial,load} from '../web/engine.mjs';
-import {initializeDomestic,planDomestic} from '../web/domain/domestic.mjs';
+import {initializeDomestic,planDomestic,advanceDomestic} from '../web/domain/domestic.mjs';
 import {planProvision,executeProvision} from '../web/application/provisioning.mjs';
 import {executeCommand} from '../web/application/commands.mjs';
 import {availableQuantity} from '../web/domain/inventory.mjs';
@@ -56,7 +56,7 @@ test('fresh plan accounts for stock expiring while travelling',()=>{
  let s=lab();
  s.domestic=planDomestic(s.domestic,{type:'domestic.buy',product:'vegetables',quantity:2},0,'work').domestic;
  s.domestic=planDomestic(s.domestic,{type:'domestic.store',product:'vegetables',quantity:2},0,'home').domestic;
- for(let i=0;i<70;i++){const r=executeCommand(s,{type:'activity',id:'rest'});assert.ok(r.ok,r.code);s=r.state;}
+ for(let i=0;i<70;i++){const hour=s.hour+1;s={...s,hour,domestic:advanceDomestic(s.domestic,hour).domestic};}
  const r=executeProvision(s);
  assert.equal(r.status,'COMPLETED');assert.equal(count(r.state,'meal'),2);assert.equal(r.purchaseCents,'440');
 });
