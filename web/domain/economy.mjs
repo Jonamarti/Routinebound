@@ -87,3 +87,18 @@ export function settleOpportunity(balance,event,accept){
   requireMoney(typeof accept==='boolean','INVALID_DECISION');
   return settle(balance,accept?[{reason:'event.investment',target:event,deltaCents:(-BigInt(economyRules.opportunityCost)).toString(),requiresFunds:true}]:[]);
 }
+
+
+ // Minute-native accrual: carry fractions of a cent until earned in full.
+ // Paid presence is deliberately independent of practice/attention.
+ export function settlePaidMinutes(balance,{elapsedMinutes,paidMinutes,practiceMinutes=paidMinutes,hourlyRateCents=economyRules.hourlyWage,remainder=0}){
+   requireMoney(validMoney(balance)&&validCost(hourlyRateCents),'INVALID_MONEY');
+   requireMoney(Number.isSafeInteger(elapsedMinutes)&&elapsedMinutes>=0&&
+     Number.isSafeInteger(paidMinutes)&&paidMinutes>=0&&paidMinutes<=elapsedMinutes&&
+     Number.isSafeInteger(practiceMinutes)&&practiceMinutes>=0&&practiceMinutes<=elapsedMinutes,'INVALID_ACTIVITY_MINUTES');
+   requireMoney(Number.isInteger(remainder)&&remainder>=0&&remainder<60,'INVALID_PAYROLL_REMAINDER');
+   const accrued=BigInt(hourlyRateCents)*BigInt(paidMinutes)+BigInt(remainder);
+   const credit=checkedCents(accrued/60n);
+   const result=settle(balance,credit==='0'?[]:[{reason:'activity.income',target:'work',deltaCents:credit,requiresFunds:false}]);
+   return {...result,remainder:Number(accrued%60n),elapsedMinutes,paidMinutes,practiceMinutes};
+ }
