@@ -1,9 +1,10 @@
-import {initial,load,step,move,decide,activities,plannedAt,defaultWeek,executeDomesticHour} from '../engine.mjs';
-import {advanceDomestic,planDomestic,hasPreparedMeal} from '../domain/domestic.mjs';
+import {initial,load,step,move,decide,activities,plannedAt,dayIndex,defaultWeek,executeDomesticHour} from '../engine.mjs';
+import {advanceDomestic,planDomestic,hasPreparedMeal,recipes} from '../domain/domestic.mjs';
 import {planProvision} from './provisioning.mjs';
+import {availableQuantity} from '../domain/inventory.mjs';
 import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
-import {prioritizeCare,needKeys as needs} from '../domain/needs.mjs';
+import {needKeys as needs} from '../domain/needs.mjs';
 import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
@@ -51,16 +52,28 @@ export function executeCommand(state,command,{traceLimit=200}={}){
   let next=structuredClone(state),code='OK';
   function tick(action,automatic=false){
    attemptedHour=next.hour;const before=next;
-   // Only scheduled leisure/meal slots may be repurposed; never manual actions.
+   // An opt-in automatic menu may defer flexible routine activities, never
+   // manual commands or protected work/sleep/hygiene/travel slots.
    const menu=before.domestic?.menu;
-   if(automatic&&menu?.mode==='automatic'&&(action==='rest'||action==='eat')&&
-     before.energy>=10&&before.hydration>=12&&
-     prioritizeCare(before,action,-2,hasPreparedMeal(before.domestic,before.hour))===action){
+   if(automatic&&menu?.mode==='automatic'&&['rest','eat','study','train','social'].includes(action)){
+    const hasFood=hasPreparedMeal(before.domestic,before.hour);
+    const care=before.hydration<20?'water':hasFood&&(action==='eat'||before.satiety<30)?'eat':before.energy<15?'sleep':null;
+    if(care){
+     const candidate=step(before,care);
+     check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
+     push(trace(before,candidate,command.type,action,'AUTO_CARE'));next=candidate;return;
+    }
     const summary=menuSummary(menu,before.hour);
-    // Eat an existing portion first at a meal slot, even if below stock target.
-    const target=action==='eat'?1:summary.targetPortions;
-    const plan=planProvision(before,{targetPortions:target,budgetCents:summary.remainingCents});
-    const first=plan.commands[0];
+    // Replenish a reserve, not every single consumed portion. A batch can
+    // cover today's and tomorrow's planned meals within its 48-hour shelf
+    // life, capped by the recipe's real maximum. Keep the daily target as
+    // the reorder threshold so a sufficient reserve does not displace leisure.
+    const ready=availableQuantity(before.domestic.pantry,'meal',before.hour);
+    const target=Math.min(recipes['rice-vegetables'].maxPortions,
+      summary.targetPortions+summary.dailyTargets[dayIndex(before.hour+24)]);
+    const first=ready<summary.targetPortions
+      ?planProvision(before,{targetPortions:target,budgetCents:summary.remainingCents}).commands[0]
+      :undefined;
     if(first){
      const candidate=first.type==='move'?move(before,first.id):executeDomesticHour(before,first);
      check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');

@@ -27,7 +27,7 @@ function inspect(start,hours){
   assert.ok(weekSpent<=BigInt(before.domestic.menu.budgetCents));
   if(menuWeek(s.hour)!==menuWeek(before.hour))weekSpent=0n;
   assert.equal(BigInt(s.domestic.menu.spentCents),weekSpent);
-  if(t.code==='AUTO_PROVISION')assert.ok(['rest','eat'].includes(planned));
+  if(t.code==='AUTO_PROVISION')assert.ok(['rest','eat','study','train','social'].includes(planned));
   const consumed=s.domestic.eaten-before.domestic.eaten;
   assert.ok(consumed===0||consumed===1);meals+=consumed;
   if(planned==='eat'&&!consumed)missed++;
@@ -44,6 +44,7 @@ for(const budget of ['0','1100','4400','10000']){
   const batch=run(start,{type:'advance',hours:336},{traceLimit:400});
   assert.equal(batch.traceCount,336);assert.deepEqual(batch.state,r.state);
   if(budget==='0'){assert.equal(r.metrics.purchaseCents,'0');assert.equal(r.metrics.meals,0);}
+  if(budget==='4400'||budget==='10000'){assert.ok(r.metrics.meals>=14,JSON.stringify(r.metrics));assert.ok(r.metrics.finalHealth>0,JSON.stringify(r.metrics));}
   t.diagnostic(JSON.stringify(r.metrics));
  });
 }
