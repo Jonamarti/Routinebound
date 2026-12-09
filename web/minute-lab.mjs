@@ -2,6 +2,7 @@
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
+import {currentWalkingPosition,planWalking,walkingProgress} from './domain/walking.mjs';
 import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
@@ -17,10 +18,10 @@ export const fastChunkMinutes=120;
 const speeds=[1,5,15,60];
 const needLabels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés'};
 const skillLabels={coding:'Programación',judo:'Judo',social:'Social'};
-const placeName=id=>world.places.find(p=>p.id===id).name;
+const placeName=id=>world.places.find(p=>p.id===id)?.name??'Vía pública';
 const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
 const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
-const labels={FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+const labels={NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
@@ -103,7 +104,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();return r;
  }
  function bars(id,values,names){
@@ -122,6 +123,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('active').textContent=a?activities[a.id].label+(a.id==='travel'?' → '+placeName(a.destination):''):'Sin actividad en curso';
   $('progress').max=p?p.duration:1;$('progress').value=p?p.elapsed:0;
   $('remaining').textContent=p?duration(p.remaining)+' restantes de '+duration(p.duration):'La rutina elegirá la próxima actividad al avanzar.';
+  if(a?.route){const route=walkingProgress(a.route,p.elapsed);$('remaining').textContent+=' · '+route.remainingMeters+' m a pie';}
   const pending=!!state.event,busy=locked||pending||mode!==null;
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
@@ -136,7 +138,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const prepared=state.food!=null&&$('action').value==='eat';
   const affordable=choice&&(prepared?preparedPortionsAt(state.food,state.timeline.minute+minuteDurations.eat)>0:canAfford(state.moneyCents,choice.costCents??'0'));
   $('start').disabled=busy||!!a||!choice||wrong||!affordable;
-  $('travel').disabled=busy||!!a||$('destination').value===state.place;
+  const walking=state.mobility!=null,walkingTrip=walking&&a?.id==='travel';
+  const selected=$('destination').value;
+  const walkQuote=walking?planWalking(currentWalkingPosition(state),selected):null;
+  $('travel').disabled=busy||!!a||(walking?walkQuote.duration===0:selected===state.place);
+  $('redirect').hidden=!walkingTrip;$('redirect').disabled=busy||!walkingTrip||!walkQuote?.duration||selected===a?.destination;
+  $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;
+  $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Desplazamientos provisionales de 30 minutos.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
   const needs=readMinuteNeeds(state.needs);
@@ -187,6 +195,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('resume').onclick=()=>{if(locked||mode||state.event||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
  $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
  $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value},{clearTarget:true});
+ $('redirect').onclick=()=>manual({type:'travel.redirect',destination:$('destination').value},{clearTarget:true});
+ $('mobility-enable').onclick=()=>manual({type:'mobility.enable'},{clearTarget:true});
  $('cancel').onclick=()=>manual({type:'activity.cancel'});
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
