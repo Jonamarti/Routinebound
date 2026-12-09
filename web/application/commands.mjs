@@ -1,5 +1,6 @@
 import {initial,load,step,move,decide,activities,plannedAt,defaultWeek,executeDomesticHour} from '../engine.mjs';
 import {advanceDomestic,planDomestic} from '../domain/domestic.mjs';
+import {configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
 import {needKeys as needs} from '../domain/needs.mjs';
 import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
@@ -19,13 +20,13 @@ export function createTraceBuffer(limit=200){
  requireValue(Number.isInteger(limit)&&limit>0&&limit<=10000,'TRACE_LIMIT');
  const items=[];return Object.freeze({append(records){for(const r of records){items.push(structuredClone(r));if(items.length>limit)items.shift()}},read(){return structuredClone(items)},clear(){items.length=0}});
 }
-function trace(before,after,command,target,code,domesticCommand=null){
+function trace(before,after,command,target,code,domesticCommand=null,configuredDomestic=null){
  const implicitMeal=after.hour>before.hour&&before.domestic!==null&&after.last?.actual==='eat';
  const action=domesticCommand??(implicitMeal?{type:'domestic.eat'}:null);
  const plan=action?planDomestic(before.domestic,action,before.hour,before.place):null;
  const elapsed=after.hour>before.hour;
  const expectedDomestic=elapsed&&before.domestic!==null?advanceDomestic(plan?plan.domestic:before.domestic,after.hour):null;
- requireValue(JSON.stringify(after.domestic)===JSON.stringify(expectedDomestic?expectedDomestic.domestic:before.domestic),'INVENTORY_CONSERVATION');
+ requireValue(JSON.stringify(after.domestic)===JSON.stringify(expectedDomestic?expectedDomestic.domestic:configuredDomestic??before.domestic),'INVENTORY_CONSERVATION');
  const inventoryLedger=[...(plan?[plan.receipt]:[]),...(expectedDomestic?.receipts??[])];
  const settlement=after.hour>before.hour
    ?settleHour(before.moneyCents,after.last.actual,plan?plan.activity:activities[after.last.actual],after.hour)
@@ -80,6 +81,11 @@ export function executeCommand(state,command,{traceLimit=200}={}){
     requireValue(!next.event,'EVENT_PENDING');attemptedHour=next.hour;const before=next;
     next=check(executeDomesticHour(before,command));requireValue(next.hour===before.hour+1,'TIME_CONSERVATION');
     push(trace(before,next,command.type,command.recipe??command.product??'meal','OK',command));break;
+   }
+   case 'menu.configure': {
+    requireValue(next.domestic!==null,'DOMESTIC_DISABLED');
+    next.domestic.menu=configureMenu(next.domestic.menu,command,next.hour);
+    push(trace(state,next,command.type,command.mode,'OK',null,next.domestic));break;
    }
    case 'routine.set':
     requireValue(validIndex(command.day,7)&&validIndex(command.hour,24),'INVALID_SLOT');requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
