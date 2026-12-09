@@ -1,0 +1,115 @@
+// #32 C3: explicit minute-native application laboratory. This is a separate
+// save format, not a second clock attached to a live hourly save.
+import {activities} from '../engine.mjs';
+import {world} from '../world.mjs';
+import {MINUTES_PER_WEEK,addMinutes} from '../domain/clock.mjs';
+import {createTimeline,validateTimeline,startActivity,advanceActivity,cancelActivity} from '../domain/timeline.mjs';
+import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
+import {learningQuality} from '../domain/needs.mjs';
+import {skillKeys,validateMinuteLearning,advanceLearningMinute} from '../domain/learning.mjs';
+import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd} from '../domain/economy.mjs';
+import {moduleConfig,validateModules} from '../domain/modules.mjs';
+import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
+
+export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60});
+const fixed=new Set(['eat','hygiene','water']);
+const eligible=id=>id==='work'||Boolean(activities[id].skill);
+const known=id=>Object.hasOwn(minuteDurations,id);
+const validPlace=id=>world.places.some(p=>p.id===id);
+const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
+function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
+function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
+export function createMinuteGame({profile='full',place='home',minute=0}={}){
+ const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
+ const s={version:'minute-lab-1',timeline:createTimeline(minute),place,
+  needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
+  skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
+  event:null,seen:[],log:[]};
+ validateMinuteGame(s);return s;
+}
+export function validateMinuteGame(s){
+ check(s&&s.version==='minute-lab-1'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
+ validateTimeline(s.timeline);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
+ validateModules(s.modules);
+ check(validPlace(s.place)&&validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
+ check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
+  (s.event===null||(s.modules.events&&s.seen.includes(s.event))),'MINUTE_EVENTS');
+ check(Array.isArray(s.log)&&s.log.every(x=>typeof x==='string')&&s.log.length<=60,'MINUTE_LOG');
+ const a=s.timeline.activity;
+ if(a!==null){
+  check(known(a.id)&&validPercent(a.practicePercent)&&
+   (eligible(a.id)||a.practicePercent===0)&&a.end-a.start<=MINUTES_PER_WEEK&&
+   (!fixed.has(a.id)||a.end-a.start===minuteDurations[a.id]),'MINUTE_ACTIVITY');
+  check(!activities[a.id].place||activities[a.id].place===s.place,'WRONG_LOCATION');
+ }
+ return true;
+}
+export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
+// The returned state and ledger are atomic: any failure rejects the entire
+// command, including elapsed minutes, income and one-time effects.
+export function executeMinuteCommand(state,command){
+ try{
+  validateMinuteGame(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
+  let s=structuredClone(state),code='OK';
+  const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
+  switch(command.type){
+   case 'activity.start':{
+    check(!s.event,'EVENT_PENDING');
+    check(known(command.id),'UNKNOWN_ACTIVITY');
+    const a=activities[command.id],duration=command.duration??minuteDurations[command.id];
+    check(!a.place||a.place===s.place,'WRONG_LOCATION');
+    check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
+     (!fixed.has(command.id)||duration===minuteDurations[command.id]),'INVALID_DURATION');
+    check(canAfford(s.moneyCents,a.costCents??'0'),'INSUFFICIENT_FUNDS');
+    const percent=command.practicePercent??(eligible(command.id)?100:0);
+    check(validPercent(percent)&&(eligible(command.id)||percent===0),'INVALID_PRACTICE');
+    s.timeline=startActivity(s.timeline,command.id,duration);
+    s.timeline.activity.practicePercent=percent;
+    break;
+   }
+   case 'activity.cancel':
+    check(!s.event,'EVENT_PENDING');
+    s.timeline=cancelActivity(s.timeline).timeline;break;
+   case 'advance':{
+    check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
+    if(s.event){code='EVENT_PENDING';break;}
+    check(s.timeline.activity!==null,'NO_ACTIVE_ACTIVITY');
+    const until=addMinutes(s.timeline.minute,command.minutes);
+    while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
+     const active=s.timeline.activity,a=activities[active.id];
+     const offset=s.timeline.minute-active.start;
+     // A deterministic distribution of effective practice over the occupied
+     // interval; neither extra elapsed time nor extra paid time is created.
+     const practising=Math.floor((offset+1)*active.practicePercent/100)>Math.floor(offset*active.practicePercent/100);
+     const actualSkill=practising?(a.skill??null):null;
+     const r=advanceActivity(s.timeline,until,{maxStep:1});
+     const quality=learningQuality(readMinuteNeeds(s.needs));
+     s.needs=advanceMinuteNeeds(s.needs,r.slice,a);
+     if(s.modules.learning)Object.assign(s,advanceLearningMinute(s,actualSkill,quality));
+     const p=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
+      practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
+     s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);
+     const e=settleMinuteEnd(s.moneyCents,active.id,a,r.slice.to,r.slice.completed);
+     s.moneyCents=e.balance;receipts.push(...e.entries);
+     s.timeline=r.timeline;elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
+     if(r.slice.completed)completed=true;
+     if(s.modules.events&&actualSkill)discoverEvent(s,actualSkill,note);
+    }
+    if(s.event)code='EVENT_PENDING';
+    else if(completed)code='ACTIVITY_COMPLETE';
+    break;
+   }
+   case 'event.resolve':
+    check(s.event!==null,'NO_EVENT');check(typeof command.accept==='boolean','INVALID_DECISION');
+    check(!command.accept||canAfford(s.moneyCents,economyRules.opportunityCost),'INSUFFICIENT_FUNDS');
+    if(command.accept)receipts.push({reason:'event.investment',target:s.event,deltaCents:'-'+economyRules.opportunityCost,
+     beforeCents:s.moneyCents,afterCents:(BigInt(s.moneyCents)-BigInt(economyRules.opportunityCost)).toString()});
+    s=resolveEvent(s,command.accept,note);break;
+   default:throw Object.assign(new Error('UNKNOWN_COMMAND'),{code:'UNKNOWN_COMMAND'});
+  }
+  validateMinuteGame(s);
+  check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
+  check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts};
+ }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[]};}
+}
