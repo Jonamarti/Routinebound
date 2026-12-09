@@ -111,7 +111,7 @@ test('cancellation keeps elapsed time and pay but not unearned meal effects',()=
  const stop=run(half.state,{type:'activity.cancel'});
  assert.equal(stop.state.moneyCents,'45000');assert.deepEqual(stop.state.needs,half.state.needs);
 });
-test('invalid actions and a failed completion roll back the entire command',()=>{
+test('invalid actions are atomic and ordinary affordability blocks preserve elapsed time',()=>{
  const s=createMinuteGame({profile:'basic'});
  for(const command of [{type:'activity.start',id:'work'},{type:'activity.start',id:'eat',duration:1},{type:'activity.start',id:'rest',practicePercent:100},{type:'advance',minutes:1}]){
   const r=executeMinuteCommand(s,command);assert.equal(r.ok,false);assert.equal(r.state,s);
@@ -119,8 +119,18 @@ test('invalid actions and a failed completion roll back the entire command',()=>
  const late=createMinuteGame({profile:'basic',minute:1430});late.moneyCents='300';
  const meal=start(late,'eat');
  const failed=executeMinuteCommand(meal,{type:'advance',minutes:25});
- assert.equal(failed.ok,false);assert.equal(failed.code,'INSUFFICIENT_FUNDS');assert.equal(failed.state,meal);
- assert.equal(failed.elapsed,0);assert.deepEqual(failed.receipts,[]);
+ assert.equal(failed.ok,true);assert.equal(failed.code,'INSUFFICIENT_FUNDS');
+ assert.equal(failed.elapsed,24);assert.equal(failed.state.timeline.minute,1454);
+ assert.equal(failed.state.moneyCents,'-900');
+ assert.equal(failed.receipts.filter(e=>e.reason==='daily.housing').length,1);
+ assert.equal(failed.receipts.filter(e=>e.reason==='activity.cost').length,0);
+ const first=run(meal,{type:'advance',minutes:10});
+ const last=run(first.state,{type:'advance',minutes:15});
+ assert.deepEqual(last.state,failed.state);
+ const blocked=run(failed.state,{type:'advance',minutes:1});
+ assert.equal(blocked.elapsed,0);assert.deepEqual(blocked.state,failed.state);
+ const cancelled=run(blocked.state,{type:'activity.cancel'});
+ assert.equal(cancelled.state.timeline.activity,null);
 });
 test('new format rejects stale legacy state and tampered active activity',()=>{
  const s=start(createMinuteGame(),'water');
