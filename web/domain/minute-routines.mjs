@@ -16,7 +16,7 @@ function nextPlace(s,catalog){
  }
  return s.place;
 }
-export function planMinuteRoutine(s,catalog,durations){
+export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.moneyCents,catalog.eat.costCents??'0')}={}){
  const p=clockParts(s.timeline.minute),planned=s.week[p.dayIndex][p.hour];
  const left=60-p.minute,served=s.servedSlot===p.legacyHour;
  const needs=readMinuteNeeds(s.needs);
@@ -34,7 +34,11 @@ export function planMinuteRoutine(s,catalog,durations){
  if(discrete.has(planned)&&!served){
   const a=catalog[planned],duration=durations[planned];
   if(a.place&&s.place!==a.place)return travel(a.place);
-  if(!canAfford(s.moneyCents,a.costCents??'0'))return idle('unaffordable');
+  if(planned==='eat'&&!canEat()){
+   if(needs.hydration<30)return select('water',durations.water,'urgent_care');
+   return idle(s.food?'no_prepared_meal':'unaffordable');
+  }
+  if(planned!=='eat'&&!canAfford(s.moneyCents,a.costCents??'0'))return idle('unaffordable');
   if(duration>left)return idle('insufficient_slot');
   return select(planned,duration,'scheduled',{routineSlot:p.legacyHour});
  }
@@ -42,7 +46,7 @@ export function planMinuteRoutine(s,catalog,durations){
  // already-running activity. All actions use the same transaction boundary.
  if(needs.hydration<30)return select('water',durations.water,'urgent_care');
  if(s.place==='home'){
-  if(planned!=='eat'&&needs.satiety<25&&durations.eat<=left&&canAfford(s.moneyCents,catalog.eat.costCents??'0'))
+  if(planned!=='eat'&&needs.satiety<25&&durations.eat<=left&&canEat())
    return select('eat',durations.eat,'urgent_care');
   if(planned!=='hygiene'&&needs.hygiene<20&&durations.hygiene<=left)
    return select('hygiene',durations.hygiene,'urgent_care');

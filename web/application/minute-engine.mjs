@@ -12,20 +12,27 @@ import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
+import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortions} from '../domain/minute-food.mjs';
+import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
 const fixed=new Set([...discrete,'travel']);
-const eligible=id=>id==='work'||Boolean(activities[id].skill);
+export const minuteActivities=Object.freeze({...activities,...foodActions});
+const foodAction=(s,id)=>s.food!=null&&(id==='eat'||Object.hasOwn(foodActions,id));
+const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:minuteActivities[id];
+const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
+const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
 const known=id=>Object.hasOwn(minuteDurations,id);
+const knownActivity=(s,id)=>known(id)||(s.food!=null&&Object.hasOwn(foodActions,id));
 const validPlace=id=>world.places.some(p=>p.id===id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
-export function createMinuteGame({profile='full',place='home',minute=0,week=defaultWeek()}={}){
+export function createMinuteGame({profile='full',place='home',minute=0,week=defaultWeek(),food=false}={}){
  const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
  const s={version:'minute-lab-2',timeline:createTimeline(minute),place,
-  week:structuredClone(week),servedSlot:null,
+  week:structuredClone(week),servedSlot:null,food:food?createMinuteFood(minute):null,
   needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
   skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
   event:null,seen:[],log:[]};
@@ -35,6 +42,7 @@ export function validateMinuteGame(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
  validateTimeline(s.timeline);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
+ if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
  check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
  check(validPlace(s.place)&&validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
@@ -43,10 +51,13 @@ export function validateMinuteGame(s){
  check(Array.isArray(s.log)&&s.log.every(x=>typeof x==='string')&&s.log.length<=60,'MINUTE_LOG');
  const a=s.timeline.activity;
  if(a!==null){
-  check(known(a.id)&&validPercent(a.practicePercent)&&
+  check(knownActivity(s,a.id)&&validPercent(a.practicePercent)&&
    (eligible(a.id)||a.practicePercent===0)&&a.end-a.start<=MINUTES_PER_WEEK&&
    (!fixed.has(a.id)||a.end-a.start===minuteDurations[a.id]),'MINUTE_ACTIVITY');
-  check(!activities[a.id].place||activities[a.id].place===s.place,'WRONG_LOCATION');
+  if(foodAction(s,a.id)){
+   check(a.foodParams&&typeof a.foodParams==='object'&&a.end-a.start===foodDuration(a.id,a.foodParams),'MINUTE_FOOD_ACTIVITY');
+  }else check(!Object.hasOwn(a,'foodParams'),'MINUTE_FOOD_ACTIVITY');
+  check(!minuteActivities[a.id].place||minuteActivities[a.id].place===s.place,'WRONG_LOCATION');
   check(a.id==='travel'?validPlace(a.destination)&&a.destination!==s.place:!Object.hasOwn(a,'destination'),'MINUTE_DESTINATION');
   if(Object.hasOwn(a,'routineSlot'))check(discrete.has(a.id)&&Number.isSafeInteger(a.routineSlot)&&
    a.routineSlot===Math.floor(a.start/60)&&a.routineSlot!==s.servedSlot&&minutePlannedAt(s.week,a.start)===a.id&&a.end<=60*(a.routineSlot+1),'MINUTE_ROUTINE_ACTIVITY');
@@ -61,40 +72,55 @@ export function executeMinuteCommand(state,command){
   validateMinuteGame(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
-  const activityMinutes={},decisions=[];
+  const activityMinutes={},decisions=[],foodMovements=[];
   function begin(cmd,routine=false){
     check(!s.event,'EVENT_PENDING');
-    check(known(cmd.id),'UNKNOWN_ACTIVITY');
-    const a=activities[cmd.id],duration=cmd.duration??minuteDurations[cmd.id];
+    check(knownActivity(s,cmd.id),'UNKNOWN_ACTIVITY');
+    const a=actionFor(s,cmd.id),isFood=foodAction(s,cmd.id),params=isFood?foodParams(cmd.id,cmd):null;
+    const expected=isFood?foodDuration(cmd.id,params):minuteDurations[cmd.id];
+    const duration=cmd.duration??expected;
     check(!a.place||a.place===s.place,'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
-     (!fixed.has(cmd.id)||duration===minuteDurations[cmd.id]),'INVALID_DURATION');
+     (!(fixed.has(cmd.id)||isFood)||duration===expected),'INVALID_DURATION');
+    if(isFood)planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
     check(canAfford(s.moneyCents,a.costCents??'0'),'INSUFFICIENT_FUNDS');
     const percent=cmd.practicePercent??(eligible(cmd.id)?100:0);
     check(validPercent(percent)&&(eligible(cmd.id)||percent===0),'INVALID_PRACTICE');
     if(cmd.id==='travel')check(validPlace(cmd.destination)&&cmd.destination!==s.place,'INVALID_DESTINATION');
     s.timeline=startActivity(s.timeline,cmd.id,duration);
     s.timeline.activity.practicePercent=percent;
+    if(isFood)s.timeline.activity.foodParams=params;
     if(cmd.id==='travel')s.timeline.activity.destination=cmd.destination;
     if(routine&&Object.hasOwn(cmd,'routineSlot'))s.timeline.activity.routineSlot=cmd.routineSlot;
   }
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
-     const active=s.timeline.activity,a=activities[active.id];
+     const active=s.timeline.activity,a=actionFor(s,active.id);
      if(s.timeline.minute+1===active.end&&!canAfford(s.moneyCents,a.costCents??'0'))return 'INSUFFICIENT_FUNDS';
      const offset=s.timeline.minute-active.start;
      // Deterministic effective practice; time and pay are independent.
      const practising=Math.floor((offset+1)*active.practicePercent/100)>Math.floor(offset*active.practicePercent/100);
      const actualSkill=practising?(a.skill??null):null;
      const r=advanceActivity(s.timeline,until,{maxStep:1});
+     let nextFood=s.food,foodResult=null;
+     if(s.food!=null){
+      nextFood=advanceMinuteFood(s.food,r.slice.from,r.slice.to);
+      if(r.slice.completed&&foodAction(s,active.id)){
+       try{foodResult=planMinuteFood(nextFood,active.id,active.foodParams,r.slice.to,s.place,s.moneyCents);}
+       catch(e){if(isFoodBlock(e.code))return e.code;throw e;}
+       nextFood=foodResult.food;
+      }
+     }
      const quality=learningQuality(readMinuteNeeds(s.needs));
      s.needs=advanceMinuteNeeds(s.needs,r.slice,a);
      if(s.modules.learning)Object.assign(s,advanceLearningMinute(s,actualSkill,quality));
      const p=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
       practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
      s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);
-     const e=settleMinuteEnd(s.moneyCents,active.id,a,r.slice.to,r.slice.completed);
+     const e=settleMinuteEnd(s.moneyCents,active.id,foodResult?{...a,costCents:foodResult.costCents}:a,r.slice.to,r.slice.completed);
      s.moneyCents=e.balance;receipts.push(...e.entries);
+     if(s.food!=null)s.food=nextFood;
+     if(foodResult)foodMovements.push({id:active.id,minute:r.slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
      s.timeline=r.timeline;elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
      if(r.slice.completed){
@@ -107,6 +133,14 @@ export function executeMinuteCommand(state,command){
     return s.event?'EVENT_PENDING':s.timeline.activity?'OK':'ACTIVITY_COMPLETE';
   }
   switch(command.type){
+   case 'food.enable':{
+    check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.food==null,'FOOD_ALREADY_ENABLED');
+    s.food=createMinuteFood(s.timeline.minute);break;
+   }
+   case 'food.configure':{
+    check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.food!=null,'FOOD_DISABLED');
+    s.food=configureMinuteFood(s.food,command,s.timeline.minute);break;
+   }
    case 'activity.start':begin(command);break;
    case 'activity.cancel':
     check(!s.event,'EVENT_PENDING');
@@ -121,13 +155,13 @@ export function executeMinuteCommand(state,command){
     while(s.timeline.minute<until){
      if(!s.timeline.activity){
       if(!automatic)break;
-      const decision=planMinuteRoutine(s,activities,minuteDurations);
+      const decision=planFoodProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortions(s.food)>0}:{});
       if(decision.duration>MAX_MINUTE-s.timeline.minute){code='CLOCK_HORIZON';break;}
       begin(decision,true);
       decisions.push({minute:s.timeline.minute,...decision});
      }
      const outcome=advanceActive(until);
-     if(outcome==='EVENT_PENDING'||outcome==='INSUFFICIENT_FUNDS'){code=outcome;break;}
+     if(outcome==='EVENT_PENDING'||isFoodBlock(outcome)){code=outcome;break;}
      if(!automatic){code=outcome;break;}
     }
     break;
@@ -166,6 +200,6 @@ export function executeMinuteCommand(state,command){
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions};
- }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[]};}
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements};
+ }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[]};}
 }
