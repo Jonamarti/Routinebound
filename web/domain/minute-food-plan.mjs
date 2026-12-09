@@ -1,7 +1,7 @@
 // Read-only provisioning decisions. Protect scheduled work and sleep;
 // discretionary time can be used to acquire and cook food when stock is low.
 import {clockParts,MAX_MINUTE} from './clock.mjs';
-import {foodRules,foodDuration,foodQuantity,preparedPortions,planMinuteFood} from './minute-food.mjs';
+import {foodRules,foodDuration,foodQuantity,preparedPortions,preparedPortionsAt,planMinuteFood,quoteMinuteFoodCompletion} from './minute-food.mjs';
 import {minutePlannedAt} from './minute-routines.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 const ingredients=['rice','vegetables'];
@@ -22,7 +22,7 @@ export function planFoodProvision(s,catalog,durations){
  const d=s.food;
  if(!d||d.mode!=='automatic')return null;
  const now=s.timeline.minute,p=clockParts(now),planned=minutePlannedAt(s.week,now);
- const ready=preparedPortions(d),served=s.servedSlot===p.legacyHour;
+ const ready=preparedPortionsAt(d,now+durations.eat),served=s.servedSlot===p.legacyHour;
  if(protectedSlot(planned)||(!served&&['water','hygiene'].includes(planned))||
     (!served&&planned==='eat'&&ready>0)||ready>1)return null;
  const needs=readMinuteNeeds(s.needs);
@@ -39,14 +39,14 @@ export function planFoodProvision(s,catalog,durations){
   if(units+bag>foodRules.capacities.bag||units+bag+pantry>foodRules.capacities.pantry)continue;
   if(ingredients.some(k=>q[k]>foodQuantity(d,'shop',k)))continue;
   if(cost>0n&&(cost>BigInt(s.moneyCents)||cost+BigInt(d.weekSpentCents)>BigInt(d.budgetCents)))continue;
-  if(n>foodRules.capacities.fridge+foodRules.capacities.freezer-ready)continue;
+  if(n>foodRules.capacities.fridge+foodRules.capacities.freezer-preparedPortions(d))continue;
   target=n;break;
  }
  if(!target)return null;
  const choose=(id,params,place,reason)=>{
   const duration=foodDuration(id,params);
   if(!fits(duration,place))return null;
-  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);}
+  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);quoteMinuteFoodCompletion(d,id,params,now,s.place,s.moneyCents);}
   catch(e){if(isFoodBlock(e.code))return null;throw e;}
   return {id,duration,planned,reason,...params};
  };

@@ -143,7 +143,7 @@ test('storage quota errors do not erase in-memory gameplay progress',()=>{
  finally{x.dispose();}
 });
 test('routine editor saves valid blocks but cannot change a currently running activity',()=>{
- const x=session();
+ const x=session({state:createMinuteGame({food:false})});
  try{
   x.get('edit-day').value='1';x.get('edit-hour').value='0';x.get('edit-hour').onchange();
   x.get('edit-action').value='rest';x.click('edit');
@@ -248,7 +248,7 @@ test('optional food menu cooks real stock and displays refrigerated and frozen p
 test('menu target and budget can be configured without consuming time or creating food',()=>{
  const x=session();
  try{
-  x.click('food-enable');
+  assert.equal(x.state().food.mode,'automatic');assert.equal(x.get('food-enable').hidden,true);
   x.get('food-target').value='8';x.get('food-budget').value='22,50';x.click('food-save');
   assert.equal(x.state().food.target,8);assert.equal(x.state().food.budgetCents,'2250');
   assert.equal(x.state().food.cooked,0);assert.equal(x.state().timeline.minute,0);
@@ -256,5 +256,49 @@ test('menu target and budget can be configured without consuming time or creatin
   x.get('food-target').value='15';x.click('food-save');
   assert.equal(x.state().food.target,8);
   assert.match(x.get('status').textContent,/no es válido/);
+ }finally{x.dispose();}
+});
+
+test('new and explicitly reset browser games start with automatic food and no free provisions',()=>{
+ const x=session();
+ try{
+  assert.equal(x.state().food.mode,'automatic');assert.equal(x.state().food.target,14);
+  assert.equal(x.state().food.cooked,0);assert.equal(x.get('food-enable').hidden,true);
+  x.click('plus5');x.drain();x.click('tab-settings');x.click('reset');
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().food.mode,'automatic');
+  assert.equal(x.state().food.cooked,0);assert.equal(x.state().moneyCents,'45000');
+ }finally{x.dispose();}
+});
+test('manual food controls use timed purchases, transport, storage, cooking and consumption',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',place:'work',food:true})});
+ try{
+  x.click('tab-economy');x.get('food-mode').value='manual';x.click('food-save');
+  assert.equal(x.state().food.mode,'manual');assert.equal(x.state().timeline.minute,0);
+  x.get('food-rice').value='2';x.get('food-vegetables').value='2';x.click('food-buy');
+  assert.equal(x.state().timeline.activity.id,'domestic.buy');
+  assert.equal(x.state().moneyCents,'45000');
+  x.click('finish');x.drain();assert.equal(x.state().moneyCents,'44560');
+  assert.equal(x.state().timeline.minute,20);
+  x.click('tab-world');x.get('destination').value='home';x.get('destination').onchange();
+  x.click('travel');x.click('finish');x.drain();
+  x.click('tab-economy');x.click('food-store');x.click('finish');x.drain();
+  x.get('food-cook-quantity').value='2';x.click('food-cook');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,97);assert.equal(x.state().food.cooked,2);
+  assert.match(x.get('food-status').textContent,/Nevera: 2/);
+  x.click('tab-world');x.get('action').value='eat';x.get('action').onchange();x.click('start');x.click('finish');x.drain();
+  assert.equal(x.state().food.eaten,1);assert.equal(x.state().moneyCents,'44560');
+  assert.equal(x.state().timeline.minute,122);
+ }finally{x.dispose();}
+});
+test('food shortage notice is visible across views and does not create abstract meals',()=>{
+ const start=createMinuteGame({profile:'basic',food:true,week:Array.from({length:7},()=>Array(24).fill('eat'))});
+ start.food.mode='manual';start.needs.satiety=10*6000;
+ const x=session({state:start});
+ try{
+  x.click('tab-profile');assert.equal(x.get('food-alert').hidden,false);
+  assert.match(x.get('food-alert').textContent,/Hambre alta y sin raciones/);
+  x.click('hour');x.drain();assert.equal(x.state().timeline.minute,60);
+  assert.equal(x.state().food.eaten,0);assert.equal(x.state().moneyCents,'45000');
+  x.click('tab-journal');assert.match(x.get('summary').textContent,/Bloques sin raciones: 1/);
  }finally{x.dispose();}
 });

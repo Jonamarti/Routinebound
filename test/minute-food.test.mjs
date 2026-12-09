@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMinuteFood,validateMinuteFood,advanceMinuteFood,planMinuteFood,foodQuantity,preparedPortions,foodDuration,foodRules,configureMinuteFood} from '../web/domain/minute-food.mjs';
+import {createMinuteFood,validateMinuteFood,advanceMinuteFood,planMinuteFood,foodQuantity,preparedPortions,foodDuration,foodRules,configureMinuteFood,forecastMinuteFood,preparedPortionsAt,quoteMinuteFoodCompletion} from '../web/domain/minute-food.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
+import {clockParts} from '../web/domain/clock.mjs';
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const run=(s,command)=>{const r=executeMinuteCommand(s,command);assert.ok(r.ok,r.code+': '+r.error);return r;};
 const auto=(s,minutes)=>run(s,{type:'routine.advance',minutes});
@@ -150,4 +151,82 @@ test('weekly batch simulation equals daily chunks with mid-activity reload',()=>
   moves.push(...r.foodMovements);receipts.push(...r.receipts);
  }
  assert.deepEqual(current,whole.state);assert.deepEqual(moves,whole.foodMovements);assert.deepEqual(receipts,whole.receipts);
+});
+
+test('boundary projection equals minute-by-minute spoilage and replenishment',()=>{
+ const d=prepared(),before=structuredClone(d);
+ for(const end of [0,1439,1440,4320,5760,8640,10080]){
+  assert.deepEqual(forecastMinuteFood(d,0,end),age(d,0,end));
+ }
+ assert.deepEqual(d,before);
+});
+test('shopping chooses fresh vegetables when a newly supplied lot is available',()=>{
+ let d=createMinuteFood(0);
+ d=planMinuteFood(d,'domestic.buy',{quantities:{rice:0,vegetables:14}},0,'work','45000').food;
+ d=age(d,0,1440);
+ const next=planMinuteFood(d,'domestic.buy',{quantities:{rice:0,vegetables:1}},1440,'work','45000').food;
+ assert.ok(next.lots.some(l=>l.container==='bag'&&l.product==='vegetables'&&l.created===1440&&l.quantity===1));
+ assert.equal(foodQuantity(next,'shop','vegetables'),15);
+ assert.ok(validateMinuteFood(next,1440));
+});
+test('meal expiring before completion is unavailable and cannot stall automatic time',()=>{
+ let d=createMinuteFood(0);
+ d=planMinuteFood(d,'domestic.buy',{quantities:{rice:1,vegetables:1}},0,'work','45000').food;
+ d=planMinuteFood(d,'domestic.store',{},0,'home','45000').food;
+ d=age(d,0,45);
+ d=planMinuteFood(d,'domestic.cook',{quantity:1},45,'home','45000').food;
+ d=age(d,45,5785);
+ assert.equal(preparedPortions(d),1);assert.equal(preparedPortionsAt(d,5810),0);
+ const s=createMinuteGame({profile:'basic',food:true,minute:5785,week:weekOf('eat')});
+ s.food=configureMinuteFood(d,{mode:'manual',target:14,budgetCents:'4400'},5785);
+ const blocked=executeMinuteCommand(s,{type:'activity.start',id:'eat'});
+ assert.equal(blocked.ok,false);assert.equal(blocked.code,'FOOD_STOCK');assert.equal(blocked.state,s);
+ const r=auto(s,35);assert.equal(r.elapsed,35);
+ assert.deepEqual(r.activityMinutes,{rest:35});assert.equal(r.state.food.eaten,0);
+ assert.equal(r.state.food.homeWaste.meal,1);assert.equal(r.state.moneyCents,'45000');
+});
+test('purchase projection accounts for housing before completion, not at the same instant',()=>{
+ const quantities={rice:1,vegetables:1};
+ const late=createMinuteGame({profile:'basic',place:'work',minute:1430,food:true});
+ late.moneyCents='220';
+ const blocked=executeMinuteCommand(late,{type:'activity.start',id:'domestic.buy',quantities});
+ assert.equal(blocked.code,'INSUFFICIENT_FUNDS');assert.equal(blocked.state,late);
+ const exact=createMinuteGame({profile:'basic',place:'work',minute:1420,food:true});
+ exact.moneyCents='220';
+ const quote=quoteMinuteFoodCompletion(exact.food,'domestic.buy',{quantities},1420,'work','220');
+ assert.equal(quote.costCents,'220');
+ const r=run(start(exact,'domestic.buy',{quantities}),{type:'advance',minutes:20});
+ assert.equal(r.elapsed,20);assert.equal(r.state.moneyCents,'-1200');
+ assert.equal(foodQuantity(r.state.food,'bag'),2);
+ assert.deepEqual(r.receipts.map(e=>e.reason),['inventory.purchase','daily.housing']);
+});
+test('six weeks of daily autonomous advance keep food, pay and budgets reconciled',t=>{
+ let s=createMinuteGame({profile:'learning',food:true});
+ const spending=new Map(),reports=[];let minDailyHealth=100;
+ for(let week=0;week<6;week++){
+  const before=s;let paid=0,purchases=0n,missed=0;
+  for(let day=0;day<7;day++){
+   const r=auto(s,1440);
+   assert.equal(r.elapsed,1440,'week '+week+' day '+day+' '+r.code);
+   paid+=r.paid;
+   for(const m of r.foodMovements.filter(x=>x.id==='domestic.buy')){
+    const w=clockParts(m.minute).weekIndex;
+    spending.set(w,(spending.get(w)??0n)+BigInt(m.costCents));
+    purchases+=BigInt(m.costCents);
+   }
+   missed+=r.decisions.filter(x=>x.reason==='no_prepared_meal').length;
+   assert.equal(r.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n),BigInt(r.state.moneyCents)-BigInt(s.moneyCents));
+   assert.ok(validateMinuteFood(r.state.food,r.state.timeline.minute));
+   s=loadMinuteGame(JSON.stringify(r.state));
+   minDailyHealth=Math.min(minDailyHealth,s.needs.health/6000);
+  }
+  const report={week:week+1,paid,eaten:s.food.eaten-before.food.eaten,cooked:s.food.cooked-before.food.cooked,waste:s.food.homeWaste.meal-before.food.homeWaste.meal,spent:purchases.toString(),missed,health:s.needs.health/6000,balance:s.moneyCents};
+  reports.push(report);t.diagnostic(JSON.stringify(report));
+  assert.equal(paid,1800);assert.ok(report.eaten>=14,JSON.stringify(report));assert.ok(report.health>0);
+ }
+ assert.equal(s.timeline.minute,6*10080);
+ assert.ok(minDailyHealth>=50,'minimum end-of-day health '+minDailyHealth);
+ for(const amount of spending.values())assert.ok(amount<=4400n);
+ assert.equal([...spending.values()].reduce((a,b)=>a+b,0n),BigInt(s.food.bought.rice)*85n+BigInt(s.food.bought.vegetables)*135n);
+ t.diagnostic(JSON.stringify({weeks:reports.length,totalEaten:s.food.eaten,totalCooked:s.food.cooked,totalWaste:s.food.homeWaste.meal,minDailyHealth,balance:s.moneyCents,calendarWeekSpending:[...spending].map(([w,n])=>[w,n.toString()])}));
 });

@@ -1,8 +1,8 @@
 // #24/#55: minute-native food inventory. Canonical time is supplied by the
 // application, never stored as a second clock. Quantities are game portions.
-import {clockParts,validMinute,MINUTES_PER_DAY} from './clock.mjs';
+import {clockParts,validMinute,addMinutes,MINUTES_PER_DAY,MINUTES_PER_WEEK} from './clock.mjs';
 import {domesticRules} from './domestic.mjs';
-import {validMoney,canAfford,checkedAdd} from './economy.mjs';
+import {validMoney,canAfford,checkedAdd,economyRules} from './economy.mjs';
 const ingredients=['rice','vegetables'],products=[...ingredients,'meal'];
 const containers=['shop','bag','pantry','fridge','freezer'];
 export const foodRules=Object.freeze({
@@ -24,6 +24,8 @@ const sum=(values)=>values.reduce((a,b)=>{const n=a+b;check(int(n),'FOOD_OVERFLO
 const amount=(d,c,p)=>sum(d.lots.filter(l=>l.container===c&&(!p||l.product===p)).map(l=>l.quantity));
 export const foodQuantity=amount;
 export const preparedPortions=d=>sum([amount(d,'fridge','meal'),amount(d,'freezer','meal')]);
+// Only portions surviving the entire action are available for that meal.
+export const preparedPortionsAt=(d,minute)=>sum(d.lots.filter(l=>l.product==='meal'&&l.expires>minute).map(l=>l.quantity));
 const capacity=(d,c)=>foodRules.capacities[c]-amount(d,c);
 const expiry=(product,container,created)=>product==='rice'?null:created+(product==='vegetables'?foodRules.vegetableMinutes:container==='fridge'?foodRules.refrigeratorMinutes:foodRules.freezerMinutes);
 function addLot(d,container,product,quantity,created){
@@ -89,9 +91,23 @@ export function advanceMinuteFood(d,from,to){
  }
  validateMinuteFood(next,to);return next;
 }
-function take(d,locations,product,quantity){
+// Project only real inventory boundaries, without adding a clock or mutating
+// the input. This is equivalent to advancing each intervening minute.
+export function forecastMinuteFood(d,from,to){
+ validateMinuteFood(d,from);
+ check(validMinute(to)&&to>=from&&to-from<=MINUTES_PER_WEEK,'FOOD_CLOCK');
+ let next=d,now=from;
+ while(now<to){
+  const midnight=(Math.floor(now/MINUTES_PER_DAY)+1)*MINUTES_PER_DAY;
+  const boundary=next.lots.reduce((n,l)=>l.expires===null?n:Math.min(n,l.expires),midnight);
+  if(boundary>to)break;
+  next=advanceMinuteFood(next,boundary-1,boundary);now=boundary;
+ }
+ return next;
+}
+function take(d,locations,product,quantity,{freshest=false}={}){
  const lots=d.lots.filter(l=>locations.includes(l.container)&&l.product===product)
-  .sort((a,b)=>(a.expires??Infinity)-(b.expires??Infinity)||a.created-b.created||a.id-b.id);
+  .sort((a,b)=>freshest?(b.created-a.created||a.id-b.id):((a.expires??Infinity)-(b.expires??Infinity)||a.created-b.created||a.id-b.id));
  check(sum(lots.map(l=>l.quantity))>=quantity,'FOOD_STOCK');
  const taken=[];let remaining=quantity;
  for(const l of lots){
@@ -124,7 +140,7 @@ export function planMinuteFood(d,id,params,minute,place,balance){
   check(canAfford(balance,costCents),'INSUFFICIENT_FUNDS');
   check(BigInt(next.weekSpentCents)+BigInt(costCents)<=BigInt(next.budgetCents),'FOOD_BUDGET_LIMIT');
   for(const p of ingredients){
-   for(const l of take(next,['shop'],p,q[p]))addLot(next,'bag',p,l.quantity,l.created);
+   for(const l of take(next,['shop'],p,q[p],{freshest:p==='vegetables'}))addLot(next,'bag',p,l.quantity,l.created);
    next.bought[p]=sum([next.bought[p],q[p]]);
   }
   next.weekSpentCents=checkedAdd(next.weekSpentCents,costCents);
@@ -144,4 +160,15 @@ export function planMinuteFood(d,id,params,minute,place,balance){
  }
  validateMinuteFood(next,minute);
  return {food:next,costCents,quantity};
+}
+
+// Predict the completion transaction against the same spoilage, restocking,
+// weekly budget and housing rules used by the live engine. Housing at the
+// exact completion minute is charged after the purchase, not before.
+export function quoteMinuteFoodCompletion(d,id,params,minute,place,balance){
+ const end=addMinutes(minute,foodDuration(id,params));
+ const projected=forecastMinuteFood(d,minute,end);
+ const priorMidnights=Math.floor((end-1)/MINUTES_PER_DAY)-Math.floor(minute/MINUTES_PER_DAY);
+ const projectedBalance=priorMidnights?checkedAdd(balance,(-BigInt(priorMidnights)*BigInt(economyRules.dailyHousing)).toString()):balance;
+ return planMinuteFood(projected,id,params,end,place,projectedBalance);
 }
