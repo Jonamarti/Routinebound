@@ -47,3 +47,12 @@ test('scheduled meal slots consume real food before planning further purchases',
  s=run(prep.state,{type:'advance',hours:1}).state;
  assert.equal(s.domestic.eaten,1);assert.equal(s.domestic.menu.spentCents,'220');
 });
+
+test('urgent hunger consumes a prepared portion instead of replenishing stock',()=>{
+ let s=run(lab(),{type:'advance',hours:7}).state;
+ s=run(s,{type:'domestic.eat'}).state;
+ s={...s,satiety:5,hydration:85,energy:85};
+ const r=run(s,{type:'advance',hours:1});
+ assert.equal(r.state.domestic.eaten,2);assert.notEqual(r.trace[0].code,'AUTO_PROVISION');
+ assert.equal(r.state.domestic.menu.spentCents,'440');
+});
