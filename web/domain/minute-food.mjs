@@ -1,0 +1,147 @@
+// #24/#55: minute-native food inventory. Canonical time is supplied by the
+// application, never stored as a second clock. Quantities are game portions.
+import {clockParts,validMinute,MINUTES_PER_DAY} from './clock.mjs';
+import {domesticRules} from './domestic.mjs';
+import {validMoney,canAfford,checkedAdd} from './economy.mjs';
+const ingredients=['rice','vegetables'],products=[...ingredients,'meal'];
+const containers=['shop','bag','pantry','fridge','freezer'];
+export const foodRules=Object.freeze({
+ capacities:Object.freeze({shop:40,bag:40,pantry:40,fridge:8,freezer:20}),
+ stock:domesticRules.stock,prices:domesticRules.prices,maxBatch:14,
+ refrigeratorMinutes:4*MINUTES_PER_DAY,freezerMinutes:30*MINUTES_PER_DAY,
+ vegetableMinutes:3*MINUTES_PER_DAY,defaultBudgetCents:'4400'
+});
+export const foodActions=Object.freeze({
+ 'domestic.buy':Object.freeze({label:'Comprar ingredientes',place:'work',energy:-2}),
+ 'domestic.store':Object.freeze({label:'Guardar ingredientes',place:'home',energy:-1}),
+ 'domestic.cook':Object.freeze({label:'Cocinar por lotes',place:'home',energy:-2})
+});
+const int=(n,min=0)=>Number.isSafeInteger(n)&&n>=min;
+const countMap=keys=>Object.fromEntries(keys.map(k=>[k,0]));
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+const nonnegative=x=>validMoney(x)&&BigInt(x)>=0n;
+const sum=(values)=>values.reduce((a,b)=>{const n=a+b;check(int(n),'FOOD_OVERFLOW');return n;},0);
+const amount=(d,c,p)=>sum(d.lots.filter(l=>l.container===c&&(!p||l.product===p)).map(l=>l.quantity));
+export const foodQuantity=amount;
+export const preparedPortions=d=>sum([amount(d,'fridge','meal'),amount(d,'freezer','meal')]);
+const capacity=(d,c)=>foodRules.capacities[c]-amount(d,c);
+const expiry=(product,container,created)=>product==='rice'?null:created+(product==='vegetables'?foodRules.vegetableMinutes:container==='fridge'?foodRules.refrigeratorMinutes:foodRules.freezerMinutes);
+function addLot(d,container,product,quantity,created){
+ if(!quantity)return;
+ check(int(d.nextId+1),'FOOD_OVERFLOW');
+ d.lots.push({id:d.nextId++,container,product,quantity,created,expires:expiry(product,container,created)});
+}
+function supply(d,product,n,minute){addLot(d,'shop',product,n,minute);d.supplied[product]=sum([d.supplied[product],n]);}
+function mapValid(map,keys){return map&&Object.keys(map).length===keys.length&&keys.every(k=>Object.hasOwn(map,k)&&int(map[k]));}
+function validateConfig(config){
+ check(config&&['automatic','manual'].includes(config.mode)&&int(config.target,1)&&config.target<=foodRules.maxBatch&&nonnegative(config.budgetCents),'FOOD_CONFIG');
+}
+export function createMinuteFood(minute=0){
+ check(validMinute(minute),'INVALID_MINUTE');
+ const d={version:1,nextId:0,lots:[],supplied:countMap(ingredients),bought:countMap(ingredients),
+  shopWaste:countMap(ingredients),homeWaste:countMap(products),cooked:0,eaten:0,
+  mode:'automatic',target:14,budgetCents:foodRules.defaultBudgetCents,weekIndex:clockParts(minute).weekIndex,weekSpentCents:'0'};
+ for(const p of ingredients)supply(d,p,foodRules.stock[p],minute);
+ validateMinuteFood(d,minute);return d;
+}
+export function validateMinuteFood(d,minute){
+ check(validMinute(minute)&&d&&d.version===1&&int(d.nextId)&&Array.isArray(d.lots),'FOOD_STATE');
+ validateConfig(d);
+ check(d.weekIndex===clockParts(minute).weekIndex&&nonnegative(d.weekSpentCents),'FOOD_BUDGET');
+ const ids=new Set();
+ for(const l of d.lots){
+  check(l&&int(l.id)&&l.id<d.nextId&&!ids.has(l.id)&&containers.includes(l.container)&&products.includes(l.product)&&int(l.quantity,1)&&validMinute(l.created)&&l.created<=minute,'FOOD_LOT');
+  ids.add(l.id);
+  check(l.product==='meal'?['fridge','freezer'].includes(l.container):['shop','bag','pantry'].includes(l.container),'FOOD_LOCATION');
+  check(l.expires===expiry(l.product,l.container,l.created)&&(l.expires===null||l.expires>minute),'FOOD_EXPIRY');
+ }
+ for(const c of containers)check(amount(d,c)<=foodRules.capacities[c],'FOOD_CAPACITY');
+ for(const m of [d.supplied,d.bought,d.shopWaste])check(mapValid(m,ingredients),'FOOD_ACCOUNT');
+ check(mapValid(d.homeWaste,products)&&int(d.cooked)&&int(d.eaten),'FOOD_ACCOUNT');
+ for(const p of ingredients){
+  check(sum([amount(d,'shop',p),d.shopWaste[p],d.bought[p]])===d.supplied[p],'FOOD_SUPPLY_CONSERVATION');
+  check(sum([amount(d,'bag',p),amount(d,'pantry',p),d.homeWaste[p],d.cooked])===d.bought[p],'FOOD_INGREDIENT_CONSERVATION');
+ }
+ check(sum([preparedPortions(d),d.homeWaste.meal,d.eaten])===d.cooked,'FOOD_MEAL_CONSERVATION');
+ const lifetime=ingredients.reduce((n,p)=>n+BigInt(d.bought[p])*BigInt(foodRules.prices[p]),0n);
+ check(BigInt(d.weekSpentCents)<=lifetime,'FOOD_BUDGET');
+ return true;
+}
+export function configureMinuteFood(d,config,minute){
+ validateMinuteFood(d,minute);validateConfig(config);
+ return {...d,mode:config.mode,target:config.target,budgetCents:config.budgetCents};
+}
+export function advanceMinuteFood(d,from,to){
+ check(validMinute(from)&&validMinute(to)&&to===from+1,'FOOD_CLOCK');
+ const midnight=to%MINUTES_PER_DAY===0;
+ if(!midnight&&!d.lots.some(l=>l.expires!==null&&l.expires<=to))return d;
+ validateMinuteFood(d,from);
+ const next=structuredClone(d);
+ for(const l of next.lots.filter(l=>l.expires!==null&&l.expires<=to)){
+  const waste=l.container==='shop'?next.shopWaste:next.homeWaste;
+  waste[l.product]=sum([waste[l.product],l.quantity]);
+ }
+ next.lots=next.lots.filter(l=>l.expires===null||l.expires>to);
+ if(midnight){
+  const week=clockParts(to).weekIndex;
+  if(week!==next.weekIndex){next.weekIndex=week;next.weekSpentCents='0';}
+  for(const p of ingredients)supply(next,p,Math.max(0,foodRules.stock[p]-amount(next,'shop',p)),to);
+ }
+ validateMinuteFood(next,to);return next;
+}
+function take(d,locations,product,quantity){
+ const lots=d.lots.filter(l=>locations.includes(l.container)&&l.product===product)
+  .sort((a,b)=>(a.expires??Infinity)-(b.expires??Infinity)||a.created-b.created||a.id-b.id);
+ check(sum(lots.map(l=>l.quantity))>=quantity,'FOOD_STOCK');
+ const taken=[];let remaining=quantity;
+ for(const l of lots){
+  if(!remaining)break;
+  const n=Math.min(l.quantity,remaining);taken.push({...l,quantity:n});l.quantity-=n;remaining-=n;
+ }
+ d.lots=d.lots.filter(l=>l.quantity>0);return taken;
+}
+function basket(q){
+ check(mapValid(q,ingredients)&&sum(ingredients.map(p=>q[p]))>0&&ingredients.every(p=>q[p]<=foodRules.maxBatch),'FOOD_BASKET');
+ return q;
+}
+export function foodDuration(id,params={}){
+ if(id==='domestic.buy'){basket(params.quantities);return 20;}
+ if(id==='domestic.store')return 5;
+ if(id==='domestic.cook'){check(int(params.quantity,1)&&params.quantity<=foodRules.maxBatch,'FOOD_BATCH');return 24+9*params.quantity;}
+ if(id==='eat')return 25;
+ throw Object.assign(new Error('FOOD_ACTION'),{code:'FOOD_ACTION'});
+}
+// Transaction quote and result use only the real inventory at completion.
+// The caller owns the wallet and commits inventory, needs and money together.
+export function planMinuteFood(d,id,params,minute,place,balance){
+ validateMinuteFood(d,minute);foodDuration(id,params);check(validMoney(balance),'INVALID_MONEY');
+ check(place===(id==='domestic.buy'?'work':'home'),'WRONG_LOCATION');
+ const next=structuredClone(d);let costCents='0',quantity=0;
+ if(id==='domestic.buy'){
+  const q=basket(params.quantities);quantity=sum(ingredients.map(p=>q[p]));
+  check(quantity<=capacity(next,'bag'),'FOOD_CAPACITY');
+  costCents=ingredients.reduce((n,p)=>n+BigInt(q[p])*BigInt(foodRules.prices[p]),0n).toString();
+  check(canAfford(balance,costCents),'INSUFFICIENT_FUNDS');
+  check(BigInt(next.weekSpentCents)+BigInt(costCents)<=BigInt(next.budgetCents),'FOOD_BUDGET_LIMIT');
+  for(const p of ingredients){
+   for(const l of take(next,['shop'],p,q[p]))addLot(next,'bag',p,l.quantity,l.created);
+   next.bought[p]=sum([next.bought[p],q[p]]);
+  }
+  next.weekSpentCents=checkedAdd(next.weekSpentCents,costCents);
+ }else if(id==='domestic.store'){
+  quantity=amount(next,'bag');check(quantity>0,'FOOD_STOCK');
+  check(quantity<=capacity(next,'pantry'),'FOOD_CAPACITY');
+  for(const p of ingredients)for(const l of take(next,['bag'],p,amount(next,'bag',p)))addLot(next,'pantry',p,l.quantity,l.created);
+ }else if(id==='domestic.cook'){
+  quantity=params.quantity;
+  check(quantity<=capacity(next,'fridge')+capacity(next,'freezer'),'FOOD_CAPACITY');
+  for(const p of ingredients)take(next,['pantry'],p,quantity);
+  const chilled=Math.min(quantity,capacity(next,'fridge'));
+  addLot(next,'fridge','meal',chilled,minute);addLot(next,'freezer','meal',quantity-chilled,minute);
+  next.cooked=sum([next.cooked,quantity]);
+ }else{
+  quantity=1;take(next,['fridge','freezer'],'meal',1);next.eaten=sum([next.eaten,1]);
+ }
+ validateMinuteFood(next,minute);
+ return {food:next,costCents,quantity};
+}
