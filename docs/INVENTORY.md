@@ -23,3 +23,5 @@ Opt-in automatic menu uses scheduled rest and eat slots only, one existing trans
 
 ## D6 — weekly health regression
 D5 CI (run 48329703982) showed only three consumed meals and final health zero over 336 hours with budgets of 11, 44 and 100 euros/week. The ledger passed but the gameplay failed. D6 permits automatic provisioning during flexible study/training/social slots as well as rest/eat, prioritizes water, available food and fatigue, and uses a consistent batch target. Work, scheduled sleep, hygiene, travel and manual commands are not overridden by this policy. Funded two-week fixtures must consume at least 14 portions and finish with positive health; this is a provisional regression floor, not the final balance target. Normal activation remains blocked until satisfactory results.
+
+D6 follow-up: replenish up to today's plus tomorrow's target, capped by recipe capacity, only below today's ready reserve. Keep actual expiry, budget fallback and transactional execution unchanged. Added reserve/leisure regression; two-week acceptance floors remain unchanged. Candidate requires green CI before merging.
