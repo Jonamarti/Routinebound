@@ -1,6 +1,7 @@
 // Domestic economy laboratory, cut B. No DOM, clock mutation or wallet posting.
 // The caller owns authorization, command atomicity, time and money settlement.
 import {products,createInventory,createLot,validateInventory,receiveLot,availableQuantity,transferQuantity,purgeExpired,removeQuantity} from './inventory.mjs';
+import {validateMenu,advanceMenu,recordMenuPurchase} from './menu.mjs';
 import {quoteRatio} from './economy.mjs';
 export const domesticRules=Object.freeze({
  capacities:Object.freeze({shop:40,bag:12,pantry:40}),
@@ -30,6 +31,7 @@ function supply(d,product,quantity,hour,receipts){
 }
 export function validateDomestic(d,hour){
  requireValue(int(hour)&&d&&typeof d==='object'&&d.hour===hour&&int(d.nextId),'DOMESTIC_CLOCK');
+ if(Object.hasOwn(d,'menu'))validateMenu(d.menu,hour);
  const ids=new Set(),total=counts();
  for(const key of containers){
   const inv=d[key];validateInventory(inv);
@@ -67,6 +69,7 @@ export function advanceDomestic(d,hour){
  validateDomestic(d,hour-1);
  const next=structuredClone(d),receipts=[];
  next.hour=hour;
+ if(Object.hasOwn(next,'menu'))next.menu=advanceMenu(next.menu,hour);
  for(const key of containers){
   const p=purgeExpired(next[key],hour);next[key]=p.inventory;
   if(p.receipt.quantity){
@@ -121,6 +124,7 @@ export function planDomestic(d,command,hour,place){
  const transfer=transferQuantity(next[from],next[to],{product,quantity,hour,transferId:nextId(next,'t')});
  next[from]=transfer.from;next[to]=transfer.to;
  const costCents=buy?quoteRatio(domesticRules.prices[product],String(quantity),'1','debit').amountCents:'0';
+ if(buy&&Object.hasOwn(next,'menu'))next.menu=recordMenuPurchase(next.menu,costCents,hour);
  validateDomestic(next,hour);
  return {domestic:next,activity:{...action,costCents},receipt:{...transfer.receipt,kind:buy?'purchase':'store',costCents}};
 }
