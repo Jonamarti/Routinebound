@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Routinebound · Reloj granular</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="needs.css"><link rel="stylesheet" href="minute-lab.css"></head>
+<body><main class="minute-shell">
+<section class="panel minute-header">
+<div class="minute-title"><div class="brand"><img src="logo.svg" alt="" width="25" height="25"><h1>Routinebound</h1></div><a href="index.html">Volver a la partida horaria</a></div>
+<p class="minute-notice">Laboratorio jugable · Motor granular. Guardado independiente. La alimentación usa todavía el coste directo; los viajes duran 30 minutos de forma provisional.</p>
+<div class="minute-stats"><div class="stat">Fecha y hora<strong id="m-clock"></strong></div><div class="stat">Saldo<strong id="m-money"></strong></div><div class="stat">Ubicación<strong id="m-place"></strong></div></div>
+<div class="buttons" aria-label="Controles temporales">
+<button id="m-auto">Auto</button><button id="m-pause">Pausa</button>
+<label class="minute-speed">Velocidad <select id="m-speed"><option value="1">1 min/s</option><option value="5">5 min/s</option><option value="15">15 min/s</option><option value="60">60 min/s</option></select></label>
+<button id="m-plus1">+1 min</button><button id="m-plus5">+5 min</button><button id="m-hour">+1 h</button><button id="m-day">+24 h</button><button id="m-week">+7 días</button><button id="m-finish">Hasta terminar actividad</button><button id="m-resume">Reanudar salto</button></div>
+<p id="m-status" role="status" aria-live="polite"></p><p id="m-storage-warning" role="alert"></p>
+<section id="m-event" class="event" hidden><p id="m-event-text"></p><div class="buttons"><button id="m-accept">Aceptar</button><button id="m-reject">Rechazar</button></div></section>
+</section>
+<section class="panel minute-card"><h2>Actividad actual</h2><p id="m-active"></p><progress id="m-progress" value="0" max="1" aria-label="Progreso de la actividad"></progress><p id="m-remaining"></p><button id="m-cancel">Cancelar actividad</button>
+<h3>Acciones manuales</h3><div class="minute-field"><label for="m-action">Actividad</label><select id="m-action"></select><button id="m-start">Iniciar</button></div><div class="minute-field"><label for="m-destination">Destino</label><select id="m-destination"></select><button id="m-travel">Desplazarse</button></div><p id="m-action-note"></p></section>
+<section class="panel minute-card"><h2>Necesidades</h2><div id="m-needs"></div><h3>Habilidades</h3><div id="m-skills"></div></section>
+<section class="panel minute-card"><h2>Rutina de hoy</h2><p id="m-plan"></p><ol id="m-agenda"></ol><details><summary>Editar rutina semanal</summary><div class="minute-field"><label for="m-edit-day">Día</label><select id="m-edit-day"></select></div><div class="minute-field"><label for="m-edit-hour">Hora</label><select id="m-edit-hour"></select></div><div class="minute-field"><label for="m-edit-action">Actividad</label><select id="m-edit-action"></select></div><button id="m-edit">Guardar bloque</button><p>Los bloques se editan cuando no hay actividad en curso.</p></details></section>
+<section class="panel minute-card"><h2>Resumen del avance</h2><p id="m-summary"></p><ul id="m-breakdown"></ul><h3>Diario</h3><div id="m-log"></div></section>
+<section class="panel minute-footer"><h2>Partida de laboratorio</h2><p>Reiniciar solo afecta a este guardado. No modifica la partida horaria.</p><button id="m-reset">Reiniciar laboratorio</button></section>
+</main><footer>Routinebound · Simulación experimental</footer>
+<script type="module" src="minute-lab-entry.mjs"></script></body></html>
