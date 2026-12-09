@@ -231,3 +231,30 @@ test('economy remains accessible and accurate during an interrupted simulation',
   assert.equal(x.get('view-economy').hidden,false);
  }finally{x.dispose();}
 });
+
+test('optional food menu cooks real stock and displays refrigerated and frozen portions',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',week:Array.from({length:7},()=>Array(24).fill('rest'))})});
+ try{
+  x.click('tab-economy');x.click('food-enable');
+  assert.equal(x.state().food.cooked,0);assert.equal(x.get('food-enable').hidden,true);
+  assert.match(x.get('food-status').textContent,/Total preparado: 0/);
+  for(let i=0;i<4;i++){x.click('hour');x.drain();}
+  assert.equal(x.state().timeline.minute,240);assert.equal(x.state().food.cooked,14);
+  assert.equal(x.state().moneyCents,'41920');
+  assert.match(x.get('food-status').textContent,/Nevera: 8 · Congelador: 6/);
+  assert.match(x.get('food-status').textContent,/30,80 €/);
+ }finally{x.dispose();}
+});
+test('menu target and budget can be configured without consuming time or creating food',()=>{
+ const x=session();
+ try{
+  x.click('food-enable');
+  x.get('food-target').value='8';x.get('food-budget').value='22,50';x.click('food-save');
+  assert.equal(x.state().food.target,8);assert.equal(x.state().food.budgetCents,'2250');
+  assert.equal(x.state().food.cooked,0);assert.equal(x.state().timeline.minute,0);
+  assert.equal(x.state().moneyCents,'45000');
+  x.get('food-target').value='15';x.click('food-save');
+  assert.equal(x.state().food.target,8);
+  assert.match(x.get('status').textContent,/no es válido/);
+ }finally{x.dispose();}
+});
