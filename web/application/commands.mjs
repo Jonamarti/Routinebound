@@ -1,6 +1,7 @@
-import {initial,load,step,move,decide,activities,plannedAt,defaultWeek,executeDomesticHour} from '../engine.mjs';
-import {advanceDomestic,planDomestic,hasPreparedMeal} from '../domain/domestic.mjs';
+import {initial,load,step,move,decide,activities,plannedAt,dayIndex,defaultWeek,executeDomesticHour} from '../engine.mjs';
+import {advanceDomestic,planDomestic,hasPreparedMeal,recipes} from '../domain/domestic.mjs';
 import {planProvision} from './provisioning.mjs';
+import {availableQuantity} from '../domain/inventory.mjs';
 import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
 import {needKeys as needs} from '../domain/needs.mjs';
@@ -63,10 +64,16 @@ export function executeCommand(state,command,{traceLimit=200}={}){
      push(trace(before,candidate,command.type,action,'AUTO_CARE'));next=candidate;return;
     }
     const summary=menuSummary(menu,before.hour);
-    // Keep a consistent batch target between meal and leisure slots; starting
-    // over with a smaller target at each meal wastes scarce provisioning hours.
-    const plan=planProvision(before,{targetPortions:summary.targetPortions,budgetCents:summary.remainingCents});
-    const first=plan.commands[0];
+    // Replenish a reserve, not every single consumed portion. A batch can
+    // cover today's and tomorrow's planned meals within its 48-hour shelf
+    // life, capped by the recipe's real maximum. Keep the daily target as
+    // the reorder threshold so a sufficient reserve does not displace leisure.
+    const ready=availableQuantity(before.domestic.pantry,'meal',before.hour);
+    const target=Math.min(recipes['rice-vegetables'].maxPortions,
+      summary.targetPortions+summary.dailyTargets[dayIndex(before.hour+24)]);
+    const first=ready<summary.targetPortions
+      ?planProvision(before,{targetPortions:target,budgetCents:summary.remainingCents}).commands[0]
+      :undefined;
     if(first){
      const candidate=first.type==='move'?move(before,first.id):executeDomesticHour(before,first);
      check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
