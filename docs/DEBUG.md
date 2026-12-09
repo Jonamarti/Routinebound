@@ -1,5 +1,5 @@
 # Routinebound Developer Toolkit — 0.1
-Issue #25. Open the public development build with ?debug=1; use F2 or DEV on mobile. Normal and debug saves use separate localStorage keys. Clone normal only with explicit confirmation; no changes go back to normal. Debug code is not an anticheat boundary; exclude from future release build.
+Issue #25. The toolkit currently targets the hourly prototype, not the default minute engine. Open `hourly.html?debug=1` (or `?debug=1` at the game entry); use F2 or DEV on mobile. Hourly normal and debug saves use separate localStorage keys, independent of the granular save. Clone normal means clone the hourly normal save only, with explicit confirmation; no changes go back to normal. Granular debug parity remains pending. Debug code is not an anticheat boundary; exclude from future release build.
 ## Command examples
 ```
 help

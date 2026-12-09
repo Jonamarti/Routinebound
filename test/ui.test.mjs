@@ -25,7 +25,7 @@ class Element {
  focus(){this.doc.activeElement=this}
  click(){if(!this.disabled){this.focus();this.onclick?.()}}
 }
-const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+const html=readFileSync(new URL('../web/hourly.html',import.meta.url),'utf8');
 const views=['world','profile','contacts','routine','economy','journal','settings'];
 let serial=0;
 async function session(start=initial()){

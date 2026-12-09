@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Routinebound · Prototipo horario</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="needs.css"><link rel="stylesheet" href="debug/debug.css"><link rel="stylesheet" href="shell.css"></head>
+<body><main class="game-shell">
+<section class="panel hud" aria-label="Estado de simulación">
+<div class="hud-row"><div class="brand"><img src="logo.svg" alt="" width="25" height="25"><h1>Routinebound</h1></div><div id="stats"></div>
+<div class="buttons time-controls" aria-label="Controles temporales"><button id="auto" title="Avance automático de una hora por paso">▶ Auto</button><button id="hour" title="Avanzar una hora">+1 h</button><button id="day" title="Avanzar un día">+24 h</button><button id="week" title="Avanzar una semana">+7 d</button></div></div>
+<p id="urgent" role="status" hidden></p><p id="warning" role="status"></p><div id="event"></div></section>
+<nav class="game-tabs" aria-label="Vistas del juego">
+<button type="button" id="tab-world" aria-controls="view-world" aria-current="page"><span class="nav-icon" aria-hidden="true">◇</span><span>Mundo</span></button>
+<button type="button" id="tab-profile" aria-controls="view-profile"><span class="nav-icon" aria-hidden="true">◎</span><span>Perfil</span></button>
+<button type="button" id="tab-contacts" aria-controls="view-contacts"><span class="nav-icon" aria-hidden="true">♧</span><span>Contactos</span></button>
+<button type="button" id="tab-routine" aria-controls="view-routine"><span class="nav-icon" aria-hidden="true">▤</span><span>Rutina</span></button>
+<button type="button" id="tab-economy" aria-controls="view-economy"><span class="nav-icon" aria-hidden="true">€</span><span>Economía</span></button>
+<button type="button" id="tab-journal" aria-controls="view-journal"><span class="nav-icon" aria-hidden="true">≡</span><span>Diario</span></button>
+<button type="button" id="tab-settings" aria-controls="view-settings"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button>
+</nav>
+<section id="view-world" class="panel game-view" aria-labelledby="tab-world">
+<div class="world-stage"><div class="map-heading"><div><small>VESPERA / DISTRITO NORTE</small><h2>Mapa del barrio</h2></div><output id="map-zoom" aria-live="polite">100 %</output></div>
+<div id="map" class="map-frame" aria-label="Mapa del barrio"><div id="map-scene" class="map"></div><div class="map-controls" aria-label="Cámara del mapa">
+<button id="map-center" title="Centrar en el personaje" aria-label="Centrar en el personaje">◎</button><button id="map-plus" aria-label="Acercar">+</button><button id="map-minus" aria-label="Alejar">−</button>
+<div class="map-pan"><button id="map-up" aria-label="Mover vista hacia arriba">↑</button><button id="map-left" aria-label="Mover vista hacia la izquierda">←</button><button id="map-right" aria-label="Mover vista hacia la derecha">→</button><button id="map-down" aria-label="Mover vista hacia abajo">↓</button></div></div></div>
+<section class="map-selection" aria-label="Lugar seleccionado"><div class="map-destinations"><label for="destination">Lugar</label><select id="destination"></select><button id="go-destination">Ir al lugar</button></div><div class="selected-summary"><strong id="selected-name"></strong><p id="selected-description"></p><p id="selected-facts"></p></div></section>
+<p class="map-note">Arrastra, usa la rueda o pellizca para explorar. Selecciona un lugar para consultarlo; confirma con «Ir al lugar». Los edificios de fondo son decorativos.</p></div>
+<aside class="world-context" aria-label="Información del personaje">
+<section class="context-card"><h3>Actividad</h3><div id="world-location"></div><p id="last"></p></section>
+<details class="context-card" open><summary>Necesidades</summary><div id="world-needs"></div></details>
+<details class="context-card" open><summary>A continuación</summary><ol id="world-next"></ol><button id="view-agenda">Ver rutina</button></details>
+<section class="context-card"><h3>Lugar actual</h3><div id="location"></div><h3>Acciones disponibles</h3><div id="actions"></div></section>
+</aside></section>
+<section id="view-profile" class="panel game-view" aria-labelledby="tab-profile" hidden><h2>Perfil</h2><div id="player-profile"></div><h3>Necesidades</h3><div id="needs"></div><h3>Habilidades</h3><div id="skills"></div></section>
+<section id="view-contacts" class="panel game-view" aria-labelledby="tab-contacts" hidden><h2>Contactos</h2><div id="contacts"></div><section id="contact-detail" hidden aria-label="Detalle de contacto"><button id="contact-back" type="button">← Volver a contactos</button><div id="contact-info"></div></section></section>
+<section id="view-routine" class="panel game-view" aria-labelledby="tab-routine" hidden><h2>Rutina</h2><p id="routine-summary"></p><ol id="agenda" aria-label="Agenda de hoy"></ol><details id="advanced-routine"><summary>Configuración avanzada de la semana</summary><p>Reserva horas de desplazamiento entre lugares. La rutina puede alterarse si una necesidad es crítica.</p><div class="buttons" id="days"></div><div class="buttons"><button id="copydays">Copiar a días laborables</button><button id="defaultdays">Restaurar semana</button></div><div id="routine"></div></details></section>
+<section id="view-economy" class="panel game-view" aria-labelledby="tab-economy" hidden><h2>Economía</h2><div id="economy-info"></div></section>
+<section id="view-journal" class="panel game-view" aria-labelledby="tab-journal" hidden><h2>Diario</h2><div id="log"></div></section>
+<section id="view-settings" class="panel game-view" aria-labelledby="tab-settings" hidden><h2>Más</h2><p>La partida se guarda localmente. Reiniciar sustituye el progreso actual.</p><button id="reset">Reiniciar</button><p><a href="minute.html" id="minute-lab-link">Abrir el juego principal (motor granular)</a></p></section>
+</main><footer>Routinebound · Prototipo horario · Guardado independiente</footer><script type="module" src="app.mjs"></script></body></html>
