@@ -7,23 +7,31 @@ import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/appli
 const html=readFileSync(new URL('../web/minute.html',import.meta.url),'utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
 class Element{
- constructor(){this.children=[];this._text='';this.value='';this.disabled=false;this.hidden=false;this.attrs={};}
+ constructor(){this.children=[];this._text='';this.value='';this.disabled=false;this.hidden=false;this.attrs={};this.style={};this.id='';this.className='';this.listeners={};this.focused=false;}
  set textContent(v){this._text=String(v);this.children=[];}
  get textContent(){return this._text+this.children.map(n=>n.textContent).join('');}
  replaceChildren(...nodes){this._text='';this.children=nodes;}
  append(...nodes){this.children.push(...nodes);}
  setAttribute(k,v){this.attrs[k]=String(v);}
+ removeAttribute(k){delete this.attrs[k];}
+ getAttribute(k){return this.attrs[k]??null;}
+ addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
+ contains(node){return node===this||this.children.some(c=>c.contains(node));}
+ getBoundingClientRect(){return {left:0,top:0,width:400,height:300};}
+ setPointerCapture(){}
+ focus(){this.focused=true;}
  click(){if(!this.disabled)this.onclick?.();}
 }
 function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
- const doc={getElementById:id=>nodes[id],createElement:()=>new Element()};
+ function find(node,id){if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
+ const doc={getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>new Element()};
  data=data??new Map();
  if(state)data.set(minuteSaveKey,JSON.stringify(state));
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Error('quota');data.set(k,v);}};
  let serial=0;const queue=new Map();
- const app=mountMinuteLab({doc,storage,confirmReset,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
- const get=id=>nodes['m-'+id];
+ const app=mountMinuteLab({doc,storage,confirmReset,confirmRoutine:()=>true,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
+ const get=id=>doc.getElementById('m-'+id);
  function step(){
   const item=queue.entries().next().value;
   assert.ok(item,'No callback scheduled');
@@ -143,5 +151,83 @@ test('routine editor saves valid blocks but cannot change a currently running ac
   x.click('plus1');x.drain();assert.equal(x.state().timeline.activity.id,'rest');
   assert.equal(x.get('edit').disabled,true);
   x.click('cancel');assert.equal(x.get('edit').disabled,false);
+ }finally{x.dispose();}
+});
+
+test('seven views switch without advancing time or mutating the saved game',()=>{
+ const x=session();
+ try{
+  const before=x.state(),views=['world','profile','contacts','routine','economy','journal','settings'];
+  for(const view of views){
+   x.click('tab-'+view);
+   for(const name of views){
+    assert.equal(x.get('view-'+name).hidden,name!==view);
+    assert.equal(x.get('tab-'+name).getAttribute('aria-current'),name===view?'page':null);
+   }
+  }
+  assert.deepEqual(x.state(),before);
+  x.click('tab-world');x.click('view-agenda');assert.equal(x.get('view-routine').hidden,false);
+ }finally{x.dispose();}
+});
+test('map marker inspection, zoom and pan do not change simulation state',()=>{
+ const x=session();
+ try{
+  const before=x.state();x.click('place-gym');
+  assert.equal(x.get('destination').value,'gym');assert.match(x.get('selected-name').textContent,/Dojo/);
+  assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
+  assert.equal(x.get('place-gym').getAttribute('aria-pressed'),'true');
+  x.click('map-plus');x.click('map-plus');assert.equal(x.get('map-zoom').textContent,'200 %');
+  assert.equal(x.get('map').getAttribute('data-detail'),'near');
+  x.click('map-left');x.click('map-center');x.click('tab-profile');x.click('tab-world');
+  assert.equal(x.get('map-zoom').textContent,'200 %');
+  assert.deepEqual(x.state(),before);
+ }finally{x.dispose();}
+});
+test('confirmed map travel updates the current marker only after arrival',()=>{
+ const x=session();
+ try{
+  x.click('place-gym');x.click('travel');x.click('plus5');x.drain();
+  assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
+  assert.equal(x.get('place-gym').getAttribute('aria-current'),null);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.state().place,'gym');
+  assert.equal(x.get('place-home').getAttribute('aria-current'),null);
+  assert.equal(x.get('place-gym').getAttribute('aria-current'),'location');
+  assert.equal(x.get('travel').disabled,true);
+ }finally{x.dispose();}
+});
+test('contacts and profile keep the original world information without advancing time',()=>{
+ const x=session();
+ try{
+  const before=x.state();x.click('tab-contacts');x.click('contact-f');
+  assert.equal(x.get('contacts').hidden,true);assert.match(x.get('contact-info').textContent,/Sara/);
+  assert.equal(x.get('contact-back').focused,true);x.click('tab-profile');
+  assert.match(x.get('player-profile').textContent,/Alex/);
+  x.click('tab-contacts');assert.match(x.get('contact-info').textContent,/Sara/);
+  x.click('contact-back');assert.equal(x.get('contacts').hidden,false);
+  assert.equal(x.get('contact-f').focused,true);assert.deepEqual(x.state(),before);
+ }finally{x.dispose();}
+});
+test('routine bulk edit buttons preserve simulation time and restore default week',()=>{
+ const start=createMinuteGame({profile:'basic'}),x=session({state:start});
+ try{
+  x.get('edit-day').value='6';x.get('edit-day').onchange();x.click('copydays');
+  for(let i=0;i<5;i++)assert.deepEqual(x.state().week[i],start.week[6]);
+  assert.equal(x.state().timeline.minute,0);
+  x.click('defaultdays');assert.deepEqual(x.state().week,start.week);
+  assert.equal(x.state().timeline.minute,0);
+  x.click('plus1');x.drain();assert.equal(x.get('copydays').disabled,true);
+  assert.equal(x.get('defaultdays').disabled,true);
+ }finally{x.dispose();}
+});
+test('economy remains accessible and accurate during an interrupted simulation',()=>{
+ const start=createMinuteGame({place:'school',week:Array.from({length:7},()=>Array(24).fill('study'))});
+ start.skills.coding=4.99;start.memory.coding=4.99;
+ const x=session({state:start});
+ try{
+  x.click('tab-economy');x.click('hour');x.step();
+  assert.equal(x.get('event').hidden,false);assert.equal(x.get('view-economy').hidden,false);
+  x.click('accept');assert.match(x.get('economy-info').textContent,/440,00 €/);
+  assert.equal(x.get('view-economy').hidden,false);
  }finally{x.dispose();}
 });

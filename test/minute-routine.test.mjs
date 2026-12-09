@@ -161,3 +161,30 @@ test('sparse schedules and previous minute-lab format are rejected',()=>{
  const s=createMinuteGame();
  assert.throws(()=>loadMinuteGame(JSON.stringify({...s,version:'minute-lab-1'})));
 });
+
+test('bulk routine edits are atomic, validate the source day and clone workday arrays',()=>{
+ const s=createMinuteGame({profile:'basic'});
+ const copied=run(s,{type:'routine.copyWorkdays',day:6}).state;
+ for(let i=0;i<5;i++){
+  assert.deepEqual(copied.week[i],s.week[6]);assert.notEqual(copied.week[i],copied.week[6]);
+ }
+ assert.notEqual(copied.week[0],copied.week[1]);
+ assert.equal(copied.timeline.minute,s.timeline.minute);
+ assert.equal(copied.moneyCents,s.moneyCents);
+ const restored=run(copied,{type:'routine.restore'}).state;
+ assert.deepEqual(restored.week,s.week);
+ const invalid=executeMinuteCommand(s,{type:'routine.copyWorkdays',day:7});
+ assert.equal(invalid.ok,false);assert.equal(invalid.state,s);
+});
+test('bulk edits cannot replay a served meal or overwrite an active activity',()=>{
+ const s=createMinuteGame({profile:'basic',week:weekOf('eat')});
+ s.week[6][0]='rest';
+ const a=auto(s,10).state;
+ assert.equal(executeMinuteCommand(a,{type:'routine.restore'}).code,'ACTIVITY_BUSY');
+ const served=auto(a,15).state;
+ assert.equal(served.servedSlot,0);
+ for(const cmd of [{type:'routine.copyWorkdays',day:6},{type:'routine.restore'}]){
+  const rejected=executeMinuteCommand(served,cmd);
+  assert.equal(rejected.code,'SLOT_ALREADY_SERVED');assert.equal(rejected.state,served);
+ }
+});

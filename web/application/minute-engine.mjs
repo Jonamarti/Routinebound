@@ -140,6 +140,20 @@ export function executeMinuteCommand(state,command){
     check(!(s.servedSlot===now.legacyHour&&command.day===now.dayIndex&&command.hour===now.hour),'SLOT_ALREADY_SERVED');
     s.week[command.day][command.hour]=command.id;break;
    }
+   case 'routine.copyWorkdays':
+   case 'routine.restore':{
+    check(!s.event,'EVENT_PENDING');
+    check(!s.timeline.activity,'ACTIVITY_BUSY');
+    const proposed=command.type==='routine.restore'?defaultWeek():structuredClone(s.week);
+    if(command.type==='routine.copyWorkdays'){
+     check(Number.isInteger(command.day)&&command.day>=0&&command.day<7,'INVALID_DAY');
+     const template=[...s.week[command.day]];
+     for(let i=0;i<5;i++)proposed[i]=[...template];
+    }
+    const now=clockParts(s.timeline.minute);
+    check(s.servedSlot!==now.legacyHour||proposed[now.dayIndex][now.hour]===s.week[now.dayIndex][now.hour],'SLOT_ALREADY_SERVED');
+    s.week=proposed;break;
+   }
    case 'event.resolve':
     check(s.event!==null,'NO_EVENT');check(typeof command.accept==='boolean','INVALID_DECISION');
     check(!command.accept||canAfford(s.moneyCents,economyRules.opportunityCost),'INSUFFICIENT_FUNDS');
