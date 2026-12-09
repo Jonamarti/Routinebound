@@ -46,3 +46,6 @@ Each ordinary action trace includes `moneyLedger` (ordered entries with `reason`
 
 ## Cooking and real food (#24 C)
 In the domestic scenario, buy and store rice and vegetables first, then `domestic.cook rice-vegetables 4` and `domestic.eat`. Each operation takes one hour, only purchases debit the food price. Inspect prepared meals and cooked/eaten counters using `domestic.inspect`; ordinary routine eating also consumes real prepared meals in this scenario. Empty pantry does not create food. Save v6 migrates prior lab stocks. Standard menu automation is not yet available.
+
+## Automatic provisioning laboratory (#55 D2)
+After `scenario.load domestic`, use `domestic.quote 2 4.40` for a read-only estimate of the commands, purchase cost in cents and elapsed hours; `domestic.provision 2 4.40` executes the plan using actual game commands. Target is total ready portions (1–4), budget is euros per invocation. Both report explicit statuses; a partial result is possible, a blocked or already-ready request consumes no time or funds and adds no undo entry. Executed transactions are traced and can be undone as one debug operation. A pending event interrupts the batch; committed steps remain. This is a lab command, not weekly menu automation or normal gameplay activation.
