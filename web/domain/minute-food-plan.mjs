@@ -4,6 +4,7 @@ import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {foodRules,foodDuration,foodQuantity,preparedPortions,preparedPortionsAt,planMinuteFood,quoteMinuteFoodCompletion} from './minute-food.mjs';
 import {minutePlannedAt} from './minute-routines.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
+import {travelEstimate} from './walking.mjs';
 const ingredients=['rice','vegetables'];
 const protectedSlot=id=>id==='work'||id==='sleep';
 const foodBlocks=new Set(['FOOD_STOCK','FOOD_CAPACITY','FOOD_BUDGET_LIMIT','INSUFFICIENT_FUNDS']);
@@ -28,7 +29,8 @@ export function planFoodProvision(s,catalog,durations){
  const needs=readMinuteNeeds(s.needs);
  if(needs.hydration<30)return {id:'water',duration:durations.water,planned,reason:'urgent_care'};
  const obligation=nextObligation(s,catalog);
- const fits=(duration,place)=>now+duration+(obligation.place&&place!==obligation.place?durations.travel:0)<=obligation.minute;
+ const trip=(from,to)=>travelEstimate(s,to,from,durations.travel);
+ const fits=(duration,place)=>now+duration+(obligation.place?trip(place,obligation.place):0)<=obligation.minute;
  const owned=product=>foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product);
  const missing=n=>Object.fromEntries(ingredients.map(k=>[k,Math.max(0,n-owned(k))]));
  const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
@@ -50,18 +52,18 @@ export function planFoodProvision(s,catalog,durations){
   catch(e){if(isFoodBlock(e.code))return null;throw e;}
   return {id,duration,planned,reason,...params};
  };
- const travel=destination=>fits(durations.travel,destination)?{id:'travel',duration:durations.travel,planned,reason:'food_provision',destination}:null;
+ const travel=destination=>{const duration=trip(s.place,destination);return duration>0&&fits(duration,destination)?{id:'travel',duration,planned,reason:'food_provision',destination}:null;};
  if(s.place==='home'&&bag>0)return choose('domestic.store',{},'home','food_provision');
  const q=missing(target);
  if(q.rice+q.vegetables>0){
   if(s.place==='work')return choose('domestic.buy',{quantities:q},'work','food_provision');
   // Do not depart for an errand if there is not even time to shop before work/sleep.
-  return fits(durations.travel+foodDuration('domestic.buy',{quantities:q}),'work')?travel('work'):null;
+  return fits(trip(s.place,'work')+foodDuration('domestic.buy',{quantities:q}),'work')?travel('work'):null;
  }
  if(s.place!=='home'){
   const cook=foodDuration('domestic.cook',{quantity:target});
-  const time=durations.travel+(bag>0?5:0)+cook;
-  if(fits(time,'home')||(ready===0&&needs.satiety<25&&fits(durations.travel+(bag>0?5:0)+33,'home')))return travel('home');
+  const time=trip(s.place,'home')+(bag>0?5:0)+cook;
+  if(fits(time,'home')||(ready===0&&needs.satiety<25&&fits(trip(s.place,'home')+(bag>0?5:0)+33,'home')))return travel('home');
   return null;
  }
  if(ingredients.every(k=>foodQuantity(d,'pantry',k)>=target)){
