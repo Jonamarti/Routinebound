@@ -47,3 +47,7 @@ Save v5, dormant domestic domain by default, isolated scenario with explicit sto
 
 ## Domestic cut C (0.2.8, #24)
 Save v6, explicit recipe transformation and real meal consumption in lab only, same single hour and settlement path. Planner has read-only food feasibility query, trace reconciles implicit and explicit consumption. See INVENTORY.md. Gate ≥121 tests; next #55 standard weekly provisioning/menu and normal activation after QA.
+
+
+## Granular clock — C2 physiology (#32)
+`web/domain/minute-needs.mjs` stores each need in integer units (6,000 per point), so rates with hundredth-point hourly precision accumulate without slice-dependent rounding. All elapsed minutes apply baseline drains and ongoing activity effects exactly once; health evaluates critical thresholds per minute. Water, meals and hygiene apply catalogue benefits once at completion, not once per tick or scaled by elapsed time. The application must atomically commit each fresh timeline slice together with physiology, authorization and resource consumption; cancelled actions receive no completion benefit. The hourly engine and old balance remain unchanged in this cut. Per-minute threshold sampling deliberately differs from hourly sampling and needs integration/balance validation before activation. Tests exercise actual catalogue and timeline together, including save continuation, interruption, cancellation and slice invariance. Secondary actions and nutrition remain deferred. Gate requires at least 198 passing tests.
