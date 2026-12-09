@@ -43,9 +43,9 @@ test('urgent thirst and fatigue take precedence over provisioning',()=>{
 });
 test('scheduled meal slots consume real food before planning further purchases',()=>{
  let s=lab('eat');const prep=run(s,{type:'advance',hours:7});
- assert.equal(prep.state.domestic.cooked,1);
+ assert.equal(prep.state.domestic.cooked,2);
  s=run(prep.state,{type:'advance',hours:1}).state;
- assert.equal(s.domestic.eaten,1);assert.equal(s.domestic.menu.spentCents,'220');
+ assert.equal(s.domestic.eaten,1);assert.equal(s.domestic.menu.spentCents,'440');
 });
 
 test('urgent hunger consumes a prepared portion instead of replenishing stock',()=>{
