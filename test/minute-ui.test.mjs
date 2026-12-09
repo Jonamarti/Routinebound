@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {mountMinuteLab,minuteSaveKey,fastChunkMinutes} from '../web/minute-lab.mjs';
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
+
+const html=readFileSync(new URL('../web/minute.html',import.meta.url),'utf8');
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+class Element{
+ constructor(){this.children=[];this._text='';this.value='';this.disabled=false;this.hidden=false;this.attrs={};}
+ set textContent(v){this._text=String(v);this.children=[];}
+ get textContent(){return this._text+this.children.map(n=>n.textContent).join('');}
+ replaceChildren(...nodes){this._text='';this.children=nodes;}
+ append(...nodes){this.children.push(...nodes);}
+ setAttribute(k,v){this.attrs[k]=String(v);}
+ click(){if(!this.disabled)this.onclick?.();}
+}
+function session({state,data,failWrite=false,confirmReset=()=>true}={}){
+ const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
+ const doc={getElementById:id=>nodes[id],createElement:()=>new Element()};
+ data=data??new Map();
+ if(state)data.set(minuteSaveKey,JSON.stringify(state));
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Error('quota');data.set(k,v);}};
+ let serial=0;const queue=new Map();
+ const app=mountMinuteLab({doc,storage,confirmReset,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
+ const get=id=>nodes['m-'+id];
+ function step(){
+  const item=queue.entries().next().value;
+  assert.ok(item,'No callback scheduled');
+  const [id,{fn}]=item;queue.delete(id);fn();
+ }
+ function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
+ return {app,get,data,queue,step,drain,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
+}
+test('granular browser page has unique controls, entry and a link from normal game',()=>{
+ assert.equal(new Set(ids).size,ids.length);
+ for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){
+  assert.ok(ids.includes('m-'+id),id);
+ }
+ assert.match(html,/src="minute-lab-entry\.mjs"/);
+ assert.match(readFileSync(new URL('../web/index.html',import.meta.url),'utf8'),/href="minute\.html"/);
+});
+test('real manual action completes in one minute with independent local save',()=>{
+ const data=new Map([['routinebound-v1','legacy']]);
+ const x=session({data});
+ try{
+  x.click('start');assert.match(x.get('active').textContent,/Beber agua/);
+  assert.match(x.get('clock').textContent,/00:00/);
+  x.click('plus1');x.drain();
+  assert.match(x.get('clock').textContent,/00:01/);
+  assert.equal(x.state().timeline.activity,null);
+  assert.equal(loadMinuteGame(data.get(minuteSaveKey)).timeline.minute,1);
+  assert.equal(data.get('routinebound-v1'),'legacy');
+ }finally{x.dispose();}
+});
+test('travel changes place only upon completion and finish stops at exact boundary',()=>{
+ const x=session();
+ try{
+  x.get('destination').value='gym';x.get('destination').onchange();
+  x.click('travel');x.click('plus5');x.drain();
+  assert.equal(x.state().place,'home');
+  assert.match(x.get('remaining').textContent,/25 min restantes/);
+  assert.equal(x.get('progress').value,5);assert.equal(x.get('progress').max,30);
+  x.click('finish');x.drain();
+  assert.equal(x.state().place,'gym');assert.equal(x.state().timeline.minute,30);
+  assert.equal(x.state().timeline.activity,null);
+ }finally{x.dispose();}
+});
+test('weekly fast-forward yields between bounded chunks and can pause and resume',()=>{
+ const start=createMinuteGame({profile:'learning'}),x=session({state:start});
+ try{
+  x.click('week');assert.equal(x.queue.size,1);assert.equal(x.state().timeline.minute,0);
+  x.step();assert.equal(x.state().timeline.minute,fastChunkMinutes);
+  x.click('pause');assert.equal(x.queue.size,0);assert.equal(x.app.isRunning(),false);
+  assert.equal(x.app.getTarget(),10080);assert.equal(x.get('resume').disabled,false);
+  x.click('resume');assert.ok(x.drain()>1);
+  const expected=executeMinuteCommand(start,{type:'routine.advance',minutes:10080});
+  assert.ok(expected.ok);assert.deepEqual(x.state(),expected.state);
+  assert.equal(x.app.getTarget(),null);assert.match(x.get('status').textContent,/completado/);
+  assert.match(x.get('summary').textContent,/168 h/);assert.match(x.get('summary').textContent,/30 h/);
+ }finally{x.dispose();}
+});
+test('fast-forward stops on an event, retains its target and resumes only explicitly',()=>{
+ const start=createMinuteGame({place:'school',week:Array.from({length:7},()=>Array(24).fill('study'))});
+ start.skills.coding=4.99;start.memory.coding=4.99;
+ const x=session({state:start});
+ try{
+  x.click('hour');x.step();
+  const stopped=x.state().timeline.minute;
+  assert.ok(stopped>0&&stopped<60);assert.equal(x.queue.size,0);
+  assert.equal(x.state().event,'project');assert.equal(x.get('event').hidden,false);
+  assert.equal(x.get('resume').disabled,true);assert.equal(x.app.getTarget(),60);
+  x.click('accept');assert.equal(x.state().moneyCents,'44000');
+  assert.equal(x.state().timeline.minute,stopped);assert.equal(x.queue.size,0);
+  assert.equal(x.get('resume').disabled,false);x.click('resume');x.drain();
+  assert.equal(x.state().timeline.minute,60);assert.equal(x.state().event,null);
+  assert.equal(x.state().moneyCents,'44000');assert.equal(x.app.getTarget(),null);
+ }finally{x.dispose();}
+});
+test('auto mode uses selected simulated minutes per second and pauses immediately',()=>{
+ const x=session({state:createMinuteGame({profile:'basic'})});
+ try{
+  x.click('auto');assert.equal([...x.queue.values()][0].delay,1000);
+  x.step();assert.equal(x.state().timeline.minute,5);
+  x.get('speed').value='15';x.step();assert.equal(x.state().timeline.minute,20);
+  x.click('pause');assert.equal(x.queue.size,0);assert.equal(x.app.isRunning(),false);
+ }finally{x.dispose();}
+});
+test('reload preserves active activity and its exact minute, not a running browser timer',()=>{
+ const x=session();
+ x.get('action').value='hygiene';x.get('action').onchange();x.click('start');x.click('plus5');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.equal(y.queue.size,0);assert.match(y.get('remaining').textContent,/5 min restantes/);
+  y.click('finish');y.drain();assert.equal(y.state().timeline.minute,10);assert.equal(y.state().timeline.activity,null);
+ }finally{y.dispose();}
+});
+test('invalid saved data is not overwritten before explicit reset confirmation',()=>{
+ let confirmed=false;
+ const data=new Map([[minuteSaveKey,'invalid'],['routinebound-v1','untouched']]);
+ const x=session({data,confirmReset:()=>confirmed});
+ try{
+  assert.equal(x.get('plus1').disabled,true);assert.match(x.get('storage-warning').textContent,/no es válido/);
+  x.click('plus1');x.click('reset');assert.equal(data.get(minuteSaveKey),'invalid');
+  confirmed=true;x.click('reset');assert.equal(x.get('plus1').disabled,false);
+  assert.equal(loadMinuteGame(data.get(minuteSaveKey)).timeline.minute,0);
+  assert.equal(data.get('routinebound-v1'),'untouched');
+ }finally{x.dispose();}
+});
+test('storage quota errors do not erase in-memory gameplay progress',()=>{
+ const x=session({failWrite:true});
+ try{x.click('plus5');x.drain();assert.equal(x.state().timeline.minute,5);
+ assert.match(x.get('storage-warning').textContent,/progreso sigue en memoria/);}
+ finally{x.dispose();}
+});
+test('routine editor saves valid blocks but cannot change a currently running activity',()=>{
+ const x=session();
+ try{
+  x.get('edit-day').value='1';x.get('edit-hour').value='0';x.get('edit-hour').onchange();
+  x.get('edit-action').value='rest';x.click('edit');
+  assert.equal(x.state().week[1][0],'rest');assert.match(x.get('plan').textContent,/Descansar/);
+  x.click('plus1');x.drain();assert.equal(x.state().timeline.activity.id,'rest');
+  assert.equal(x.get('edit').disabled,true);
+  x.click('cancel');assert.equal(x.get('edit').disabled,false);
+ }finally{x.dispose();}
+});

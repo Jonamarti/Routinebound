@@ -1,0 +1,162 @@
+// Browser adapter for the minute laboratory. All gameplay mutations use
+// executeMinuteCommand; timers schedule commands but never own game time.
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations} from './application/minute-engine.mjs';
+import {activities} from './engine.mjs';
+import {world} from './world.mjs';
+import {clockParts,MAX_MINUTE,addMinutes} from './domain/clock.mjs';
+import {dayNames} from './domain/routines.mjs';
+import {activityProgress} from './domain/timeline.mjs';
+import {minutePlannedAt} from './domain/minute-routines.mjs';
+import {readMinuteNeeds} from './domain/minute-needs.mjs';
+import {canAfford,economyRules,formatEuros} from './domain/economy.mjs';
+
+export const minuteSaveKey='routinebound-minute-lab-v2';
+export const fastChunkMinutes=120;
+const speeds=[1,5,15,60];
+const needLabels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés'};
+const skillLabels={coding:'Programación',judo:'Judo',social:'Social'};
+const placeName=id=>world.places.find(p=>p.id===id).name;
+const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
+const labels={EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+
+export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
+ schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
+ confirmReset=()=>globalThis.confirm('¿Reiniciar únicamente el laboratorio granular?')}={}){
+ const $=id=>doc.getElementById('m-'+id);
+ const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
+ let state=createMinuteGame(),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
+ try{
+  const raw=storage.getItem(minuteSaveKey);
+  if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
+ }catch{storageWarning='No se ha podido leer el almacenamiento local.';}
+ function save(){
+  try{storage.setItem(minuteSaveKey,JSON.stringify(state));storageWarning='';}
+  catch{storageWarning='No se ha podido guardar localmente; el progreso sigue en memoria.';}
+ }
+ function select(id,options,initial){
+  $(id).replaceChildren(...options.map(([value,label])=>{const n=el('option',label);n.value=String(value);return n;}));
+  $(id).value=String(initial);
+ }
+ const entries=Object.entries(minuteDurations).map(([id,n])=>[id,activities[id].label+' · '+duration(n)]);
+ select('action',entries.filter(([id])=>id!=='travel'),'water');
+ select('destination',world.places.map(p=>[p.id,p.name]),'work');
+ select('edit-day',dayNames.map((name,i)=>[i,name]),clockParts(state.timeline.minute).dayIndex);
+ select('edit-hour',Array.from({length:24},(_,i)=>[i,hhmm(i)]),clockParts(state.timeline.minute).hour);
+ select('edit-action',Object.keys(minuteDurations).map(id=>[id,activities[id].label]),'rest');
+ $('speed').value='5';
+ function syncEdit(){ $('edit-action').value=state.week[Number($('edit-day').value)][Number($('edit-hour').value)]; }
+ syncEdit();
+ $('edit-day').onchange=$('edit-hour').onchange=syncEdit;
+ function stop(message){
+  generation++;
+  if(timer!==null){unschedule(timer);timer=null;}
+  mode=null;if(message)status=message;
+ }
+ function queue(ms){
+  const token=generation;
+  timer=schedule(()=>{if(token!==generation)return;timer=null;tick();},ms);
+ }
+ function newReport(){
+  report={startMoney:state.moneyCents,elapsed:0,paid:0,practice:0,minutes:{}};
+ }
+ function collect(r){
+  if(!report)return;
+  report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
+  for(const [id,n] of Object.entries(r.activityMinutes))report.minutes[id]=(report.minutes[id]??0)+n;
+ }
+ function apply(command){
+  const r=executeMinuteCommand(state,command);
+  if(!r.ok){status=labels[r.code]??('No se pudo ejecutar: '+r.code);return r;}
+  state=r.state;save();return r;
+ }
+ function tick(){
+  if(!mode)return;
+  const left=MAX_MINUTE-state.timeline.minute;
+  const n=mode==='fast'?Math.min(fastChunkMinutes,target-state.timeline.minute):Number($('speed').value);
+  if(left<=0){target=null;stop(labels.CLOCK_HORIZON);render();return;}
+  if(!Number.isSafeInteger(n)||n<=0||(mode==='auto'&&!speeds.includes(n))){stop('Velocidad o destino temporal no válido.');render();return;}
+  const r=apply({type:'routine.advance',minutes:Math.min(n,left)});
+  if(!r.ok){stop();render();return;}
+  collect(r);
+  if(target!==null&&state.timeline.minute>=target)target=null;
+  if(r.code==='EVENT_PENDING'||r.code==='INSUFFICIENT_FUNDS'||r.code==='CLOCK_HORIZON'){
+   stop(labels[r.code]);render();return;
+  }
+  if(mode==='fast'&&target===null){stop('Salto completado.');render();return;}
+  if(!r.elapsed){stop('El motor no ha podido avanzar.');render();return;}
+  status=mode==='fast'?'Avanzando por bloques…':'Simulación automática en marcha.';
+  render();queue(mode==='fast'?0:1000);
+ }
+ function fast(minutes){
+  if(locked||state.event||mode)return;
+  try{target=addMinutes(state.timeline.minute,minutes);}
+  catch{status=labels.CLOCK_HORIZON;render();return;}
+  newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);
+ }
+ function manual(command,{clearTarget=false}={}){
+  if(locked||mode)return;
+  const r=apply(command);
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type==='routine.set'?'Rutina guardada.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  render();
+ }
+ function bars(id,values,names){
+  $(id).replaceChildren(...Object.entries(names).map(([k,name])=>{
+   const value=values[k],row=el('div',name+' '+value.toFixed(1));row.className='row';
+   const p=el('progress');p.max=100;p.value=value;p.setAttribute('aria-label',name);
+   if(k==='stress'?value>75:value<25&&Object.hasOwn(needLabels,k))row.className+=' critical';
+   row.append(p);return row;
+  }));
+ }
+ function render(){
+  const time=clockParts(state.timeline.minute),date=new Date(Date.UTC(2030,0,1)+state.timeline.minute*60000);
+  $('clock').textContent=dayNames[time.dayIndex]+' '+date.toISOString().split('T')[0]+' · '+hhmm(time.hour,time.minute);
+  $('money').textContent=formatEuros(state.moneyCents)+' €';$('place').textContent=placeName(state.place);
+  const a=state.timeline.activity,p=activityProgress(state.timeline);
+  $('active').textContent=a?activities[a.id].label+(a.id==='travel'?' → '+placeName(a.destination):''):'Sin actividad en curso';
+  $('progress').max=p?p.duration:1;$('progress').value=p?p.elapsed:0;
+  $('remaining').textContent=p?duration(p.remaining)+' restantes de '+duration(p.duration):'La rutina elegirá la próxima actividad al avanzar.';
+  const pending=!!state.event,busy=locked||pending||mode!==null;
+  $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
+  $('storage-warning').textContent=storageWarning;
+  for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
+  $('pause').disabled=mode===null;$('finish').disabled=busy||!a;
+  $('resume').disabled=busy||target===null;$('cancel').disabled=busy||!a;
+  $('event').hidden=!pending;
+  $('event-text').textContent=pending?(state.event==='project'?'Sara propone un proyecto.':'Sesión especial de judo.')+' ¿Invertir '+formatEuros(economyRules.opportunityCost)+' €?':'';
+  $('accept').disabled=locked||!pending||!canAfford(state.moneyCents,economyRules.opportunityCost);
+  $('reject').disabled=locked||!pending;
+  const choice=activities[$('action').value],wrong=!!choice?.place&&choice.place!==state.place;
+  const affordable=choice&&canAfford(state.moneyCents,choice.costCents??'0');
+  $('start').disabled=busy||!!a||!choice||wrong||!affordable;
+  $('travel').disabled=busy||!!a||$('destination').value===state.place;
+  $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?'No hay fondos suficientes.':'Las acciones iniciadas avanzan con el reloj.';
+  $('edit').disabled=busy||!!a;
+  bars('needs',readMinuteNeeds(state.needs),needLabels);bars('skills',state.skills,skillLabels);
+  $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
+  const blocks=[];
+  state.week[time.dayIndex].forEach((id,h)=>{const last=blocks.at(-1);if(last?.id===id)last.end=h+1;else blocks.push({id,start:h,end:h+1});});
+  $('agenda').replaceChildren(...blocks.map(b=>{
+   const n=el('li',hhmm(b.start)+'–'+hhmm(b.end)+' · '+activities[b.id].label);
+   if(time.hour>=b.start&&time.hour<b.end)n.className='current-slot';return n;
+  }));
+  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €':'Todavía no hay un avance que resumir.';
+  $('breakdown').replaceChildren(...Object.entries(report?.minutes??{}).map(([id,n])=>el('li',activities[id].label+': '+duration(n))));
+  $('log').replaceChildren(...state.log.map(line=>el('p',line)));
+ }
+ $('action').onchange=$('destination').onchange=render;
+ for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
+ $('finish').onclick=()=>{const p=activityProgress(state.timeline);if(p)fast(p.remaining);};
+ $('auto').onclick=()=>{if(locked||mode||state.event)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
+ $('pause').onclick=()=>{stop('Simulación pausada.');render();};
+ $('resume').onclick=()=>{if(locked||mode||state.event||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
+ $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
+ $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value},{clearTarget:true});
+ $('cancel').onclick=()=>manual({type:'activity.cancel'});
+ $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
+ $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
+ $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame();locked=false;target=null;report=null;status='Laboratorio reiniciado.';save();syncEdit();render();};
+ render();
+ return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
+}
