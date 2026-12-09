@@ -35,7 +35,7 @@ export function validateMinuteGame(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
  validateTimeline(s.timeline);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
- check(validWeek(s.week,minuteDurations)&&(s.servedSlot===null||
+ check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
  check(validPlace(s.place)&&validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
  check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
@@ -136,6 +136,8 @@ export function executeMinuteCommand(state,command){
     check(!s.timeline.activity,'ACTIVITY_BUSY');
     check(Number.isInteger(command.day)&&command.day>=0&&command.day<7&&
      Number.isInteger(command.hour)&&command.hour>=0&&command.hour<24&&known(command.id),'INVALID_SLOT');
+    const now=clockParts(s.timeline.minute);
+    check(!(s.servedSlot===now.legacyHour&&command.day===now.dayIndex&&command.hour===now.hour),'SLOT_ALREADY_SERVED');
     s.week[command.day][command.hour]=command.id;break;
    }
    case 'event.resolve':
