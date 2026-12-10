@@ -995,3 +995,55 @@ test('initiative is unavailable without dynamic relationships and reset clears a
   assert.equal(x.get('invitation').hidden,true);
  }finally{x.dispose();}
 });
+
+test('water secondary button preserves a running paid shift and records one simultaneous minute',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});
+ s.needs.hydration=20*6000;
+ const x=session({state:s});
+ try{
+  assert.equal(x.get('secondary-water').disabled,true);
+  x.get('action').value='work';x.get('action').onchange();x.click('start');
+  assert.equal(x.get('secondary-water').disabled,false);
+  x.click('secondary-water');
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().timeline.activity.id,'work');
+  assert.match(x.get('secondary-status').textContent,/Bebiendo agua.*1 min restantes/);
+  assert.equal(x.get('secondary-water').disabled,true);
+  x.click('plus1');x.drain();
+  assert.equal(x.state().timeline.minute,1);assert.equal(x.state().moneyCents,'45015');
+  assert.equal(x.state().timeline.activity.end,480);
+  assert.equal(x.state().timeline.activity.secondary,undefined);
+  assert.match(x.get('summary').textContent,/1 min simulados · 1 min remunerados/);
+  assert.match(x.get('summary').textContent,/Agua simultánea: 1 min/);
+  assert.equal(x.state().needs.hydration,20*6000-250+50*6000);
+ }finally{x.dispose();}
+});
+test('contact can choose compatible conversation during paid work, reload and end only the secondary',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('work'));
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,place:'work',minute:540,week});
+ s.population.actors.m.place='work';s.population.actors.m.mobility.position={node:'work'};
+ const x=session({state:s});
+ x.get('action').value='work';x.get('action').onchange();x.click('start');x.click('plus1');x.drain();
+ x.click('nearby-m');assert.equal(x.get('talk-start').disabled,true);
+ x.get('talk-mode').value='secondary';x.get('talk-mode').onchange();
+ assert.match(x.get('talk-status').textContent,/sin detener la actividad principal/);
+ x.get('talk-duration').value='10';x.get('talk-duration').onchange();x.click('talk-start');
+ assert.equal(x.state().timeline.activity.id,'work');
+ assert.equal(x.state().population.actors.m.activity.id,'work');
+ assert.match(x.get('secondary-status').textContent,/Conversando con Elena/);
+ x.click('plus5');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);
+  assert.match(y.get('secondary-status').textContent,/Conversando con Elena.*5 min restantes/);
+  y.click('secondary-cancel');
+  assert.equal(y.state().timeline.minute,546);assert.equal(y.state().timeline.activity.id,'work');
+  assert.equal(y.state().population.actors.m.activity.id,'work');
+  assert.equal(y.state().timeline.activity.secondary,undefined);
+  assert.equal(y.state().population.actors.m.activity.secondary,undefined);
+  assert.equal(y.state().encounters.history.m.minutes,5);
+  assert.equal(y.state().moneyCents,'45090');assert.equal(y.get('secondary-cancel').hidden,true);
+  y.click('plus5');y.drain();
+  assert.equal(y.state().timeline.minute,551);assert.equal(y.state().moneyCents,'45165');
+ }finally{y.dispose();}
+});
