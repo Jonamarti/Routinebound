@@ -22,6 +22,7 @@ import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
 import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
+import {createWorldRelationships,validateWorldRelationships,applyWorldContact} from './world-relationships.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -53,7 +54,7 @@ export function createMinuteGame({profile='full',place='home',minute=0,week=defa
   needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
   skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
   event:null,seen:[],log:[]};
- if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);}
+ if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);s.relationships=createWorldRelationships(minute);}
  validateMinuteGame(s);return s;
 }
 function validateMinuteActor(s){
@@ -108,7 +109,7 @@ export function validateMinuteGame(s){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
  }
- validateEncounters(s);
+ validateEncounters(s);validateWorldRelationships(s);
  return true;
 }
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
@@ -373,7 +374,13 @@ export function executeMinuteCommand(state,command){
    check(state.mobility!=null,'MOBILITY_DISABLED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
    check(!Object.hasOwn(state,'population'),'POPULATION_ALREADY_ENABLED');
-   const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createMinuteGame)};
+   const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createMinuteGame),relationships:createWorldRelationships(state.timeline.minute)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
+  if(command?.type==='relationships.enable'){
+   check(state.population,'POPULATION_DISABLED');check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
+   check(!Object.hasOwn(state,'relationships'),'RELATIONSHIPS_ALREADY_ENABLED');
+   const next={...structuredClone(state),relationships:createWorldRelationships(state.timeline.minute)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   // Conversation is a world-only action. A direct actor command must
@@ -381,7 +388,7 @@ export function executeMinuteCommand(state,command){
   check(!(command?.type==='activity.start'&&command.id==='conversation'),'ENCOUNTER_REQUIRED');
   if(command?.type==='encounter.start'){
    const session=quoteEncounter(state,command.npcId,command.duration,activities,minuteDurations);
-   const {population,encounters,...player}=state;
+   const {population,encounters,relationships,...player}=state;
    const prepare=actor=>{
     let next=actor;
     if(next.timeline.activity){
@@ -392,32 +399,33 @@ export function executeMinuteCommand(state,command){
     check(start.ok,start.code);return start.state;
    };
    const npc=prepare(npcActor(state,session.npcId)),alex=prepare(player);
-   const next={...alex,population:replaceNpcActor(population,session.npcId,npc),encounters:openEncounter(state,session)};
+   const next={...alex,population:replaceNpcActor(population,session.npcId,npc),encounters:openEncounter(state,session),...(relationships?{relationships}:{})};
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:null};
   }
   if(command?.type==='encounter.cancel'||(command?.type==='activity.cancel'&&state.encounters?.active)){
    const active=state.encounters?.active;check(active,'NO_ENCOUNTER');
-   const {population,encounters,...player}=state;
+   const {population,encounters,relationships,...player}=state;
    const alex=executeMinuteActor(player,{type:'activity.cancel'}),npc=executeMinuteActor(npcActor(state,active.npcId),{type:'activity.cancel'});
    check(alex.ok,alex.code);check(npc.ok,npc.code);
    const next={...alex.state,population:replaceNpcActor(population,active.npcId,npc.state),
-    encounters:closeEncounter(encounters,state.timeline.minute)};
+    encounters:closeEncounter(encounters,state.timeline.minute),...(relationships?{relationships:applyWorldContact(relationships,active,state.timeline.minute)}:{})};
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:{npcId:active.npcId,minutes:state.timeline.minute-active.start,minute:state.timeline.minute,cancelled:true}};
   }
   if(!Object.hasOwn(state,'population'))return executeMinuteActor(state,command);
-  const {population,encounters,...actor}=state;
+  const {population,encounters,relationships,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,executeMinuteActor);
-  const next={...r.state,population:advanced.population};
+  const next={...r.state,population:advanced.population,...(relationships?{relationships}:{})};
   let encounterCompleted=null;
   if(encounters){
    const active=encounters.active;
    next.encounters=encounters;
    if(active&&r.state.timeline.minute>=active.end){
     next.encounters=closeEncounter(encounters,active.end);
+    if(relationships)next.relationships=applyWorldContact(relationships,active,active.end);
     encounterCompleted={npcId:active.npcId,minutes:active.end-active.start,minute:active.end,cancelled:false};
    }
    if(active&&r.elapsed){
