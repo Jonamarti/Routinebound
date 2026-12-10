@@ -10,7 +10,7 @@ import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from '.
 import {mountMapGestures} from './map-gestures.mjs';
 
 export const minuteViews=Object.freeze(['world','profile','contacts','routine','economy','journal','settings']);
-export function mountMinuteShell({doc,getState,render}){
+export function mountMinuteShell({doc,getState,render,getAvailability=()=>({availableMinutes:0,code:'POPULATION_DISABLED'}),isBusy=()=>false,onTalk=()=>{}}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  const scene=$('map-scene'),frame=$('map'),markers=new Map();
@@ -55,10 +55,24 @@ export function mountMinuteShell({doc,getState,render}){
  for(const [id,dx,dy] of [['map-up',0,20],['map-down',0,-20],['map-left',20,0],['map-right',-20,0]])
   $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
+ const encounterMessages={POPULATION_DISABLED:'Activa primero la población autónoma.',NPC_NOT_NEARBY:'Debéis coincidir físicamente.',NPC_IN_TRANSIT:'Está en tránsito; conversa cuando coincidáis en un lugar.',NPC_BUSY:'Ahora no está disponible.',NPC_NO_TIME:'No hay tiempo suficiente antes de otra actividad.',ACTIVITY_BUSY:'Termina tu actividad antes de conversar.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',EVENT_PENDING:'Resuelve la decisión pendiente.'};
  function renderContact(){
   const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
-  if(n){const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id);$('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));}
+  if(!n){$('talk-start').disabled=true;return;}
+  const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id),history=state.encounters?.history[n.id];
+  $('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));
+  if(state.population){
+   if(history){
+    const p=clockParts(history.lastMinute),pad=v=>String(v).padStart(2,'0');
+    $('contact-info').append(el('p','Última conversación: día '+(p.day+1)+' · '+pad(p.hour)+':'+pad(p.minute)+'.'),el('p','Conversaciones: '+history.sessions+' · '+history.minutes+' min compartidos.'));
+   }else $('contact-info').append(el('p','Aún no habéis conversado desde que se activó la población.'));
+  }
+  const q=getAvailability(n.id),duration=Number($('talk-duration').value),busy=isBusy();
+  $('talk-duration').disabled=busy||q.code!=='OK';
+  $('talk-start').disabled=busy||q.code!=='OK'||![5,10,15].includes(duration)||duration>q.availableMinutes;
+  $('talk-status').textContent=q.code==='OK'?'Disponible hasta '+q.availableMinutes+' min'+(duration>q.availableMinutes?'. Elige una duración menor.':'.'):encounterMessages[q.code]??'No disponible.';
  }
+ $('talk-start').onclick=()=>{if(contact&&!$('talk-start').disabled)onTalk(contact,Number($('talk-duration').value));};
  const contactButtons=new Map();
  for(const n of contacts){
   const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
@@ -78,7 +92,11 @@ export function mountMinuteShell({doc,getState,render}){
  }
  function refresh(state,route=null,travelError=''){
   const nearby=localNpcContacts(state);
-  $('nearby-npcs').replaceChildren(...(nearby.length?nearby.map(n=>el('p',n.name+(n.context==='street'?' · En la calle':' · En este lugar'))):[el('p',state.population?'No ves a nadie conocido cerca.':'Población autónoma aún no activada.')]));
+  $('nearby-npcs').replaceChildren(...(nearby.length?nearby.map(n=>{
+   const row=el('div'),b=el('button',n.name+(n.context==='street'?' · En la calle':' · En este lugar'));
+   b.id='m-nearby-'+n.id;b.onclick=()=>{contact=n.id;showView('contacts');renderContact();$('contact-back').focus();};
+   row.append(b);return row;
+  }):[el('p',state.population?'No ves a nadie conocido cerca.':'Población autónoma aún no activada.')]));
   for(const [id,marker] of npcMarkers){const person=nearby.find(n=>n.id===id&&n.context==='street');marker.hidden=!person;if(person){const p=walkingCoordinates(person.position);marker.style.left=p.x+'%';marker.style.top=p.y+'%';}else{marker.style.left='';marker.style.top='';}}
   renderContact();
   const loc=world.places.find(p=>p.id===state.place);
