@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {walkingGraph,walkingMetersPerMinute,nodePosition,planWalking,validateWalkingRoute,walkingProgress,walkingCoordinates,currentWalkingPosition,travelEstimate} from '../web/domain/walking.mjs';
+import {walkingGraph,walkingMetersPerMinute,nodePosition,planWalking,validateWalkingRoute,walkingProgress,walkingCoordinates,currentWalkingPosition,travelEstimate,walkingRouteGeometry} from '../web/domain/walking.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {validateMinuteFood} from '../web/domain/minute-food.mjs';
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
@@ -152,4 +152,35 @@ test('walking plus food weekly advance equals seven daily save/load steps',()=>{
  let current=s;
  for(let i=0;i<7;i++)current=loadMinuteGame(JSON.stringify(auto(current,1440).state));
  assert.deepEqual(current,whole.state);
+});
+
+test('route overlay geometry splits exactly at the physical position across segments',()=>{
+ const route=planWalking(nodePosition('home'),'gym');
+ const first=walkingRouteGeometry(route);
+ assert.deepEqual(first.traversed,[{x:20,y:25}]);
+ assert.deepEqual(first.remaining,[{x:20,y:25},{x:46,y:48},{x:72,y:72}]);
+ const partial=walkingRouteGeometry(route,5);
+ assert.deepEqual(partial.current,{x:36.25,y:39.375});
+ assert.deepEqual(partial.traversed,[{x:20,y:25},partial.current]);
+ assert.deepEqual(partial.remaining,[partial.current,{x:46,y:48},{x:72,y:72}]);
+ const boundary=walkingRouteGeometry(route,8);
+ assert.deepEqual(boundary.traversed,[{x:20,y:25},{x:46,y:48}]);
+ assert.deepEqual(boundary.remaining,[{x:46,y:48},{x:72,y:72}]);
+ const end=walkingRouteGeometry(route,16);
+ assert.deepEqual(end.remaining,[{x:72,y:72}]);
+ assert.deepEqual(end.traversed,first.remaining);
+ assert.throws(()=>walkingRouteGeometry(route,17),{code:'INVALID_WALK_PROGRESS'});
+});
+test('partial-edge redirection geometry begins at the exact roadside origin',()=>{
+ const origin={edge:'home:work',offset:400},route=planWalking(origin,'home');
+ const geometry=walkingRouteGeometry(route);
+ assert.deepEqual(geometry.remaining,[walkingCoordinates(origin),{x:20,y:25}]);
+ assert.deepEqual(walkingRouteGeometry(route,5).remaining,[{x:20,y:25}]);
+});
+test('walking save validation depends on position values, not JSON property order',()=>{
+ const s=advance(start(createMinuteGame({profile:'basic',walking:true}),'work'),5).state;
+ const redirected=run(s,{type:'travel.redirect',destination:'home'}).state;
+ const p=redirected.mobility.position;
+ redirected.mobility.position={offset:p.offset,edge:p.edge};
+ assert.deepEqual(loadMinuteGame(JSON.stringify(redirected)),redirected);
 });

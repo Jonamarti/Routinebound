@@ -1,7 +1,9 @@
 // Shared map camera and gesture primitives; view/navigation state never
 // mutates the simulated world. Travel is still an explicit engine command.
 import {world} from '../world.mjs';
-import {currentWalkingPosition,walkingCoordinates,planWalking,walkingProgress} from '../domain/walking.mjs';
+import {currentWalkingPosition,walkingCoordinates,planWalking,walkingProgress,walkingRouteGeometry} from '../domain/walking.mjs';
+import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
+import {dayNames} from '../domain/routines.mjs';
 import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './map-camera.mjs';
 import {mountMapGestures} from './map-gestures.mjs';
 
@@ -57,6 +59,14 @@ export function mountMinuteShell({doc,getState,render}){
  $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),
   el('p','Familia: '+contacts.filter(n=>player.parents.includes(n.id)).map(n=>n.name).join(', ')),
   el('p','Intereses e historia personal: todavía no disponibles.'));
+ function drawLine(id,points){
+  $(id).setAttribute('points',points.map(p=>p.x+','+p.y).join(' '));
+ }
+ function arrivalLabel(minute,duration){
+  if(duration>MAX_MINUTE-minute)return 'Fuera del límite temporal';
+  const p=clockParts(minute+duration),pad=n=>String(n).padStart(2,'0');
+  return 'Llegada: '+dayNames[p.dayIndex]+' '+pad(p.hour)+':'+pad(p.minute);
+ }
  function refresh(state){
   const loc=world.places.find(p=>p.id===state.place);
   const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
@@ -75,12 +85,19 @@ export function mountMinuteShell({doc,getState,render}){
    walker.hidden=position.node!==undefined&&state.timeline.activity?.id!=='travel';
    walker.style.left=coords.x+'%';walker.style.top=coords.y+'%';
    const route=planWalking(position,selected.id);
-   $('travel-quote').textContent=route.duration?route.meters+' m · '+route.duration+' min a pie':'Ya estás en este lugar.';
-   if(state.timeline.activity?.id==='travel'){
-    const a=state.timeline.activity,p=walkingProgress(a.route,state.timeline.minute-a.start);
-    $('location').append(el('p',p.travelledMeters+' m recorridos · '+p.remainingMeters+' m restantes'));
-   }
-  }else{walker.hidden=true;$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
+   $('walk-overlay').style.display='';
+   const active=state.timeline.activity?.id==='travel'?state.timeline.activity:null;
+   // Selecting another location previews an alternative but never changes
+   // the route in progress until the explicit redirect command succeeds.
+   const preview=(!active||active.destination!==selected.id)&&route.duration?walkingRouteGeometry(route).remaining:[];
+   drawLine('walk-preview',preview);
+   $('travel-quote').textContent=route.duration?route.meters+' m · '+route.duration+' min a pie · '+arrivalLabel(state.timeline.minute,route.duration):'Ya estás en este lugar.';
+   if(active){
+    const elapsed=state.timeline.minute-active.start,p=walkingProgress(active.route,elapsed),geometry=walkingRouteGeometry(active.route,elapsed);
+    drawLine('walk-done',geometry.traversed);drawLine('walk-ahead',geometry.remaining);
+    $('location').append(el('p',p.travelledMeters+' m recorridos · '+p.remainingMeters+' m restantes · '+arrivalLabel(state.timeline.minute,active.end-state.timeline.minute)));
+   }else{drawLine('walk-done',[]);drawLine('walk-ahead',[]);}
+  }else{walker.hidden=true;$('walk-overlay').style.display='none';drawLine('walk-done',[]);drawLine('walk-ahead',[]);drawLine('walk-preview',[]);$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
   updateCamera();
  }
  function reset(){contact=null;renderContact();camera=initialCamera();showView('world');}

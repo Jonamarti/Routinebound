@@ -61,8 +61,8 @@ test('real manual action completes in one minute with independent local save',()
   assert.equal(data.get('routinebound-v1'),'legacy');
  }finally{x.dispose();}
 });
-test('travel changes place only upon completion and finish stops at exact boundary',()=>{
- const x=session();
+test('legacy travel changes place only upon completion and finish stops at exact boundary',()=>{
+ const x=session({state:createMinuteGame({food:true,walking:false})});
  try{
   x.get('destination').value='gym';x.get('destination').onchange();
   x.click('travel');x.click('plus5');x.drain();
@@ -183,8 +183,8 @@ test('map marker inspection, zoom and pan do not change simulation state',()=>{
   assert.deepEqual(x.state(),before);
  }finally{x.dispose();}
 });
-test('confirmed map travel updates the current marker only after arrival',()=>{
- const x=session();
+test('legacy confirmed map travel updates the current marker only after arrival',()=>{
+ const x=session({state:createMinuteGame({food:true,walking:false})});
  try{
   x.click('place-gym');x.click('travel');x.click('plus5');x.drain();
   assert.equal(x.get('place-home').getAttribute('aria-current'),'location');
@@ -338,4 +338,60 @@ test('roadside cancellation is visible and survives browser reload',()=>{
   y.click('travel');y.click('finish');y.drain();
   assert.equal(y.state().place,'work');assert.equal(y.state().timeline.minute,12);
  }finally{y.dispose();}
+});
+
+test('new and reset browser games start with physical walking and real route duration',()=>{
+ const x=session();
+ try{
+  assert.deepEqual(x.state().mobility.position,{node:'home'});
+  assert.equal(x.get('mobility-enable').hidden,true);
+  x.click('place-gym');assert.match(x.get('travel-quote').textContent,/1280 m · 16 min a pie · Llegada: Martes 00:16/);
+  assert.equal(x.get('walk-preview').getAttribute('points'),'20,25 46,48 72,72');
+  x.click('travel');x.click('plus5');x.drain();
+  assert.equal(x.state().place,null);assert.equal(x.get('place-home').getAttribute('aria-current'),null);
+  assert.equal(x.get('walk-done').getAttribute('points'),'20,25 36.25,39.375');
+  assert.equal(x.get('walk-ahead').getAttribute('points'),'36.25,39.375 46,48 72,72');
+  assert.equal(x.get('walk-preview').getAttribute('points'),'');
+  assert.match(x.get('remaining').textContent,/11 min restantes/);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,16);assert.equal(x.state().place,'gym');
+  assert.equal(x.get('place-gym').getAttribute('aria-current'),'location');
+  assert.equal(x.get('walk-done').getAttribute('points'),'');
+  assert.equal(x.get('walk-ahead').getAttribute('points'),'');
+  assert.match(x.get('summary').textContent,/Caminado: 0,88 km/);
+  x.click('tab-settings');x.click('reset');
+  assert.deepEqual(x.state().mobility.position,{node:'home'});
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().food.mode,'automatic');
+ }finally{x.dispose();}
+});
+test('alternative route preview never alters the active route before confirmation',()=>{
+ const x=session();
+ try{
+  x.click('place-gym');x.click('travel');x.click('plus5');x.drain();
+  const before=x.state(),ahead=x.get('walk-ahead').getAttribute('points');
+  x.click('place-home');
+  assert.equal(x.get('walk-preview').getAttribute('points'),'36.25,39.375 20,25');
+  assert.match(x.get('travel-quote').textContent,/400 m · 5 min a pie/);
+  assert.equal(x.get('walk-ahead').getAttribute('points'),ahead);
+  assert.deepEqual(x.state(),before);
+  x.click('redirect');
+  assert.equal(x.get('walk-preview').getAttribute('points'),'');
+  assert.equal(x.get('walk-ahead').getAttribute('points'),'36.25,39.375 20,25');
+  x.click('finish');x.drain();
+  assert.equal(x.state().place,'home');assert.equal(x.state().timeline.minute,10);
+ }finally{x.dispose();}
+});
+test('old saved fixed-duration travel remains unchanged until explicitly enabled',()=>{
+ const old=createMinuteGame({profile:'basic'});delete old.mobility;
+ const x=session({state:old});
+ try{
+  assert.deepEqual(x.state(),old);assert.equal(x.get('walk-overlay').style.display,'none');
+  assert.equal(x.get('mobility-enable').hidden,false);
+  x.click('place-work');x.click('travel');x.click('plus5');x.drain();
+  assert.equal(x.get('mobility-enable').disabled,true);
+  assert.equal(x.state().place,'home');assert.equal(x.state().timeline.activity.end,30);
+  x.click('finish');x.drain();x.click('tab-settings');x.click('mobility-enable');
+  assert.deepEqual(x.state().mobility.position,{node:'work'});
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.get('walk-overlay').style.display,'');
+ }finally{x.dispose();}
 });
