@@ -77,10 +77,11 @@ function updateEdge(edge,start,end){
   // No gain after exhausting the allowance. Don't refresh the decay
   // anchor just by splitting/repeating uncredited sessions.
   if(weight>0){
-   const value=projectRelationship(next,stop),r=responses[next.response];
+   const creditEnd=t+credited-old;
+   const value=projectRelationship(next,creditEnd),r=responses[next.response];
    next={...next,closeness:Math.min(relationshipScale,value.closeness+weight*r.closenessPerUnit),
     trust:Math.min(relationshipScale,value.trust+weight*r.trustPerUnit),
-    anchorMinute:stop,contactDay:d,creditedMinutes:credited};
+    anchorMinute:creditEnd,contactDay:d,creditedMinutes:credited};
   }
   t=stop;
  }
