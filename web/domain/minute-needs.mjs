@@ -44,17 +44,21 @@ export function minuteNeedEffects(id,activity){
 // The timeline provides one fresh elapsed slice. It is the caller's
 // responsibility to commit the timeline and these effects atomically, never
 // replay a committed slice. No clock is stored in this needs component.
-export function advanceMinuteNeeds(state,slice,activity){
+export function advanceMinuteNeeds(state,slice,activity,secondaryCompletion=null){
  validateMinuteNeeds(state);
  requireValue(slice&&validMinute(slice.from)&&validMinute(slice.to)&&
   Number.isSafeInteger(slice.elapsed)&&slice.elapsed>=0&&slice.elapsed<=MINUTES_PER_WEEK&&
   slice.to-slice.from===slice.elapsed&&typeof slice.completed==='boolean'&&
   (!slice.completed||slice.elapsed>0),'INVALID_NEED_SLICE');
  const {continuous,completion}=minuteNeedEffects(slice.id,activity);
+ // A concurrent drink contributes its discrete effect, never another
+ // baseline physiology minute or a second health update.
+ requireValue(secondaryCompletion===null||(secondaryCompletion.id==='water'&&slice.elapsed===1),'INVALID_SECONDARY_EFFECT');
+ const extra=secondaryCompletion?minuteNeedEffects('water',secondaryCompletion.activity).completion:{};
  const next={...state};
  for(let i=0;i<slice.elapsed;i++){
   const last=slice.completed&&i===slice.elapsed-1;
-  for(const k of keys)next[k]=clamp(next[k]+continuous[k]+(last?completion[k]:0));
+  for(const k of keys)next[k]=clamp(next[k]+continuous[k]+(last?completion[k]:0)+(extra[k]??0));
   const deficits=['energy','satiety','hydration','hygiene'].filter(k=>next[k]<15*NEED_SCALE).length;
   next.health=clamp(next.health-deficits*40-(next.stress>90*NEED_SCALE?20:0)
    +(deficits===0&&next.stress<70*NEED_SCALE&&slice.id==='sleep'?35:0));

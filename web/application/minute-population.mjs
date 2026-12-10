@@ -58,6 +58,8 @@ function mergeReport(report,r){
  report.receipts.push(...r.receipts);report.decisions.push(...r.decisions);
  for(const [id,n] of Object.entries(r.activityMinutes))report.activityMinutes[id]=(report.activityMinutes[id]??0)+n;
  report.walkedMeters+=r.travelMeters.walk;
+ if(r.secondaryMinutes){report.secondaryMinutes??={};report.secondaryPractice=(report.secondaryPractice??0)+r.secondaryPractice;
+  for(const [id,n] of Object.entries(r.secondaryMinutes))report.secondaryMinutes[id]=(report.secondaryMinutes[id]??0)+n;}
 }
 export function advancePopulation(population,from,elapsed,executeActor){
  check(validMinute(from)&&Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=MINUTES_PER_WEEK&&validMinute(from+elapsed),'INVALID_POPULATION_WINDOW');
@@ -93,6 +95,7 @@ export function advancePopulation(population,from,elapsed,executeActor){
   }
   check(actor.timeline.minute===end&&report.elapsed===elapsed&&
    Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'NPC_TIME_CONSERVATION');
+  check(Object.values(report.secondaryMinutes??{}).reduce((a,b)=>a+b,0)<=elapsed&&report.practice+(report.secondaryPractice??0)<=elapsed,'NPC_ATTENTION_CONSERVATION');
   check(report.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n)===BigInt(actor.moneyCents)-BigInt(initialMoney),'NPC_MONEY_CONSERVATION');
   actors[id]=pack(actor);reports[id]=report;
  }
