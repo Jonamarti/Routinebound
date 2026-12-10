@@ -163,3 +163,14 @@ test('weekly automatic multimodal advance is identical to daily chunks and reloa
  assert.deepEqual(receipts,whole.receipts);assert.deepEqual(moves,whole.foodMovements);assert.deepEqual(decisions,whole.decisions);
  assert.ok(meters.car>0);
 });
+
+test('ending a flexible activity is not a reason to burn fuel for a short optional visit',()=>{
+ const s=owned({minute:27,week:schedule('train','rest')});
+ assert.equal(s.timeline.minute,57);
+ const quote=automaticTravelLeg(s,'gym',{maxMinutes:3,carDeadline:false});
+ assert.equal(quote.mode,'walk');
+ const r=auto(s,3);
+ assert.equal(r.travelMeters.car,0);assert.equal(r.travelMeters.walk,240);
+ assert.equal(r.state.timeline.activity.route.mode,'walk');
+ assert.equal(r.state.mobility.car.fuelMicrolitres,s.mobility.car.fuelMicrolitres);
+});
