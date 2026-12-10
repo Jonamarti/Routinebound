@@ -1,8 +1,10 @@
 // #33 D/F: deterministic transport choices and read-only resource forecasts.
 // Fuel is already paid for: the equivalent cost informs the decision but
 // never creates another debit. Only the engine commits travelled metres.
-import {currentWalkingPosition,currentBicyclePosition,currentCarPosition,nodePosition,samePosition,planTravel,carParkingAllowed} from './walking.mjs';
+import {currentWalkingPosition,currentBicyclePosition,currentCarPosition,nodePosition,samePosition,planTravel,carParkingAllowed,planBusTravel} from './walking.mjs';
 import {carRules,carFuelRequired,consumeCarFuel,microlitresPerLitre,validateCarFuel} from './car.mjs';
+import {validMinute,MAX_MINUTE} from './clock.mjs';
+import {busPolicyRules,automaticFareAllowed,recordAutomaticFare,projectedCash} from './bus-budget.mjs';
 export const transportPreferences=Object.freeze(['auto','walk','prefer_car']);
 export const minimumBikeSavingMinutes=2;
 export const automaticCarRules=Object.freeze({minimumDistanceMeters:2000,minimumSavingMinutes:5,
@@ -12,10 +14,11 @@ export function validTransportPreference(value){return transportPreferences.incl
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 export function transportResources(state){
  const car=state.mobility?.car;
- return {bicycle:currentBicyclePosition(state),car:car?{...car,position:currentCarPosition(state)}:null};
+ return {bicycle:currentBicyclePosition(state),car:car?{...car,position:currentCarPosition(state)}:null,
+  ...(state.mobility?.busPolicy?.enabled?{cashCents:state.moneyCents,asOfMinute:state.timeline.minute,busPolicy:{...state.mobility.busPolicy}}:{})};
 }
-export function resourcesAfterLeg(leg){return {bicycle:leg.bicycleAfter,car:leg.carAfter};}
-export function automaticTravelLeg(state,destination,{
+export function resourcesAfterLeg(leg){return {bicycle:leg.bicycleAfter,car:leg.carAfter,...(leg.transitAfter??{})};}
+function privateTravelLeg(state,destination,{
  from=state.place,bicycle=currentBicyclePosition(state),car=transportResources(state).car,
  maxMinutes=Infinity,legacyDuration=30,urgent=false,carDeadline=true
 }={}){
@@ -70,4 +73,45 @@ export function automaticTravelLeg(state,destination,{
   }
  }
  return result(alternative,reason);
+}
+
+// Apply the same timed service to real and projected trips. Disabled
+// automatic transit preserves the existing private-transport contract.
+export function automaticTravelLeg(state,destination,options={}){
+ const {from=state.place,departureMinute=state.timeline.minute,maxMinutes=Infinity,urgent=false,carDeadline=true,
+  cashCents=state.moneyCents,asOfMinute=state.timeline.minute,busPolicy=state.mobility?.busPolicy}=options;
+ const base=privateTravelLeg(state,destination,options);
+ if(!busPolicy?.enabled||!state.mobility)return base;
+ check(validMinute(departureMinute)&&validMinute(asOfMinute)&&departureMinute>=asOfMinute,'INVALID_TRANSPORT_WINDOW');
+ const projected=leg=>{
+  const arrival=departureMinute+leg.duration;
+  // Horizon overflow is handled by the engine before the actual activity.
+  if(arrival>MAX_MINUTE)return leg;
+  const fare=leg.mode==='bus'?leg.fareCents:'0';
+  const policy=leg.mode==='bus'?recordAutomaticFare(state,fare,leg.boardMinute,busPolicy):{...busPolicy};
+  return {...leg,transitAfter:{cashCents:(BigInt(projectedCash(cashCents,asOfMinute,arrival))-BigInt(fare)).toString(),
+   asOfMinute:arrival,busPolicy:policy}};
+ };
+ if(transportPreference(state)==='walk'||!base.duration)return projected(base);
+ const origin=from===null?currentWalkingPosition(state):nodePosition(from);
+ let route;
+ try{route=planBusTravel(origin,destination,departureMinute);}
+ catch(e){if(!['BUS_NO_CONNECTION','BUS_NO_SERVICE','CLOCK_OVERFLOW'].includes(e.code))throw e;return projected(base);}
+ if(!automaticFareAllowed(state,route,{cashCents,asOfMinute,busPolicy}))return projected(base);
+ const saving=base.duration-route.duration;
+ // The fare is a real additional expense. Keep the chosen private mode
+ // unless the timetable makes public transport genuinely worthwhile.
+ const deadline=carDeadline&&saving>0&&route.duration<=maxMinutes&&base.duration>maxMinutes;
+ const late=carDeadline&&urgent&&saving>0&&base.duration>maxMinutes;
+ const worthwhile=saving>=busPolicyRules.minimumSavingMinutes&&BigInt(route.fareCents)<=BigInt(saving*busPolicyRules.maxCentsPerMinuteSaved);
+ if(!deadline&&!late&&!worthwhile)return projected(base);
+ // A voluntary journey should not cause extra lateness when the private
+ // alternative would arrive sooner. The two deadline cases are explicit.
+ return projected({...base,mode:'bus',duration:route.duration,meters:route.meters,
+  bicycleAfter:options.bicycle===undefined?currentBicyclePosition(state):options.bicycle,
+  carAfter:options.car===undefined?transportResources(state).car:options.car,
+  fuelMicrolitres:0,fuelCostMicrocents:0,fareCents:route.fareCents,
+  boardMinute:route.boardMinute,arrivalMinute:route.arrivalMinute,
+  accessMinutes:route.legs[0]?.kind==='walk'?route.legs[0].minutes:0,
+  reason:deadline?'bus_deadline':late?'bus_reduce_lateness':'bus_time_value'});
 }
