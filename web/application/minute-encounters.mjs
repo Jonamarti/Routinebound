@@ -6,6 +6,7 @@ import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {localNpcContacts} from './npc-perception.mjs';
 import {isStranger} from '../domain/npc-identities.mjs';
+import {npcSocialSessions} from '../domain/npc-social-state.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {secondaryAvailable} from '../domain/secondary-actions.mjs';
 export const conversationDurations=Object.freeze([5,10,15]);
@@ -132,11 +133,15 @@ export function validateEncounters(s){
    Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
   check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
  }
+ const npcOwners=new Map();
+ for(const session of npcSocialSessions(s.npcSocial))for(const id of session.participants){
+  check(!npcOwners.has(id),'INVALID_NPC_ENCOUNTER');npcOwners.set(id,session);
+ }
  for(const id of activePopulationIds(s.population)){
   const npc=npcActor(s,id),activity=npc?.timeline.activity;
   const playerParticipating=!!a&&a.npcId===id;
-  const npcSession=s.npcSocial?.active;
-  const npcParticipating=!!npcSession&&Array.isArray(npcSession.participants)&&npcSession.participants.includes(id);
+  const npcSession=npcOwners.get(id);
+  const npcParticipating=!!npcSession;
   check(!(playerParticipating&&npcParticipating),'INVALID_ENCOUNTER');
   const conversational=activity?.id==='conversation'||activity?.secondary?.id==='conversation';
   check(conversational===(playerParticipating||npcParticipating),'INVALID_ENCOUNTER');
