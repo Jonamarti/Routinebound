@@ -24,7 +24,8 @@ import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNp
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
-import {configureNpcSocial,validateNpcSocial,proposeNpcEncounter,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
+import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
+import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -400,7 +401,7 @@ function executeMinuteWorld(state,command){
   if(command?.type==='neighborhood.enable'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandPopulation(state.population,state.timeline.minute,createMinuteGame)};
+   const next={...structuredClone(state),population:expandPopulation(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='npcSocial.configure'){
@@ -486,12 +487,12 @@ function executeMinuteWorld(state,command){
     check(playerMinutes?.conversation===shared&&npcMinutes?.conversation===shared,'ENCOUNTER_TIME_CONSERVATION');
    }
   }
-  const npcActive=npcSocial?.active,npcEncountersCompleted=[];
-  if(npcActive&&r.elapsed){
+  const npcEncountersCompleted=[];
+  if(r.elapsed)for(const npcActive of npcSocialSessions(npcSocial)){
    const shared=Math.min(npcActive.end,r.state.timeline.minute)-state.timeline.minute;
    for(const id of npcActive.participants)check(advanced.reports[id].activityMinutes.conversation===shared,'NPC_ENCOUNTER_TIME_CONSERVATION');
    if(r.state.timeline.minute>=npcActive.end){
-    next.npcSocial=completeNpcEncounter(npcSocial);
+    next.npcSocial=completeNpcEncounter(next.npcSocial,npcActive);
     next.relationships=applyNpcContact(next.relationships,npcActive);
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
@@ -583,11 +584,9 @@ export function executeMinuteCommand(state,command){
     // otherwise eligible NPCs may reserve their own meeting silently.
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);
     if(offer){nextPolicy=recordInvitation(nextPolicy,offer);total.code='INVITATION_PENDING';break;}
-    const session=proposeNpcEncounter(current,activities,minuteDurations);
-    if(session){
-     current=reserveNpcEncounter(current,session,executeMinuteActor);
-     validateMinuteGame(current);
-    }
+    const sessions=proposeNpcEncounters(current,activities,minuteDurations);
+    for(const session of sessions)current=reserveNpcEncounter(current,session,executeMinuteActor);
+    if(sessions.length)validateMinuteGame(current);
    }
    if(!r.elapsed||(command.type==='advance'&&!current.timeline.activity))break;
   }
