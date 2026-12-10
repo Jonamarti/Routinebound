@@ -497,3 +497,69 @@ test('automatic advance uses the bicycle from its real location and arrives befo
   assert.equal(x.get('auto-transport').disabled,true);
  }finally{x.dispose();}
 });
+
+test('car purchase, refuelling and parking restrictions work through the browser adapter',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});s.moneyCents='300000';
+ const x=session({state:s});
+ try{
+  x.click('tab-economy');assert.match(x.get('car-info').textContent,/2[.\s]?400,00 €/);
+  assert.equal(x.get('car-buy').disabled,false);x.click('car-buy');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.state().moneyCents,'60000');
+  assert.match(x.get('car-status').textContent,/5,00 L/);
+  assert.equal(x.get('car-buy').disabled,true);
+  x.get('car-litres').value='36';x.get('car-litres').onchange();
+  assert.equal(x.get('car-refuel').disabled,true);assert.match(x.get('car-fuel-quote').textContent,/capacidad/);
+  x.get('car-litres').value='10';x.get('car-litres').onchange();
+  assert.equal(x.get('car-refuel').disabled,false);assert.match(x.get('car-fuel-quote').textContent,/16,00 €/);
+  x.click('car-refuel');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,35);assert.equal(x.state().moneyCents,'58400');
+  assert.equal(x.state().mobility.car.fuelMicrolitres,15000000);
+  x.click('tab-world');x.click('place-park');
+  x.get('travel-mode').value='car';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').disabled,true);assert.match(x.get('travel-quote').textContent,/No se puede aparcar/);
+  assert.equal(x.get('walk-preview').getAttribute('points'),'');
+  x.click('place-gym');assert.match(x.get('travel-quote').textContent,/880 m · 3 min en coche/);
+  x.click('travel');assert.equal(x.get('car-marker').hidden,true);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,38);assert.equal(x.state().place,'gym');
+  assert.equal(x.state().mobility.car.fuelMicrolitres,14934000);assert.equal(x.get('car-marker').hidden,false);
+  assert.match(x.get('summary').textContent,/Coche: 0,88 km · Combustible:/);
+  x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+  x.click('place-home');x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,54);assert.equal(x.state().place,'home');
+  assert.match(x.get('car-status').textContent,/Coche estacionado: Dojo/);
+  assert.equal(x.get('travel-mode').disabled,true);assert.equal(x.get('car-marker').style.left,'72%');
+ }finally{x.dispose();}
+});
+test('in-progress car save reload preserves exact fuel and blocks illegal redirection',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});s.moneyCents='300000';
+ const x=session({state:s});x.click('car-buy');x.click('finish');x.drain();
+ x.click('place-gym');x.get('travel-mode').value='car';x.get('travel-mode').onchange();
+ x.click('travel');x.click('plus1');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.equal(y.get('travel-mode').value,'car');
+  assert.equal(y.get('car-marker').hidden,true);assert.match(y.get('remaining').textContent,/480 m en coche/);
+  y.click('place-park');assert.equal(y.get('redirect').disabled,true);
+  assert.match(y.get('travel-quote').textContent,/No se puede aparcar/);
+  assert.notEqual(y.get('walk-ahead').getAttribute('points'),'');assert.deepEqual(y.state(),before);
+  y.click('place-work');assert.match(y.get('travel-quote').textContent,/400 m · 1 min en coche/);
+  y.click('redirect');y.click('finish');y.drain();
+  assert.equal(y.state().place,'work');assert.equal(y.state().timeline.minute,32);
+  assert.equal(y.state().mobility.car.fuelMicrolitres,4940000);
+  assert.equal(y.get('car-marker').hidden,false);
+ }finally{y.dispose();}
+});
+test('new game and reset never grant a free car, and insufficient purchase funds are visible',()=>{
+ const x=session();
+ try{
+  assert.equal(x.state().mobility.car,undefined);assert.equal(x.get('car-marker').hidden,true);
+  assert.equal(x.get('car-buy').disabled,true);
+  x.click('place-work');x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().place,'work');assert.equal(x.get('car-buy').disabled,true);
+  assert.equal(x.get('car-refuel').disabled,true);assert.match(x.get('car-info').textContent,/Sin coche/);
+  x.click('tab-settings');x.click('reset');
+  assert.equal(x.state().mobility.car,undefined);assert.equal(x.state().moneyCents,'45000');
+ }finally{x.dispose();}
+});

@@ -1,9 +1,10 @@
 // #33 A: explicit pedestrian graph for the fictitious district. Metres are
 // provisional world-scale values, not distances inferred from screen pixels.
 import {world} from '../world.mjs';
+import {carRules,carFuelRequired,validateCarFuel} from './car.mjs';
 export const walkingMetersPerMinute=80;
 export const bicycleMetersPerMinute=240;
-export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute});
+export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute,car:carRules.metersPerMinute});
 export const bicycleRules=Object.freeze({costCents:'12000',purchaseMinutes:10,shop:'work'});
 const nodes=Object.freeze(Object.fromEntries(world.places.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
 const edges=Object.freeze([
@@ -30,7 +31,13 @@ function atEdge(e,offset){
  return {edge:e.id,offset};
 }
 function segment(e,from,to){return {edge:e.id,from,to,meters:Math.abs(to-from)};}
-function shortest(from,to){
+export const carParkingAllowed=node=>carRules.parkingNodes.includes(node);
+const carEdgeAllowed=e=>carParkingAllowed(e.a)&&carParkingAllowed(e.b);
+function validateCarPosition(p){
+ validateWalkingPosition(p);
+ check(p.node!==undefined?carParkingAllowed(p.node):carEdgeAllowed(edgeById(p.edge)),'CAR_ACCESS');return true;
+}
+function shortest(from,to,mode){
  const queue=[{node:from,meters:0,segments:[]}],seen=new Set();
  while(queue.length){
   queue.sort((a,b)=>a.meters-b.meters||(a.node<b.node?-1:a.node>b.node?1:0));
@@ -39,6 +46,7 @@ function shortest(from,to){
   if(p.node===to)return p.segments;
   seen.add(p.node);
   for(const e of edges){
+   if(mode==='car'&&!carEdgeAllowed(e))continue;
    if(e.a!==p.node&&e.b!==p.node)continue;
    const forward=e.a===p.node,node=forward?e.b:e.a;
    if(!seen.has(node))queue.push({node,meters:p.meters+e.meters,
@@ -51,12 +59,15 @@ const distance=segments=>segments.reduce((n,s)=>n+s.meters,0);
 export function planTravel(origin,destination,mode='walk'){
  validateWalkingPosition(origin);check(isNode(destination),'NO_ROUTE');
  check(typeof mode==='string'&&Object.hasOwn(travelSpeeds,mode),'INVALID_TRAVEL_MODE');
+ if(mode==='car'){
+  check(carParkingAllowed(destination),'CAR_PARKING');validateCarPosition(origin);
+ }
  let segments;
- if(origin.node!==undefined)segments=shortest(origin.node,destination);
+ if(origin.node!==undefined)segments=shortest(origin.node,destination,mode);
  else{
   const e=edgeById(origin.edge);
-  const a=[segment(e,origin.offset,0),...shortest(e.a,destination)];
-  const b=[segment(e,origin.offset,e.meters),...shortest(e.b,destination)];
+  const a=[segment(e,origin.offset,0),...shortest(e.a,destination,mode)];
+  const b=[segment(e,origin.offset,e.meters),...shortest(e.b,destination,mode)];
   segments=distance(a)<=distance(b)?a:b;
  }
  const meters=distance(segments);
@@ -124,11 +135,23 @@ export function currentBicyclePosition(state){
 export function bicycleAvailable(state){
  return !!state.mobility&&samePosition(currentBicyclePosition(state),currentWalkingPosition(state));
 }
+export function currentCarPosition(state){
+ const car=state.mobility?.car;
+ if(!car)return null;
+ const a=state.timeline.activity;
+ return a?.id==='travel'&&a.route?.mode==='car'?currentWalkingPosition(state):{...car.position};
+}
+export function carAvailable(state){
+ return !!state.mobility&&samePosition(currentCarPosition(state),currentWalkingPosition(state));
+}
 export function quotePhysicalTravel(state,destination,mode='walk'){
  check(state.mobility!=null,'MOBILITY_DISABLED');
  check(typeof mode==='string'&&Object.hasOwn(travelSpeeds,mode),'INVALID_TRAVEL_MODE');
  if(mode==='bike')check(bicycleAvailable(state),'BICYCLE_UNAVAILABLE');
- return planTravel(currentWalkingPosition(state),destination,mode);
+ if(mode==='car')check(carAvailable(state),'CAR_UNAVAILABLE');
+ const route=planTravel(currentWalkingPosition(state),destination,mode);
+ if(mode==='car')check(carFuelRequired(route.meters)<=state.mobility.car.fuelMicrolitres,'INSUFFICIENT_FUEL');
+ return route;
 }
 export function validateWalkingState(state){
  const m=state.mobility,a=state.timeline.activity;
@@ -138,11 +161,17 @@ export function validateWalkingState(state){
   check(typeof m.bicycle==='object'&&Object.keys(m.bicycle).length===1&&Object.hasOwn(m.bicycle,'position'),'INVALID_BICYCLE');
   validateWalkingPosition(m.bicycle.position);
  }
+ if(m.car!=null){validateCarFuel(m.car);validateCarPosition(m.car.position);}
  if(a?.id==='travel'){
   validateWalkingRoute(a.route);
   check(state.place===null&&a.route.destination===a.destination&&a.end-a.start===a.route.duration&&
    samePosition(m.position,a.route.origin),'INVALID_WALK_STATE');
   if(a.route.mode==='bike')check(m.bicycle&&samePosition(m.bicycle.position,a.route.origin),'INVALID_BICYCLE_ROUTE');
+  if(a.route.mode==='car'){
+   check(m.car&&samePosition(m.car.position,a.route.origin),'INVALID_CAR_ROUTE');
+   const remaining=Math.max(0,a.route.meters-(state.timeline.minute-a.start)*travelSpeeds.car);
+   check(m.car.fuelMicrolitres>=carFuelRequired(remaining),'INSUFFICIENT_FUEL');
+  }
  }else{
   check(state.place===(m.position.node??null),'INVALID_WALK_STATE');
   check(!a||!Object.hasOwn(a,'route'),'INVALID_WALK_STATE');
