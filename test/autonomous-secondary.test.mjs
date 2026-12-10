@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteActivities,minuteDurations} from '../web/application/minute-engine.mjs';
 import {npcActor} from '../web/application/minute-population.mjs';
 import {planMinuteFood,preparedPortions,createMinuteFood,validateMinuteFood} from '../web/domain/minute-food.mjs';
-import {proposeInvitation} from '../web/application/social-initiative.mjs';
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const run=(s,command)=>{const r=executeMinuteCommand(s,command);assert.ok(r.ok,r.code+': '+r.error);return r;};
 const reject=(state,command,code)=>{const r=executeMinuteCommand(state,command);assert.equal(r.ok,false);assert.equal(r.code,code);assert.equal(r.state,state);};
@@ -198,4 +197,25 @@ test('minute reloads and aligned world slices produce identical hydration, invit
  }
  assert.deepEqual(current,whole.state);assert.equal(primary,whole.practice);assert.equal(social,whole.secondaryPractice);assert.equal(talk,10);
  assert.equal(paid,60);assert.deepEqual(receipts,[...wholeOffer.receipts,...whole.receipts]);
+});
+
+test('weekly enabled autocare and refused simultaneous offers preserve the same actual world as autocare alone',t=>{
+ const initial=hydration(createMinuteGame({profile:'learning',walking:true,population:true,food:true}));
+ const baseline=auto(initial,10080);
+ let current=initiative(initial,true,true),left=10080,paid=0,drinks=0,npcDrinks=0,offers=[],receipts=[],moves=[];
+ while(left>0){
+  const r=auto(current,left);assert.ok(r.elapsed>0,r.code);
+  left-=r.elapsed;paid+=r.paid;drinks+=r.automaticWaterMinutes??0;
+  npcDrinks+=Object.values(r.npcReports).reduce((n,p)=>n+(p.automaticWaterMinutes??0),0);
+  receipts.push(...r.receipts);moves.push(...r.foodMovements);
+  current=loadMinuteGame(JSON.stringify(r.state));
+  if(pending(current)){offers.push({...pending(current)});current=respond(current,false).state;}
+ }
+ const {initiative:policy,...world}=current;
+ assert.deepEqual(world,baseline.state);assert.equal(paid,baseline.paid);assert.equal(paid,1800);
+ assert.equal(drinks,baseline.automaticWaterMinutes??0);
+ assert.deepEqual(receipts,baseline.receipts);assert.deepEqual(moves,baseline.foodMovements);
+ assert.ok(validateMinuteFood(current.food,current.timeline.minute));
+ assert.ok(npcDrinks>0);assert.ok(offers.length<=14);
+ t.diagnostic(JSON.stringify({paid,drinks,npcDrinks,offers:offers.length,secondaryOffers:offers.filter(o=>o.mode==='secondary').length,eaten:current.food.eaten,balance:current.moneyCents,health:current.needs.health/6000}));
 });
