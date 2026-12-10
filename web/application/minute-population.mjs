@@ -42,10 +42,11 @@ export function expandPopulation(population,minute,createActor){
   const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
   actor.moneyCents=id==='n1'?'50000':'65000';actors[id]=pack(actor);
  }
- return {...population,actors};
+ return {...population,actors,neighborhoodSince:minute};
 }
 export function validatePopulation(population,minute,validateActor){
- check(population&&population.version===1&&Object.keys(population).length===2&&population.actors&&
+ check(population&&population.version===1&&Object.keys(population).length===(neighborhoodEnabled(population)?3:2)&&population.actors&&
+  (neighborhoodEnabled(population)?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
   (Object.keys(population.actors).length===populationIds.length||Object.keys(population.actors).length===expandedIds.length)&&
   populationIds.every(id=>Object.hasOwn(population.actors,id))&&
   Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
@@ -117,5 +118,5 @@ export function advancePopulation(population,from,elapsed,executeActor){
   check(report.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n)===BigInt(actor.moneyCents)-BigInt(initialMoney),'NPC_MONEY_CONSERVATION');
   actors[id]=pack(actor);reports[id]=report;
  }
- return {population:{version:1,actors},reports};
+ return {population:{...population,actors},reports};
 }
