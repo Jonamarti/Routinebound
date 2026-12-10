@@ -30,8 +30,9 @@ test('directional bonds project analytically without writing the clock or erasin
 test('contact affects both directions independently with distinct receptivity and no fabricated equality',()=>{
  const s=createRelationshipStore(0,pair()),r=recordRelationshipContact(s,'a','b',0,10);
  assert.equal(s.edges[key('a','b')].closeness,6500);
- assert.equal(r.edges[key('a','b')].closeness,6660);
- assert.equal(r.edges[key('b','a')].closeness,6620);
+ // Ten minutes also decay the original bond by one basis point.
+ assert.equal(r.edges[key('a','b')].closeness,6659);
+ assert.equal(r.edges[key('b','a')].closeness,6619);
  assert.equal(r.edges[key('a','b')].trust,6880);
  assert.equal(r.edges[key('b','a')].trust,6040);
  assert.equal(r.edges[key('a','b')].creditedMinutes,10);
@@ -48,7 +49,7 @@ test('diminishing gains and daily cap prevent repeated conversations refreshing 
  const second=s.edges[key('a','b')].closeness;
  s=recordRelationshipContact(s,'a','b',20,30);
  const third=s.edges[key('a','b')].closeness;
- assert.equal(first-6500,160);
+ assert.equal(first-6500,159);
  assert.ok(second-first<=80&&second-first>=79);
  assert.ok(third-second<=40&&third-second>=39);
  assert.equal(s.edges[key('a','b')].creditedMinutes,dailyContactCap);
