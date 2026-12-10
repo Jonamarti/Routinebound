@@ -36,7 +36,7 @@ export function validatePopulation(population,minute,validateActor){
  for(const id of populationIds){
   const record=population.actors[id];
   check(world.npcs.some(n=>n.id===id)&&record&&Object.hasOwn(record,'activity')&&
-   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters'),'INVALID_NPC_RECORD');
+   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
   validateActor(actor);
   check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&

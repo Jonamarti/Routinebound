@@ -883,3 +883,59 @@ test('reloading a shared conversation and cancelling releases both participants 
   assert.equal(y.get('talk-start').disabled,false);
  }finally{y.dispose();}
 });
+
+test('contact details expose only Alex own relationship values and update after a real conversation',()=>{
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140})});
+ try{
+  x.click('nearby-m');
+  assert.match(x.get('contact-info').textContent,/Tu vínculo/);
+  assert.match(x.get('contact-info').textContent,/Familia cercana · Cercanía: 78\/100 · Confianza: 82\/100/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/86\/100|88\/100/);
+  assert.match(x.get('relationships-summary').textContent,/2 contactos · 1 cercanos/);
+  const before=x.state();x.click('contact-back');x.click('contact-m');
+  assert.deepEqual(x.state(),before);
+  x.get('talk-duration').value='10';x.get('talk-duration').onchange();x.click('talk-start');
+  x.click('finish');x.drain();
+  assert.match(x.get('contact-info').textContent,/Cercanía: 80\/100 · Confianza: 83\/100/);
+  assert.match(x.get('contact-info').textContent,/Contacto reciente/);
+  assert.match(x.get('contact-info').textContent,/Conversaciones: 1 · 10 min compartidos/);
+ }finally{x.dispose();}
+});
+test('legacy population can explicitly activate relationship dynamics without resetting its time or contact history',()=>{
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,minute:1140});
+ delete s.relationships;
+ const x=session({state:s});
+ try{
+  x.click('nearby-m');x.click('talk-start');x.click('finish');x.drain();
+  assert.equal(x.state().relationships,undefined);
+  assert.match(x.get('contact-info').textContent,/Conversaciones: 1 · 5 min compartidos/);
+  x.click('tab-settings');
+  assert.equal(x.get('relationships-enable').hidden,false);assert.equal(x.get('relationships-enable').disabled,false);
+  const before=x.state();x.click('relationships-enable');
+  assert.equal(x.state().timeline.minute,1145);assert.equal(x.state().moneyCents,before.moneyCents);
+  assert.deepEqual(x.state().encounters,before.encounters);
+  assert.equal(x.state().relationships.startedAt,1145);
+  assert.equal(x.get('relationships-enable').hidden,true);
+  x.click('tab-contacts');
+  assert.match(x.get('contact-info').textContent,/Cercanía: 78\/100/);
+  assert.match(x.get('contact-info').textContent,/Conversaciones: 1 · 5 min compartidos/);
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.equal(y.state().relationships.startedAt,1145);
+  y.click('tab-settings');y.click('reset');assert.equal(y.state().relationships,undefined);
+ }finally{y.dispose();}
+});
+test('remote contact shows projected own closeness after absence, not the NPC private feelings or location',()=>{
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140})});
+ try{
+  x.click('tab-contacts');x.click('contact-f');
+  assert.match(x.get('contact-info').textContent,/Cercanía: 65\/100 · Confianza: 68\/100/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/58\/100|60\/100/);
+  const before=x.state();x.click('week');x.drain();
+  assert.deepEqual(x.state().relationships,before.relationships);
+  assert.match(x.get('contact-info').textContent,/Cercanía: 60\/100 · Confianza: 68\/100/);
+  assert.match(x.get('contact-info').textContent,/Menor cercanía por el paso del tiempo/);
+  assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
+ }finally{x.dispose();}
+});
