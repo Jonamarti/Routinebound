@@ -28,7 +28,6 @@ export function planFoodProvision(s,catalog,durations){
  if(protectedSlot(planned)||(!served&&['water','hygiene'].includes(planned))||
     (!served&&planned==='eat'&&ready>0)||ready>1)return null;
  const needs=readMinuteNeeds(s.needs);
- if(needs.hydration<30)return {id:'water',duration:durations.water,planned,reason:'urgent_care'};
  const obligation=nextObligation(s,catalog);
  const bike=currentBicyclePosition(s),available=obligation.minute-now;
  const trip=(from,to,bicycle=bike,maxMinutes=available)=>automaticTravelLeg(s,to,{from,bicycle,maxMinutes,legacyDuration:durations.travel});
@@ -39,6 +38,7 @@ export function planFoodProvision(s,catalog,durations){
   if(left<0)return false;
   return !obligation.place||trip(place,obligation.place,bicycle,left).duration<=left;
  };
+ if(needs.hydration<30)return fits(durations.water,s.place)?{id:'water',duration:durations.water,planned,reason:'urgent_care'}:null;
  const owned=product=>foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product);
  const missing=n=>Object.fromEntries(ingredients.map(k=>[k,Math.max(0,n-owned(k))]));
  const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
