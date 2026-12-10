@@ -134,8 +134,8 @@ test('save validation rejects bike route without property or with wrong parked o
  }
  assert.throws(()=>loadMinuteGame(JSON.stringify({...a,mobility:{...a.mobility,bicycle:{position:{edge:'work:gym',offset:1}}}})));
 });
-test('routine remains pedestrian even with bicycle available; parked bike persists',()=>{
- const s=owned({week:weekOf('sleep')});
+test('explicit walking preference keeps routines pedestrian even with bicycle available',()=>{
+ const s=run(owned({week:weekOf('sleep')}),{type:'mobility.configure',preference:'walk'}).state;
  const r=run(s,{type:'routine.advance',minutes:50});
  assert.deepEqual(r.activityMinutes,{travel:12,sleep:38});
  assert.deepEqual(r.travelMeters,{walk:960,bike:0});
@@ -143,7 +143,7 @@ test('routine remains pedestrian even with bicycle available; parked bike persis
  assert.equal(r.state.timeline.minute,60);
 });
 test('mixed-mode automatic advance reports actual distance for both modes',()=>{
- const s=owned({week:weekOf('sleep')}),a=move(s,'gym','bike');
+ const s=run(owned({week:weekOf('sleep')}),{type:'mobility.configure',preference:'walk'}).state,a=move(s,'gym','bike');
  const r=run(a,{type:'routine.advance',minutes:20});
  assert.equal(r.elapsed,20);assert.deepEqual(r.activityMinutes,{travel:20});
  assert.deepEqual(r.travelMeters,{walk:1280,bike:880});
