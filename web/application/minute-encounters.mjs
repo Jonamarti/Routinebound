@@ -75,19 +75,20 @@ export function validateEncounters(s){
  const e=encounterState(s),minute=s.timeline.minute,a=e?.active;
  check(e&&Object.keys(e).length===2&&Object.hasOwn(e,'active')&&e.history&&
   typeof e.history==='object'&&!Array.isArray(e.history),'INVALID_ENCOUNTER');
- if(Object.hasOwn(s,'encounters'))check(s.population,'INVALID_ENCOUNTER');
+ if(Object.hasOwn(s,'encounters'))check(s.population&&s.encounters&&typeof s.encounters==='object'&&(a===null||typeof a==='object'),'INVALID_ENCOUNTER');
  for(const [id,h] of Object.entries(e.history)){
   check(populationIds.includes(id)&&h&&Object.keys(h).length===3&&
    Number.isSafeInteger(h.sessions)&&h.sessions>0&&Number.isSafeInteger(h.minutes)&&h.minutes>=h.sessions&&
    validMinute(h.lastMinute)&&h.lastMinute>=h.minutes&&h.lastMinute<=minute,'INVALID_ENCOUNTER_HISTORY');
  }
+ check(Object.values(e.history).reduce((n,h)=>n+h.minutes,0)<=minute,'INVALID_ENCOUNTER_HISTORY');
  const conversational=s.timeline.activity?.id==='conversation';
  check(conversational===!!a,'INVALID_ENCOUNTER');
  if(a){
   check(Object.keys(a).length===4&&populationIds.includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
    conversationDurations.includes(a.end-a.start)&&a.start<=minute&&minute<a.end&&a.place!==null&&
    s.place===a.place&&!s.event&&s.timeline.activity.start===a.start&&s.timeline.activity.end===a.end&&
-   (!e.history[a.npcId]||e.history[a.npcId].lastMinute<=a.start),'INVALID_ENCOUNTER');
+   Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
   check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
  }
  for(const id of populationIds){
