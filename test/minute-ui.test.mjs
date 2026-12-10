@@ -939,3 +939,59 @@ test('remote contact shows projected own closeness after absence, not the NPC pr
   assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
  }finally{x.dispose();}
 });
+
+test('NPC initiative opt-in pauses a fast jump and explicitly declining resumes the untouched target',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140,week})});
+ try{
+  x.click('tab-settings');
+  assert.match(x.get('initiative-status').textContent,/desactivada/);
+  assert.equal(x.get('initiative-toggle').disabled,false);
+  x.click('initiative-toggle');assert.equal(x.state().initiative.enabled,true);
+  assert.equal(x.state().timeline.minute,1140);assert.equal(x.get('invitation').hidden,true);
+  x.click('hour');x.drain();
+  assert.equal(x.state().timeline.minute,1155);
+  assert.equal(x.get('invitation').hidden,false);
+  assert.match(x.get('invitation-text').textContent,/Elena te propone conversar durante 10 min/);
+  assert.match(x.get('status').textContent,/Salto pendiente: 45 min/);
+  assert.equal(x.get('resume').disabled,true);assert.equal(x.get('plus1').disabled,true);
+  const before=x.state();x.click('plus1');assert.deepEqual(x.state(),before);
+  x.click('invitation-decline');
+  assert.equal(x.state().initiative.pending,null);assert.equal(x.state().timeline.minute,1155);
+  assert.deepEqual(x.state().relationships,before.relationships);
+  assert.equal(x.get('invitation').hidden,true);assert.equal(x.get('resume').disabled,false);
+  x.click('resume');x.drain();
+  assert.equal(x.state().timeline.minute,1200);assert.equal(x.state().encounters,undefined);
+  assert.match(x.get('summary').textContent,/1 h.*simulados/);
+ }finally{x.dispose();}
+});
+test('pending invitation survives reload and accepting reserves a real shared encounter, not instant relationship gain',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140,week})});
+ x.click('initiative-toggle');x.click('hour');x.drain();const saved=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),saved);
+  assert.equal(y.get('invitation').hidden,false);assert.equal(y.get('invitation-accept').disabled,false);
+  assert.equal(y.get('auto').disabled,true);
+  y.click('invitation-accept');
+  assert.equal(y.state().timeline.minute,1155);assert.equal(y.state().initiative.pending,null);
+  assert.equal(y.state().timeline.activity.id,'conversation');assert.equal(y.state().population.actors.m.activity.id,'conversation');
+  assert.deepEqual(y.state().relationships,saved.relationships);assert.deepEqual(y.state().encounters.history,{});
+  assert.match(y.get('active').textContent,/Conversar con Elena/);
+  y.click('finish');y.drain();
+  assert.equal(y.state().timeline.minute,1165);assert.equal(y.state().encounters.history.m.minutes,10);
+  assert.equal(y.state().moneyCents,'45000');assert.equal(y.get('invitation').hidden,true);
+ }finally{y.dispose();}
+});
+test('initiative is unavailable without dynamic relationships and reset clears authorization and pending state',()=>{
+ const x=session();
+ try{
+  assert.equal(x.get('initiative-toggle').disabled,true);assert.equal(x.get('invitation').hidden,true);
+  x.click('tab-settings');x.click('population-enable');assert.equal(x.get('initiative-toggle').disabled,false);
+  x.click('initiative-toggle');assert.equal(x.state().initiative.enabled,true);
+  x.click('initiative-toggle');assert.equal(x.state().initiative.enabled,false);
+  x.click('reset');assert.equal(x.state().initiative,undefined);assert.equal(x.get('initiative-toggle').disabled,true);
+  assert.equal(x.get('invitation').hidden,true);
+ }finally{x.dispose();}
+});
