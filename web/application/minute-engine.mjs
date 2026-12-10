@@ -14,18 +14,18 @@ import {defaultWeek,validWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
-import {createWalkingState,currentWalkingPosition,validateWalkingState,planWalking,nodePosition} from '../domain/walking.mjs';
+import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds} from '../domain/walking.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
 const fixed=new Set([...discrete,'travel']);
-export const minuteActivities=Object.freeze({...activities,...foodActions});
+export const minuteActivities=Object.freeze({...activities,...foodActions,'bicycle.buy':Object.freeze({label:'Comprar bicicleta',place:bicycleRules.shop,energy:-1,costCents:bicycleRules.costCents})});
 const foodAction=(s,id)=>s.food!=null&&(id==='eat'||Object.hasOwn(foodActions,id));
-const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:minuteActivities[id];
+const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:id==='travel'&&s.timeline.activity?.route?.mode==='bike'?{...activities.travel,energy:-4}:minuteActivities[id];
 const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
 const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
 const known=id=>Object.hasOwn(minuteDurations,id);
-const knownActivity=(s,id)=>known(id)||(s.food!=null&&Object.hasOwn(foodActions,id));
+const knownActivity=(s,id)=>known(id)||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&id==='bicycle.buy');
 const validPlace=id=>world.places.some(p=>p.id===id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
@@ -57,6 +57,7 @@ export function validateMinuteGame(s){
   check(knownActivity(s,a.id)&&validPercent(a.practicePercent)&&
    (eligible(a.id)||a.practicePercent===0)&&a.end-a.start<=MINUTES_PER_WEEK&&
    (!fixed.has(a.id)||(s.mobility!=null&&a.id==='travel')||a.end-a.start===minuteDurations[a.id]),'MINUTE_ACTIVITY');
+  if(a.id==='bicycle.buy')check(s.mobility!=null&&!s.mobility.bicycle&&a.end-a.start===bicycleRules.purchaseMinutes,'INVALID_BICYCLE_PURCHASE');
   if(foodAction(s,a.id)){
    check(a.foodParams&&typeof a.foodParams==='object'&&a.end-a.start===foodDuration(a.id,a.foodParams),'MINUTE_FOOD_ACTIVITY');
   }else check(!Object.hasOwn(a,'foodParams'),'MINUTE_FOOD_ACTIVITY');
@@ -76,19 +77,21 @@ export function executeMinuteCommand(state,command){
   validateMinuteGame(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
-  const activityMinutes={},decisions=[],foodMovements=[];
+  const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0};
   function begin(cmd,routine=false){
     check(!s.event,'EVENT_PENDING');
     check(!s.timeline.activity,'ACTIVITY_BUSY');
     check(knownActivity(s,cmd.id),'UNKNOWN_ACTIVITY');
     const a=actionFor(s,cmd.id),isFood=foodAction(s,cmd.id),params=isFood?foodParams(cmd.id,cmd):null;
-    const route=s.mobility!=null&&cmd.id==='travel'?planWalking(currentWalkingPosition(s),cmd.destination):null;
+    if(cmd.id==='travel')check(s.mobility!=null||cmd.mode===undefined||cmd.mode==='walk','MOBILITY_DISABLED');
+    if(cmd.id==='bicycle.buy')check(!s.mobility.bicycle,'BICYCLE_ALREADY_OWNED');
+    const route=s.mobility!=null&&cmd.id==='travel'?quotePhysicalTravel(s,cmd.destination,cmd.mode??'walk'):null;
     if(route)check(route.duration>0,'INVALID_DESTINATION');
-    const expected=route?route.duration:isFood?foodDuration(cmd.id,params):minuteDurations[cmd.id];
+    const expected=route?route.duration:isFood?foodDuration(cmd.id,params):cmd.id==='bicycle.buy'?bicycleRules.purchaseMinutes:minuteDurations[cmd.id];
     const duration=cmd.duration??expected;
     check(!a.place||a.place===s.place,'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
-     (!(fixed.has(cmd.id)||isFood)||duration===expected),'INVALID_DURATION');
+     (!(fixed.has(cmd.id)||isFood||cmd.id==='bicycle.buy')||duration===expected),'INVALID_DURATION');
     if(isFood){
      planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
      quoteMinuteFoodCompletion(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
@@ -109,7 +112,8 @@ export function executeMinuteCommand(state,command){
   function cancelCurrent(){
    if(s.mobility!=null&&s.timeline.activity?.id==='travel'){
     const position=currentWalkingPosition(s);
-    s.mobility={...s.mobility,position};s.place=position.node??null;
+    const cycling=s.timeline.activity.route.mode==='bike';
+    s.mobility={...s.mobility,position,...(cycling?{bicycle:{position:{...position}}}:{})};s.place=position.node??null;
    }
    s.timeline=cancelActivity(s.timeline).timeline;
   }
@@ -141,14 +145,22 @@ export function executeMinuteCommand(state,command){
      s.moneyCents=e.balance;receipts.push(...e.entries);
      if(s.food!=null)s.food=nextFood;
      if(foodResult)foodMovements.push({id:active.id,minute:r.slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
+     if(active.id==='travel'&&active.route){
+      const speed=travelSpeeds[active.route.mode];
+      travelMeters[active.route.mode]+=Math.min(active.route.meters,(offset+1)*speed)-Math.min(active.route.meters,offset*speed);
+     }
      s.timeline=r.timeline;elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
      if(r.slice.completed){
       completed=true;
       if(active.id==='travel'){
        s.place=active.destination;
-       if(s.mobility!=null)s.mobility={...s.mobility,position:nodePosition(active.destination)};
+       if(s.mobility!=null){
+        const position=nodePosition(active.destination);
+        s.mobility={...s.mobility,position,...(active.route.mode==='bike'?{bicycle:{position:{...position}}}:{})};
+       }
       }
+      if(active.id==='bicycle.buy')s.mobility={...s.mobility,bicycle:{position:nodePosition(s.place)}};
       if(Object.hasOwn(active,'routineSlot'))s.servedSlot=active.routineSlot;
      }
      if(s.modules.events&&actualSkill)discoverEvent(s,actualSkill,note);
@@ -162,7 +174,8 @@ export function executeMinuteCommand(state,command){
    }
    case 'travel.redirect':{
     check(!s.event,'EVENT_PENDING');check(s.mobility!=null&&s.timeline.activity?.id==='travel','NO_WALK_IN_PROGRESS');
-    cancelCurrent();begin({id:'travel',destination:command.destination});break;
+    const mode=s.timeline.activity.route.mode;
+    cancelCurrent();begin({id:'travel',destination:command.destination,mode});break;
    }
    case 'food.enable':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.food==null,'FOOD_ALREADY_ENABLED');
@@ -231,6 +244,6 @@ export function executeMinuteCommand(state,command){
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements};
- }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[]};}
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters};
+ }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0}};}
 }
