@@ -72,8 +72,8 @@ test('protected departure catches the actual bus instead of resting past its dep
  assert.equal(fares(r).length,1);assert.equal(fares(r)[0].automatic,true);assert.equal(fares(r)[0].minute,400);
 });
 test('boarding allowance is charged once; preboarding cancellation is free and manual fare cannot be spoofed',()=>{
- const s=config(game({minute:397,week:schedule('train','rest')}));
- const a=auto(s,2);
+ const s=config(game({minute:398,week:schedule('train','rest')}));
+ const a=auto(s,1);
  assert.equal(a.state.timeline.activity.route.mode,'bus');assert.equal(a.state.timeline.activity.automaticTransit,true);
  assert.equal(a.state.timeline.activity.transitFarePaid,false);assert.equal(a.state.moneyCents,'45000');
  assert.equal(a.state.mobility.busPolicy.spentCents,'0');assert.equal(fares(a).length,0);
@@ -142,8 +142,8 @@ test('real private resources remain parked if public transport is selected; fast
  assert.deepEqual(currentCarPosition(arrived),{node:'work'});assert.deepEqual(currentBicyclePosition(arrived),{node:'work'});
 });
 test('tampered policy and automatic active trip cannot bypass persisted budget validation',()=>{
- const s=config(game({minute:397,week:schedule('train','rest')}));
- const a=auto(s,2).state;
+ const s=config(game({minute:398,week:schedule('train','rest')}));
+ const a=auto(s,1).state;
  for(const change of [x=>x.mobility.busPolicy.enabled=false,x=>x.mobility.busPolicy.budgetCents='0',
   x=>x.mobility.busPolicy.spentCents='1',x=>x.mobility.busPolicy.weekIndex=99,x=>x.timeline.activity.automaticTransit=false]){
   const copy=structuredClone(a);change(copy);assert.throws(()=>loadMinuteGame(JSON.stringify(copy)));
