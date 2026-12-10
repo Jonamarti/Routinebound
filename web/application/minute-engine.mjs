@@ -23,6 +23,7 @@ import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomati
 import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact} from './world-relationships.mjs';
+import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -109,7 +110,7 @@ export function validateMinuteGame(s){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
  }
- validateEncounters(s);validateWorldRelationships(s);
+ validateEncounters(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
  return true;
 }
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
@@ -367,7 +368,7 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // The world transaction advances every enabled actor to Alex's actual
 // committed time, not the requested jump. Actors never advance while paused.
 // Their independent receipts are deliberately not mixed with Alex's wallet.
-export function executeMinuteCommand(state,command){
+function executeMinuteWorld(state,command){
  try{
   validateMinuteGame(state);
   if(command?.type==='population.enable'){
@@ -435,5 +436,86 @@ export function executeMinuteCommand(state,command){
   }
   validateMinuteGame(next);
   return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{})};
+ }catch(e){return failure(state,e);}
+}
+
+// Combine committed slices without losing receipts, practice or exact time.
+// World-level consent is evaluated at fixed boundaries, never at the
+// arbitrary end of a render frame or requested jump.
+function mergeAdvance(total,r){
+ total.state=r.state;total.code=r.code;
+ for(const k of ['elapsed','paid','practice'])total[k]+=r[k];
+ total.completed=total.completed||r.completed;
+ for(const k of ['receipts','decisions','foodMovements'])total[k].push(...r[k]);
+ for(const k of ['activityMinutes','travelMeters','transitMinutes']){
+  for(const [id,n] of Object.entries(r[k]))total[k][id]=(total[k][id]??0)+n;
+ }
+ for(const [id,part] of Object.entries(r.npcReports??{})){
+  const p=total.npcReports[id]??={elapsed:0,paid:0,practice:0,walkedMeters:0,receipts:[],decisions:[],activityMinutes:{}};
+  for(const k of ['elapsed','paid','practice','walkedMeters'])p[k]+=part[k];
+  p.receipts.push(...part.receipts);p.decisions.push(...part.decisions);
+  for(const [activity,n] of Object.entries(part.activityMinutes))p.activityMinutes[activity]=(p.activityMinutes[activity]??0)+n;
+ }
+ if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
+}
+export function executeMinuteCommand(state,command){
+ try{
+  validateMinuteGame(state);
+  if(command?.type==='initiative.configure'){
+   const next={...structuredClone(state),initiative:configureInitiative(state,command.enabled)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
+  const policy=state.initiative;
+  if(command?.type==='initiative.respond'){
+   check(policy?.pending,'NO_INVITATION');check(typeof command.accept==='boolean','INVALID_DECISION');
+   const {initiative,...worldState}=state,offer=policy.pending;
+   const answered={...policy,pending:null};
+   if(!command.accept){
+    const next={...structuredClone(worldState),initiative:answered};validateMinuteGame(next);
+    return {...emptyResult(next),npcReports:{}};
+   }
+   const r=executeMinuteWorld(worldState,{type:'encounter.start',npcId:offer.npcId,duration:offer.duration});
+   if(!r.ok)return {...r,state};
+   const next={...r.state,initiative:answered};validateMinuteGame(next);
+   return {...r,state:next};
+  }
+  const advancing=command?.type==='advance'||command?.type==='routine.advance';
+  if(policy?.pending){
+   if(advancing){
+    check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
+    return {...emptyResult(state),code:'INVITATION_PENDING',npcReports:{}};
+   }
+   check(false,'INVITATION_PENDING');
+  }
+  if(!policy)return executeMinuteWorld(state,command);
+  const {initiative,...worldState}=state;
+  if(!advancing||!policy.enabled){
+   const r=executeMinuteWorld(worldState,command);
+   if(!r.ok)return {...r,state};
+   const next={...r.state,initiative:policy};validateMinuteGame(next);return {...r,state:next};
+  }
+  check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
+  const end=addMinutes(state.timeline.minute,command.minutes);
+  let current=worldState,nextPolicy=policy;
+  const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
+  while(current.timeline.minute<end){
+   const from=current.timeline.minute,boundary=nextInitiativeBoundary(from),stop=Math.min(end,boundary??end);
+   const r=executeMinuteWorld(current,{...command,minutes:stop-from});
+   if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
+   mergeAdvance(total,r);current=r.state;
+   if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
+   if(current.timeline.minute===boundary){
+    const offer=proposeInvitation({...current,initiative:nextPolicy},activities,minuteDurations);
+    if(offer){nextPolicy=recordInvitation(nextPolicy,offer);total.code='INVITATION_PENDING';break;}
+   }
+   if(!r.elapsed||(command.type==='advance'&&!current.timeline.activity))break;
+  }
+  const next={...current,initiative:nextPolicy};
+  validateMinuteGame(next);
+  check(next.timeline.minute-state.timeline.minute===total.elapsed,'TIME_CONSERVATION');
+  check(total.receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(next.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+  check(Object.values(total.activityMinutes).reduce((a,b)=>a+b,0)===total.elapsed,'ACTIVITY_TIME_CONSERVATION');
+  for(const p of Object.values(total.npcReports))check(p.elapsed===total.elapsed,'NPC_TIME_CONSERVATION');
+  return {...total,state:next};
  }catch(e){return failure(state,e);}
 }
