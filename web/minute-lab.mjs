@@ -3,6 +3,7 @@
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
 import {currentWalkingPosition,planTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition} from './domain/walking.mjs';
+import {transportPreference} from './domain/transport-policy.mjs';
 import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
@@ -21,7 +22,7 @@ const skillLabels={coding:'Programación',judo:'Judo',social:'Social'};
 const placeName=id=>world.places.find(p=>p.id===id)?.name??'Vía pública';
 const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
 const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
-const labels={BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+const labels={INVALID_TRANSPORT_PREFERENCE:'La preferencia de transporte no es válida.',BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
@@ -46,6 +47,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  select('action',entries.filter(([id])=>id!=='travel'),'water');
  select('destination',world.places.map(p=>[p.id,p.name]),'work');
  select('travel-mode',[['walk','A pie'],['bike','Bicicleta']],'walk');
+ select('auto-transport',[['auto','Automático (bicicleta si conviene)'],['walk','Siempre a pie']],transportPreference(state));
  select('edit-day',dayNames.map((name,i)=>[i,name]),clockParts(state.timeline.minute).dayIndex);
  select('edit-hour',Array.from({length:24},(_,i)=>[i,hhmm(i)]),clockParts(state.timeline.minute).hour);
  select('edit-action',Object.keys(minuteDurations).map(id=>[id,activities[id].label]),'rest');
@@ -106,7 +108,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();return r;
  }
  function bars(id,values,names){
@@ -153,6 +155,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('travel').disabled=busy||!!a||(walking?walkQuote.duration===0:selected===state.place);
   $('redirect').hidden=!walkingTrip;$('redirect').disabled=busy||!walkingTrip||!walkQuote?.duration||selected===a?.destination;
   $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;
+  const preference=transportPreference(state);
+  $('auto-transport').value=preference;$('auto-transport').disabled=busy||!!a||!walking;
+  $('auto-transport-info').textContent=!walking?'Activa primero la red peatonal.':preference==='walk'?'Las rutinas y compras automáticas siempre irán a pie.':!bike?'Sin bicicleta propia: las rutinas irán a pie.':bikeHere?'Se usará la bicicleta cuando ahorre tiempo o permita llegar a tiempo.':'La bicicleta está en otro lugar: se irá a pie hasta volver a coincidir con ella.';
   $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
@@ -207,6 +212,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('bicycle-buy').onclick=()=>manual({type:'activity.start',id:'bicycle.buy'},{clearTarget:true});
  $('redirect').onclick=()=>manual({type:'travel.redirect',destination:$('destination').value},{clearTarget:true});
  $('mobility-enable').onclick=()=>manual({type:'mobility.enable'},{clearTarget:true});
+ $('auto-transport').onchange=()=>manual({type:'mobility.configure',preference:$('auto-transport').value});
  $('cancel').onclick=()=>manual({type:'activity.cancel'});
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});

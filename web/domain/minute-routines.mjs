@@ -3,7 +3,8 @@
 import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
-import {travelEstimate} from './walking.mjs';
+import {automaticTravelLeg} from './transport-policy.mjs';
+import {currentBicyclePosition} from './walking.mjs';
 
 const discrete=new Set(['eat','water','hygiene']);
 export function minutePlannedAt(week,minute){
@@ -22,36 +23,54 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const left=60-p.minute,served=s.servedSlot===p.legacyHour;
  const needs=readMinuteNeeds(s.needs);
  const select=(id,duration,reason,extra={})=>({id,duration,planned,reason,...extra});
- const travel=(destination,reason='required_place')=>select('travel',travelEstimate(s,destination,s.place,durations.travel),reason,{destination});
- const idle=reason=>select('rest',left,reason);
- // Ordinary care never replaces a scheduled work or sleep block in this
- // first cut. Compatible secondary actions during those blocks come later.
- if(planned==='work'||planned==='sleep'){
+ const protectedNow=planned==='work'||planned==='sleep';
+ const nextMinute=(p.legacyHour+1)*60;
+ const next=s.mobility&&!protectedNow&&nextMinute<=MAX_MINUTE?minutePlannedAt(s.week,nextMinute):null;
+ const obligation=next==='work'||next==='sleep'?catalog[next].place:null;
+ const bike=currentBicyclePosition(s);
+ const legTo=(destination,from=s.place,bicycle=bike,maxMinutes=left)=>
+  automaticTravelLeg(s,destination,{from,bicycle,maxMinutes,legacyDuration:durations.travel});
+ const departure=obligation?legTo(obligation):null;
+ const spare=left-(departure?.duration??0);
+ const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason});
+ const idle=reason=>select('rest',spare,reason);
+ const travel=(destination,reason='required_place',minimumAction=1)=>{
+  const leg=legTo(destination,s.place,bike,protectedNow?0:left);
+  if(obligation&&destination!==obligation){
+   const remaining=left-leg.duration-minimumAction;
+   if(remaining<0||legTo(obligation,destination,leg.bicycleAfter,remaining).duration>remaining)return idle('reserved_departure');
+  }
+  return decision(leg,reason);
+ };
+ // Never take paid time or sleep to travel early. Flexible blocks reserve
+ // an actual departure instead of merely forecasting an imaginary return.
+ if(protectedNow){
   const place=catalog[planned].place;
   return s.place!==place?travel(place):select(planned,left,'scheduled');
  }
+ if(departure?.duration>0&&spare<=0)return decision(departure,'upcoming_obligation');
  // A discrete scheduled action is attempted once per hour slot, provided
  // its whole duration fits. A failed or unfinished action is not marked done.
  if(discrete.has(planned)&&!served){
   const a=catalog[planned],duration=durations[planned];
-  if(a.place&&s.place!==a.place)return travel(a.place);
+  if(a.place&&s.place!==a.place)return travel(a.place,'required_place',duration);
   if(planned==='eat'&&!canEat()){
    if(needs.hydration<30)return select('water',durations.water,'urgent_care');
    return idle(s.food?'no_prepared_meal':'unaffordable');
   }
   if(planned!=='eat'&&!canAfford(s.moneyCents,a.costCents??'0'))return idle('unaffordable');
-  if(duration>left)return idle('insufficient_slot');
+  if(duration>spare)return idle(spare<left?'reserved_departure':'insufficient_slot');
   return select(planned,duration,'scheduled',{routineSlot:p.legacyHour});
  }
  // Flexible slots also accommodate ordinary care without interrupting an
  // already-running activity. All actions use the same transaction boundary.
  if(needs.hydration<30)return select('water',durations.water,'urgent_care');
  if(s.place==='home'){
-  if(planned!=='eat'&&needs.satiety<25&&durations.eat<=left&&canEat())
+  if(planned!=='eat'&&needs.satiety<25&&durations.eat<=spare&&canEat())
    return select('eat',durations.eat,'urgent_care');
-  if(planned!=='hygiene'&&needs.hygiene<20&&durations.hygiene<=left)
+  if(planned!=='hygiene'&&needs.hygiene<20&&durations.hygiene<=spare)
    return select('hygiene',durations.hygiene,'urgent_care');
-  if(needs.energy<12)return select('sleep',left,'urgent_care');
+  if(needs.energy<12)return select('sleep',spare,'urgent_care');
  }
  if(discrete.has(planned))return idle('slot_served');
  if(planned==='travel'){
@@ -60,5 +79,5 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  }
  const a=catalog[planned];
  if(a.place&&s.place!==a.place)return travel(a.place);
- return select(planned,left,'scheduled');
+ return select(planned,spare,'scheduled');
 }

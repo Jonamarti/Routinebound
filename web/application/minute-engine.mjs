@@ -15,6 +15,7 @@ import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds} from '../domain/walking.mjs';
+import {validTransportPreference} from '../domain/transport-policy.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -171,6 +172,11 @@ export function executeMinuteCommand(state,command){
    case 'mobility.enable':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.mobility==null,'MOBILITY_ALREADY_ENABLED');
     s.mobility=createWalkingState(s.place);break;
+   }
+   case 'mobility.configure':{
+    check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.mobility!=null,'MOBILITY_DISABLED');
+    check(validTransportPreference(command.preference),'INVALID_TRANSPORT_PREFERENCE');
+    s.mobility={...s.mobility,preference:command.preference};break;
    }
    case 'travel.redirect':{
     check(!s.event,'EVENT_PENDING');check(s.mobility!=null&&s.timeline.activity?.id==='travel','NO_WALK_IN_PROGRESS');
