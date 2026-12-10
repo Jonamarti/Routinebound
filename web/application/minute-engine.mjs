@@ -378,6 +378,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   const purchased=BigInt(s.mobility?.car?.purchasedMicrolitres??0)-BigInt(state.mobility?.car?.purchasedMicrolitres??0);
   check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
   check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
+  check(automaticWaterMinutes<=(secondaryMinutes.water??0),'HYDRATION_CONSERVATION');
   check(Object.values(secondaryMinutes).reduce((a,b)=>a+b,0)<=elapsed&&practice+secondaryPractice<=elapsed,'ATTENTION_CONSERVATION');
   return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{}),...(automaticWaterMinutes?{automaticWaterMinutes}:{})};
  }catch(e){return failure(state,e);}
@@ -511,7 +512,7 @@ export function executeMinuteCommand(state,command){
  try{
   validateMinuteGame(state);
   if(command?.type==='initiative.configure'){
-   const next={...structuredClone(state),initiative:configureInitiative(state,command.enabled)};
+   const next={...structuredClone(state),initiative:configureInitiative(state,command.enabled,command.duringActivities)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   const policy=state.initiative;
@@ -523,7 +524,7 @@ export function executeMinuteCommand(state,command){
     const next={...structuredClone(worldState),initiative:answered};validateMinuteGame(next);
     return {...emptyResult(next),npcReports:{}};
    }
-   const r=executeMinuteWorld(worldState,{type:'encounter.start',npcId:offer.npcId,duration:offer.duration});
+   const r=executeMinuteWorld(worldState,{type:'encounter.start',npcId:offer.npcId,duration:offer.duration,...(offer.mode?{mode:offer.mode}:{})});
    if(!r.ok)return {...r,state};
    const next={...r.state,initiative:answered};validateMinuteGame(next);
    return {...r,state:next};
