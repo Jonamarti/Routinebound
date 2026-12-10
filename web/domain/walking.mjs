@@ -133,6 +133,7 @@ export function quotePhysicalTravel(state,destination,mode='walk'){
 export function validateWalkingState(state){
  const m=state.mobility,a=state.timeline.activity;
  check(m&&m.version===1,'INVALID_WALK_STATE');validateWalkingPosition(m.position);
+ if(Object.hasOwn(m,'preference'))check(['auto','walk'].includes(m.preference),'INVALID_TRANSPORT_PREFERENCE');
  if(m.bicycle!=null){
   check(typeof m.bicycle==='object'&&Object.keys(m.bicycle).length===1&&Object.hasOwn(m.bicycle,'position'),'INVALID_BICYCLE');
   validateWalkingPosition(m.bicycle.position);
