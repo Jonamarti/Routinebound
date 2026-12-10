@@ -142,7 +142,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('progress').max=p?p.duration:1;$('progress').value=p?p.elapsed:0;
   $('remaining').textContent=p?duration(p.remaining)+' restantes de '+duration(p.duration):'La rutina elegirá la próxima actividad al avanzar.';
   if(a?.route){const route=walkingProgress(a.route,p.elapsed);$('remaining').textContent+=' · '+route.remainingMeters+' m '+travelLabel(a.route.mode);
-   if(a.route.mode==='bus')$('remaining').textContent+=' · '+({walk:'A pie',wait:'Esperando en la parada',ride:'A bordo',dwell:'En una parada'}[route.phase]??'Llegada');}
+   if(a.route.mode==='bus')$('remaining').textContent+=' · '+({walk:'A pie',wait:'Esperando en la parada',ride:a.transitFarePaid?'A bordo':'Listo para subir',dwell:'En una parada'}[route.phase]??'Llegada');}
   const pending=!!state.event,busy=locked||pending||mode!==null;
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
