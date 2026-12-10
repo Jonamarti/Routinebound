@@ -20,7 +20,7 @@ import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mj
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
-import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
+import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,neighborhoodEnabled} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
@@ -112,6 +112,7 @@ export function validateMinuteGame(s){
  if(Object.hasOwn(s,'population')){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
+  if(neighborhoodEnabled(s.population))check(s.relationships,'RELATIONSHIPS_REQUIRED');
  }
  validateEncounters(s);validateNpcSocial(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
  return true;
@@ -396,6 +397,12 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 function executeMinuteWorld(state,command){
  try{
   validateMinuteGame(state);
+  if(command?.type==='neighborhood.enable'){
+   check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   const next={...structuredClone(state),population:expandPopulation(state.population,state.timeline.minute,createMinuteGame)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
   if(command?.type==='npcSocial.configure'){
    const next={...structuredClone(state),npcSocial:configureNpcSocial(state,command.enabled)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};

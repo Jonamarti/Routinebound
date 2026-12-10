@@ -72,8 +72,8 @@ export function validateNpcSocial(state){
  if(a!==null){
   check(a&&Object.keys(a).length===4&&correctPair(a.participants)&&validMinute(a.start)&&validMinute(a.end)&&
    validDuration(a.end-a.start)&&a.start>p.startedAt&&a.start%npcSocialRules.interval===0&&a.start<=now&&now<a.end&&
-   validSharedPlace(a.place)&&(!h||a.start-h.lastMinute>=npcSocialRules.cooldown)&&!state.encounters?.active&&
-   !state.initiative?.pending,'INVALID_NPC_ENCOUNTER');
+   validSharedPlace(a.place)&&(!h||a.start-h.lastMinute>=npcSocialRules.cooldown)&&!a.participants.includes(state.encounters?.active?.npcId)&&
+   !a.participants.includes(state.initiative?.pending?.npcId),'INVALID_NPC_ENCOUNTER');
   for(const id of participants){
    const npc=npcActor(state,id),activity=npc.timeline.activity;
    check(npc.place===a.place&&activity?.id==='conversation'&&activity.start===a.start&&activity.end===a.end&&

@@ -1151,3 +1151,87 @@ test('remote NPC meetings never appear in map or contact history and do not paus
   assert.doesNotMatch(x.get('contact-info').textContent,/Sara|10 min compartidos/);
  }finally{x.dispose();}
 });
+
+test('optional neighborhood adds two residents without prematurely listing their identities',()=>{
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true})});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('neighborhood-enable').disabled,false);
+  x.click('neighborhood-enable');
+  assert.equal(x.state().timeline.minute,0);
+  assert.equal(x.get('neighborhood-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/4 personajes/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Iker|Nora/);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/chaqueta azul|mochila verde|Iker|Nora/);
+  assert.equal(Object.keys(x.state().relationships.edges).length,4);
+  const saved=x.state();x.dispose();
+  const y=session({data:x.data});
+  try{
+   assert.deepEqual(y.state(),saved);
+   assert.doesNotMatch(y.get('contacts').textContent,/Iker|Nora/);
+   y.click('tab-settings');y.click('reset');assert.equal(y.state().population,undefined);
+   assert.equal(y.get('neighborhood-enable').disabled,true);
+  }finally{y.dispose();}
+ }finally{x.dispose();}
+});
+function neighborhoodUiState(){
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,place:'park',minute:1200,week});
+ const r=executeMinuteCommand(s,{type:'neighborhood.enable'});assert.ok(r.ok,r.code);
+ for(const id of ['n1','n2']){
+  const n=r.state.population.actors[id];n.place='park';n.mobility.position={node:'park'};n.week=structuredClone(week);
+ }
+ return r.state;
+}
+test('local unknown profile and active conversation conceal name until real contact completes, then reveal facts progressively',()=>{
+ const x=session({state:neighborhoodUiState()});
+ try{
+  assert.match(x.get('nearby-npcs').textContent,/Persona con chaqueta azul/);
+  assert.match(x.get('nearby-npcs').textContent,/Persona con mochila verde/);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Iker|Nora/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Iker|Nora/);
+  x.click('nearby-n1');
+  assert.match(x.get('contact-info').textContent,/Todavía no sabes su nombre/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/Iker|Dependiente|Senderismo|b01-3/);
+  x.click('talk-start');
+  assert.match(x.get('active').textContent,/Conversar con Persona con chaqueta azul/);
+  x.click('plus1');x.drain();
+  assert.doesNotMatch(x.get('contact-info').textContent,/Iker/);
+  x.click('finish');x.drain();
+  assert.equal(x.state().encounters.history.n1.minutes,5);
+  assert.match(x.get('contact-info').textContent,/Iker/);
+  assert.match(x.get('contact-info').textContent,/Ocupación aún desconocida/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/Dependiente|Senderismo/);
+  x.get('talk-duration').value='10';x.get('talk-duration').onchange();x.click('talk-start');x.click('finish');x.drain();
+  assert.match(x.get('contact-info').textContent,/Ocupación: Dependiente/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/Senderismo/);
+  x.get('talk-duration').value='15';x.get('talk-duration').onchange();x.click('talk-start');x.click('finish');x.drain();
+  assert.match(x.get('contact-info').textContent,/Interés: Senderismo/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/28 años|b01-3|Nora/);
+  assert.match(x.get('contacts').textContent,/Iker/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Nora/);
+ }finally{x.dispose();}
+});
+test('unidentified local details disappear on departure, while discovered contact remains after reload',()=>{
+ const x=session({state:neighborhoodUiState()});
+ try{
+  x.click('nearby-n1');x.click('talk-start');x.click('finish');x.drain();
+  x.click('contact-back');x.click('nearby-n2');
+  assert.match(x.get('contact-info').textContent,/Persona con mochila verde/);
+  x.click('tab-world');x.click('place-home');x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().place,'home');
+  assert.equal(x.get('contact-detail').hidden,true);
+  assert.equal(x.get('contact-info').textContent,'');
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Iker|Nora|chaqueta azul|mochila verde/);
+  assert.match(x.get('contacts').textContent,/Iker/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Nora/);
+  x.dispose();
+  const y=session({data:x.data});
+  try{
+   y.click('tab-contacts');y.click('contact-n1');
+   assert.match(y.get('contact-info').textContent,/Iker.*No sabes dónde está ahora/);
+   assert.equal(y.get('talk-start').disabled,true);
+   assert.doesNotMatch(y.get('contact-info').textContent,/Nora|b01-3|Dependiente/);
+  }finally{y.dispose();}
+ }finally{x.dispose();}
+});
