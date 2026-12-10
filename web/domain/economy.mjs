@@ -97,6 +97,9 @@ export function settleOpportunity(balance,event,accept){
      Number.isSafeInteger(paidMinutes)&&paidMinutes>=0&&paidMinutes<=elapsedMinutes&&
      Number.isSafeInteger(practiceMinutes)&&practiceMinutes>=0&&practiceMinutes<=elapsedMinutes,'INVALID_ACTIVITY_MINUTES');
    requireMoney(Number.isInteger(remainder)&&remainder>=0&&remainder<60,'INVALID_PAYROLL_REMAINDER');
+   // A valid carry is always below one cent; without any paid minutes
+   // it cannot create a receipt. Keep the public input validation above.
+   if(paidMinutes===0)return {balance,entries:[],remainder,elapsedMinutes,paidMinutes,practiceMinutes};
    const accrued=BigInt(hourlyRateCents)*BigInt(paidMinutes)+BigInt(remainder);
    const credit=checkedCents(accrued/60n);
    const result=settle(balance,credit==='0'?[]:[{reason:'activity.income',target:'work',deltaCents:credit,requiresFunds:false}]);
@@ -109,6 +112,11 @@ export function settleMinuteEnd(balance,id,activity,minuteAfter,completed){
  requireMoney(Number.isSafeInteger(minuteAfter)&&minuteAfter>0&&minuteAfter<=6_000_000_000&&typeof completed==='boolean','INVALID_SETTLEMENT_MINUTE');
  const cost=activity.costCents??'0';
  requireMoney(validCost(cost),'INVALID_MONEY');
+ // Most ordinary minutes contain no completion cost or midnight charge.
+ // Preserve validation, but avoid the empty settlement work.
+ if((!completed||cost==='0')&&minuteAfter%1440!==0){
+  requireMoney(validMoney(balance),'INVALID_MONEY');return {balance,entries:[]};
+ }
  const movements=[];
  if(completed&&cost!=='0')movements.push({reason:id==='domestic.buy'?'inventory.purchase':(id==='bicycle.buy'||id==='car.buy')?'vehicle.purchase':id==='car.refuel'?'vehicle.fuel':'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
  if(minuteAfter%1440===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});

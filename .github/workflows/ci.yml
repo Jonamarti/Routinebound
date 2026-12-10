@@ -21,6 +21,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm run gate
+      - name: Measure minute-engine workload (informational timings)
+        run: npm run benchmark:minute
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

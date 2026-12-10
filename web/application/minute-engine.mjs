@@ -3,7 +3,7 @@
 import {activities} from '../engine.mjs';
 import {world} from '../world.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
-import {createTimeline,validateTimeline,startActivity,advanceActivity,cancelActivity} from '../domain/timeline.mjs';
+import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute} from '../domain/learning.mjs';
@@ -121,9 +121,11 @@ export function validateMinuteGame(s){
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
 // The returned state and ledger are atomic: any failure rejects the entire
 // command, including elapsed minutes, income and one-time effects.
+// Private entry: callers hold a validated world/actor snapshot. Retain the
+// full independent draft and output validation; never trust external saves.
 function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true){
  try{
-  validateMinuteActor(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
+  check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
   const secondaryMinutes={};let secondaryPractice=0,automaticWaterMinutes=0;
@@ -213,34 +215,39 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      // Deterministic effective practice; time and pay are independent.
      const attention=minuteAttention(active,s.timeline.minute),practising=attention.primary;
      const actualSkill=attention.social?'social':practising?(a.skill??null):null;
-     const r=advanceActivity(s.timeline,until,{maxStep:1});
+     // This transaction owns a deep-cloned timeline. The enclosing loop
+     // and validated activity bounds guarantee one minute, so no need to
+     // copy the entire activity or revalidate its unchanged bounds each tick.
+     const from=s.timeline.minute,to=from+1;
+     const slice={id:active.id,from,to,elapsed:1,completed:to===active.end};
      let nextFood=s.food,foodResult=null;
      if(s.food!=null){
-      nextFood=advanceMinuteFood(s.food,r.slice.from,r.slice.to);
-      if(r.slice.completed&&foodAction(s,active.id)){
-       try{foodResult=planMinuteFood(nextFood,active.id,active.foodParams,r.slice.to,s.place,s.moneyCents);}
+      nextFood=advanceMinuteFood(s.food,slice.from,slice.to);
+      if(slice.completed&&foodAction(s,active.id)){
+       try{foodResult=planMinuteFood(nextFood,active.id,active.foodParams,slice.to,s.place,s.moneyCents);}
        catch(e){if(isFoodBlock(e.code))return e.code;throw e;}
        nextFood=foodResult.food;
       }
      }
-     const quality=learningQuality(readMinuteNeeds(s.needs));
-     const secondary=active.secondary,secondaryDone=secondary?.end===r.slice.to;
-     s.needs=advanceMinuteNeeds(s.needs,r.slice,a,secondaryDone&&secondary.id==='water'?{id:'water',activity:activities.water}:null);
+     // Quality is consumed only by a real skill practice update.
+     const quality=s.modules.learning&&actualSkill?learningQuality(readMinuteNeeds(s.needs)):0;
+     const secondary=active.secondary,secondaryDone=secondary?.end===slice.to;
+     s.needs=advanceMinuteNeeds(s.needs,slice,a,secondaryDone&&secondary.id==='water'?{id:'water',activity:activities.water}:null);
      if(secondary){
       secondaryMinutes[secondary.id]=(secondaryMinutes[secondary.id]??0)+1;
       if(autoDrink)automaticWaterMinutes++;
       if(attention.social)secondaryPractice++;
-      if(secondaryDone&&r.timeline.activity)delete r.timeline.activity.secondary;
+      if(secondaryDone&&!slice.completed)delete primary.secondary;
      }
      if(s.modules.learning)Object.assign(s,advanceLearningMinute(s,actualSkill,quality));
      const p=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
       practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
      s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);
-     const e=settleMinuteEnd(s.moneyCents,active.id,foodResult?{...a,costCents:foodResult.costCents}:a,r.slice.to,r.slice.completed);
+     const e=settleMinuteEnd(s.moneyCents,active.id,foodResult?{...a,costCents:foodResult.costCents}:a,slice.to,slice.completed);
      s.moneyCents=e.balance;
      receipts.push(...e.entries.map(entry=>active.automaticFuel&&entry.reason==='vehicle.fuel'?{...entry,automatic:true}:entry));
      if(s.food!=null)s.food=nextFood;
-     if(foodResult)foodMovements.push({id:active.id,minute:r.slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
+     if(foodResult)foodMovements.push({id:active.id,minute:slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
      if(bus){
       const before=walkingProgress(active.route,offset),after=walkingProgress(active.route,offset+1);
       travelMeters.walk+=after.walkedMeters-before.walkedMeters;
@@ -252,9 +259,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
       travelMeters[active.route.mode]+=meters;
       if(active.route.mode==='car')s.mobility={...s.mobility,car:consumeCarFuel(s.mobility.car,meters)};
      }
-     s.timeline=r.timeline;elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
+     s.timeline.minute=slice.to;if(slice.completed)s.timeline.activity=null;
+     elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
-     if(r.slice.completed){
+     if(slice.completed){
       completed=true;
       if(active.id==='travel'){
        s.place=active.destination;
@@ -395,9 +403,10 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // The world transaction advances every enabled actor to Alex's actual
 // committed time, not the requested jump. Actors never advance while paused.
 // Their independent receipts are deliberately not mixed with Alex's wallet.
+// executeMinuteCommand validates external input, and every committed
+// world slice/reservation below validates its output before reuse.
 function executeMinuteWorld(state,command){
  try{
-  validateMinuteGame(state);
   if(command?.type==='neighborhood.enable'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
