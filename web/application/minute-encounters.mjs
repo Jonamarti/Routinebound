@@ -6,6 +6,7 @@ import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {localNpcContacts} from './npc-perception.mjs';
 import {populationIds,npcActor} from './minute-population.mjs';
+import {secondaryAvailable} from '../domain/secondary-actions.mjs';
 export const conversationDurations=Object.freeze([5,10,15]);
 export const conversationActivity=Object.freeze({label:'Conversar',place:null,energy:-2,stress:-5,skill:'social'});
 const free=id=>id==='rest'||id==='social';
@@ -38,6 +39,7 @@ export function encounterAvailability(s,npcId,catalog,durations){
  // This cut cannot stop somebody in motion or converse from inside a vehicle.
  if(local.context!=='place'||s.place===null)return denied('NPC_IN_TRANSIT');
  const npc=npcActor(s,npcId);
+ if(s.timeline.activity?.secondary||npc.timeline.activity?.secondary)return denied('SECONDARY_BUSY');
  if(!availableActor(s))return denied('ACTIVITY_BUSY');
  if(!availableActor(npc))return denied('NPC_BUSY');
  if(protectedSlot(minutePlannedAt(npc.week,s.timeline.minute)))return denied('NPC_BUSY');
@@ -57,6 +59,29 @@ export function quoteEncounter(s,npcId,duration,catalog,durations){
  check(q.code==='OK',q.code);
  check(duration<=q.availableMinutes,'NPC_NO_TIME');
  return {npcId,start:s.timeline.minute,end:s.timeline.minute+duration,place:s.place};
+}
+export function secondaryEncounterAvailability(s,npcId){
+ const denied=code=>({availableMinutes:0,code});
+ if(!s.population)return denied('POPULATION_DISABLED');
+ if(!populationIds.includes(npcId))return denied('UNKNOWN_NPC');
+ if(s.event)return denied('EVENT_PENDING');
+ if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
+ const local=localNpcContacts(s).find(n=>n.id===npcId);
+ if(!local)return denied('NPC_NOT_NEARBY');
+ if(local.context!=='place'||s.place===null)return denied('NPC_IN_TRANSIT');
+ const npc=npcActor(s,npcId);
+ if(!secondaryAvailable(s,'conversation'))return denied('SECONDARY_INCOMPATIBLE');
+ if(!secondaryAvailable(npc,'conversation'))return denied('NPC_BUSY');
+ const needs=readMinuteNeeds(npc.needs);
+ if(needs.energy<12||needs.hydration<30||needs.satiety<25||needs.hygiene<20)return denied('NPC_BUSY');
+ const window=Math.min(s.timeline.activity.end,npc.timeline.activity.end)-s.timeline.minute;
+ return window>=5?{availableMinutes:Math.min(15,window),code:'OK'}:denied('NPC_NO_TIME');
+}
+export function quoteSecondaryEncounter(s,npcId,duration){
+ check(conversationDurations.includes(duration),'INVALID_ENCOUNTER_DURATION');
+ const q=secondaryEncounterAvailability(s,npcId);
+ check(q.code==='OK',q.code);check(duration<=q.availableMinutes,'NPC_NO_TIME');
+ return {npcId,start:s.timeline.minute,end:s.timeline.minute+duration,place:s.place,mode:'secondary'};
 }
 export function openEncounter(s,session){
  return {...encounterState(s),active:{...session}};
@@ -82,20 +107,23 @@ export function validateEncounters(s){
    validMinute(h.lastMinute)&&h.lastMinute>=h.minutes&&h.lastMinute<=minute,'INVALID_ENCOUNTER_HISTORY');
  }
  check(Object.values(e.history).reduce((n,h)=>n+h.minutes,0)<=minute,'INVALID_ENCOUNTER_HISTORY');
- const conversational=s.timeline.activity?.id==='conversation';
+ const secondary=a?.mode==='secondary';
+ const playerConversation=secondary?s.timeline.activity?.secondary:s.timeline.activity;
+ const conversational=s.timeline.activity?.id==='conversation'||s.timeline.activity?.secondary?.id==='conversation';
  check(conversational===!!a,'INVALID_ENCOUNTER');
  if(a){
-  check(Object.keys(a).length===4&&populationIds.includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
+  check(Object.keys(a).length===(secondary?5:4)&&(!Object.hasOwn(a,'mode')||secondary)&&populationIds.includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
    conversationDurations.includes(a.end-a.start)&&a.start<=minute&&minute<a.end&&a.place!==null&&
-   s.place===a.place&&!s.event&&s.timeline.activity.start===a.start&&s.timeline.activity.end===a.end&&
+   s.place===a.place&&(secondary||!s.event)&&playerConversation?.id==='conversation'&&playerConversation.start===a.start&&playerConversation.end===a.end&&
    Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
   check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
  }
  for(const id of populationIds){
   const npc=npcActor(s,id),activity=npc?.timeline.activity;
   const participating=!!a&&a.npcId===id;
-  check((activity?.id==='conversation')===participating,'INVALID_ENCOUNTER');
-  if(participating)check(activity.start===a.start&&activity.end===a.end&&npc.place===a.place,'INVALID_ENCOUNTER');
+  const conversational=activity?.id==='conversation'||activity?.secondary?.id==='conversation';
+  check(conversational===participating,'INVALID_ENCOUNTER');
+  if(participating){const talk=secondary?activity?.secondary:activity;check(talk?.id==='conversation'&&talk.start===a.start&&talk.end===a.end&&npc.place===a.place,'INVALID_ENCOUNTER');}
  }
  return true;
 }
