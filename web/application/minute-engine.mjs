@@ -20,6 +20,7 @@ import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mj
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
+import {createPopulation,validatePopulation,advancePopulation} from './minute-population.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -43,7 +44,7 @@ const validPlace=id=>world.places.some(p=>p.id===id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
-export function createMinuteGame({profile='full',place='home',minute=0,week=defaultWeek(),food=false,walking=false}={}){
+export function createMinuteGame({profile='full',place='home',minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
  const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
  const s={version:'minute-lab-2',timeline:createTimeline(minute),place,
   week:structuredClone(week),servedSlot:null,food:food?createMinuteFood(minute):null,
@@ -51,9 +52,10 @@ export function createMinuteGame({profile='full',place='home',minute=0,week=defa
   needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
   skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
   event:null,seen:[],log:[]};
+ if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);}
  validateMinuteGame(s);return s;
 }
-export function validateMinuteGame(s){
+function validateMinuteActor(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
  validateTimeline(s.timeline);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
@@ -98,12 +100,20 @@ export function validateMinuteGame(s){
  }
  return true;
 }
+export function validateMinuteGame(s){
+ validateMinuteActor(s);
+ if(Object.hasOwn(s,'population')){
+  check(s.mobility!=null,'MOBILITY_DISABLED');
+  validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
+ }
+ return true;
+}
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
 // The returned state and ledger are atomic: any failure rejects the entire
 // command, including elapsed minutes, income and one-time effects.
-export function executeMinuteCommand(state,command){
+function executeMinuteActor(state,command){
  try{
-  validateMinuteGame(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
+  validateMinuteActor(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
@@ -331,7 +341,7 @@ export function executeMinuteCommand(state,command){
     s=resolveEvent(s,command.accept,note);break;
    default:throw Object.assign(new Error('UNKNOWN_COMMAND'),{code:'UNKNOWN_COMMAND'});
   }
-  validateMinuteGame(s);
+  validateMinuteActor(s);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
@@ -341,5 +351,34 @@ export function executeMinuteCommand(state,command){
   check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
   check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
   return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes};
- }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};}
+ }catch(e){return failure(state,e);}
+}
+
+function emptyResult(state){
+ return {ok:true,code:'OK',state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],
+  activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};
+}
+function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message};}
+// The world transaction advances every enabled actor to Alex's actual
+// committed time, not the requested jump. Actors never advance while paused.
+// Their independent receipts are deliberately not mixed with Alex's wallet.
+export function executeMinuteCommand(state,command){
+ try{
+  validateMinuteGame(state);
+  if(command?.type==='population.enable'){
+   check(state.mobility!=null,'MOBILITY_DISABLED');
+   check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
+   check(!Object.hasOwn(state,'population'),'POPULATION_ALREADY_ENABLED');
+   const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createMinuteGame)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
+  if(!Object.hasOwn(state,'population'))return executeMinuteActor(state,command);
+  const {population,...actor}=state;
+  const r=executeMinuteActor(actor,command);
+  if(!r.ok)return {...r,state};
+  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,executeMinuteActor);
+  const next={...r.state,population:advanced.population};
+  validateMinuteGame(next);
+  return {...r,state:next,npcReports:advanced.reports};
+ }catch(e){return failure(state,e);}
 }
