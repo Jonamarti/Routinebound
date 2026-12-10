@@ -17,6 +17,8 @@ import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable} from '../domain/walking.mjs';
 import {validTransportPreference} from '../domain/transport-policy.mjs';
 import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mjs';
+import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
+import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -56,7 +58,7 @@ export function validateMinuteGame(s){
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
  check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
- if(s.mobility!=null)validateWalkingState(s);else check(validPlace(s.place),'MINUTE_PLACE');
+ if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
  check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
   (s.event===null||(s.modules.events&&s.seen.includes(s.event))),'MINUTE_EVENTS');
@@ -73,6 +75,11 @@ export function validateMinuteGame(s){
    else{check(carAvailable(s),'CAR_UNAVAILABLE');quoteCarRefuel(s.mobility.car,a.fuelLitres);}
   }
   if(a.id!=='car.refuel')check(!Object.hasOwn(a,'fuelLitres'),'INVALID_CAR_ACTIVITY');
+  if(Object.hasOwn(a,'automaticFuel')){
+   check(a.id==='car.refuel'&&a.automaticFuel===true,'INVALID_AUTO_REFUEL');
+   const q=quoteAutomaticFuel(s,s.mobility.car,a.end);
+   check(q&&a.fuelLitres<=q.litres,'FUEL_BUDGET_LIMIT');
+  }
   if(foodAction(s,a.id)){
    check(a.foodParams&&typeof a.foodParams==='object'&&a.end-a.start===foodDuration(a.id,a.foodParams),'MINUTE_FOOD_ACTIVITY');
   }else check(!Object.hasOwn(a,'foodParams'),'MINUTE_FOOD_ACTIVITY');
@@ -126,7 +133,14 @@ export function executeMinuteCommand(state,command){
     s.timeline=startActivity(s.timeline,cmd.id,duration);
     s.timeline.activity.practicePercent=percent;
     if(isFood)s.timeline.activity.foodParams=params;
-    if(cmd.id==='car.refuel')s.timeline.activity.fuelLitres=cmd.litres;
+    if(cmd.id==='car.refuel'){
+     s.timeline.activity.fuelLitres=cmd.litres;
+     if(routine){
+      const q=quoteAutomaticFuel(s,s.mobility.car,s.timeline.activity.end);
+      check(q&&cmd.litres<=q.litres,'FUEL_BUDGET_LIMIT');
+      s.timeline.activity.automaticFuel=true;
+     }
+    }
     if(cmd.id==='travel'){
      s.timeline.activity.destination=cmd.destination;
      if(route){s.timeline.activity.route=route;s.place=null;}
@@ -166,7 +180,8 @@ export function executeMinuteCommand(state,command){
       practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
      s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);
      const e=settleMinuteEnd(s.moneyCents,active.id,foodResult?{...a,costCents:foodResult.costCents}:a,r.slice.to,r.slice.completed);
-     s.moneyCents=e.balance;receipts.push(...e.entries);
+     s.moneyCents=e.balance;
+     receipts.push(...e.entries.map(entry=>active.automaticFuel&&entry.reason==='vehicle.fuel'?{...entry,automatic:true}:entry));
      if(s.food!=null)s.food=nextFood;
      if(foodResult)foodMovements.push({id:active.id,minute:r.slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
      if(active.id==='travel'&&active.route){
@@ -188,7 +203,12 @@ export function executeMinuteCommand(state,command){
       }
       if(active.id==='bicycle.buy')s.mobility={...s.mobility,bicycle:{position:nodePosition(s.place)}};
       if(active.id==='car.buy')s.mobility={...s.mobility,car:createCar(nodePosition(s.place))};
-      if(active.id==='car.refuel')s.mobility={...s.mobility,car:quoteCarRefuel(s.mobility.car,active.fuelLitres).car};
+      if(active.id==='car.refuel'){
+       const q=quoteCarRefuel(s.mobility.car,active.fuelLitres);
+       const fuelPolicy=active.automaticFuel?recordAutomaticFuel(s,q.costCents,s.timeline.minute):null;
+       s.mobility={...s.mobility,car:q.car,...(fuelPolicy?{fuelPolicy}:{})};
+       if(active.automaticFuel)note(s,'Repostaje automático: '+active.fuelLitres+' L.');
+      }
       if(Object.hasOwn(active,'routineSlot'))s.servedSlot=active.routineSlot;
      }
      if(s.modules.events&&actualSkill)discoverEvent(s,actualSkill,note);
@@ -199,6 +219,10 @@ export function executeMinuteCommand(state,command){
    case 'mobility.enable':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.mobility==null,'MOBILITY_ALREADY_ENABLED');
     s.mobility=createWalkingState(s.place);break;
+   }
+   case 'fuel.configure':{
+    check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');
+    s.mobility={...s.mobility,fuelPolicy:configureFuelPolicy(s,command)};break;
    }
    case 'mobility.configure':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.mobility!=null,'MOBILITY_DISABLED');
@@ -232,7 +256,7 @@ export function executeMinuteCommand(state,command){
     while(s.timeline.minute<until){
      if(!s.timeline.activity){
       if(!automatic)break;
-      const decision=planFoodProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortionsAt(s.food,s.timeline.minute+minuteDurations.eat)>0}:{});
+      const decision=planFoodProvision(s,activities,minuteDurations)??planFuelProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortionsAt(s.food,s.timeline.minute+minuteDurations.eat)>0}:{});
       if(decision.duration>MAX_MINUTE-s.timeline.minute){code='CLOCK_HORIZON';break;}
       begin(decision,true);
       decisions.push({minute:s.timeline.minute,...decision});
@@ -278,6 +302,9 @@ export function executeMinuteCommand(state,command){
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
   check((s.mobility?.car?.usedMicrolitres??0)-(state.mobility?.car?.usedMicrolitres??0)===travelMeters.car*carRules.consumptionPerMeter,'CAR_DISTANCE_CONSERVATION');
+  const fuelDebits=receipts.filter(e=>e.reason==='vehicle.fuel').reduce((n,e)=>n-BigInt(e.deltaCents),0n);
+  const purchased=BigInt(s.mobility?.car?.purchasedMicrolitres??0)-BigInt(state.mobility?.car?.purchasedMicrolitres??0);
+  check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
   return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters};
  }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0}};}
 }
