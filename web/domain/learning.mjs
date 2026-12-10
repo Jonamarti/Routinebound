@@ -33,3 +33,25 @@ export function advanceLearningMinute(s,skill,quality){
  }
  return next;
 }
+
+// Exact idle-span kernel: preserve the original floating-point recurrence
+// and minute saturation. No closed-form approximation of skill decay.
+// Each skill is independent in the absence of practice or events.
+export function advanceIdleLearningMinutes(s,minutes){
+ validateMinuteLearning(s);
+ if(!Number.isSafeInteger(minutes)||minutes<0||minutes>10080)
+  throw Object.assign(new Error('INVALID_PRACTICE'),{code:'INVALID_PRACTICE'});
+ const next={skills:{...s.skills},memory:{...s.memory},idle:{...s.idle}};
+ for(const k of skillKeys){
+  let value=s.skills[k],idle=s.idle[k];
+  const memoryFloor=s.memory[k]*.25;
+  for(let i=0;i<minutes;i++){
+   const floor=Math.min(value,memoryFloor);
+   const rate=.00006+.0009*Math.exp(-idle/4320);
+   value=clamp(floor+(value-floor)*Math.exp(-rate/60));
+   idle=Math.min(6_000_000_000,idle+1);
+  }
+  next.skills[k]=value;next.idle[k]=idle;
+ }
+ return next;
+}
