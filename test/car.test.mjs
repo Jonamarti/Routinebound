@@ -58,13 +58,13 @@ test('car consumes fuel proportional to actual metres, not rounded duration, and
  const s=owned(),a=move(s,'gym');
  assert.equal(a.place,null);assert.equal(a.timeline.activity.end,33);
  const first=advance(a,1);
- assert.deepEqual(first.travelMeters,{walk:0,bike:0,car:400});
+ assert.deepEqual(first.travelMeters,{walk:0,bike:0,car:400,bus:0});
  assert.deepEqual(currentCarPosition(first.state),{edge:'work:gym',offset:400});
  assert.deepEqual(currentWalkingPosition(first.state),currentCarPosition(first.state));
  assert.equal(first.state.mobility.car.fuelMicrolitres,4_970_000);
  reject(first.state,{type:'activity.start',id:'train'},'ACTIVITY_BUSY');
  const end=finish(first.state);
- assert.deepEqual(end.travelMeters,{walk:0,bike:0,car:480});
+ assert.deepEqual(end.travelMeters,{walk:0,bike:0,car:480,bus:0});
  assert.equal(end.state.mobility.car.fuelMicrolitres,4_934_000);
  assert.equal(end.state.mobility.car.usedMicrolitres,66000);
  assert.equal(end.state.place,'gym');assert.deepEqual(currentCarPosition(end.state),{node:'gym'});
@@ -95,7 +95,7 @@ test('cancellation at a roadside offset preserves fuel and vehicle position',()=
  assert.deepEqual(stop.mobility.car.position,{edge:'work:gym',offset:400});
  assert.equal(stop.mobility.car.usedMicrolitres,30000);assert.equal(carAvailable(stop),true);
  const end=finish(move(loadMinuteGame(JSON.stringify(stop)),'work'));
- assert.deepEqual(end.travelMeters,{walk:0,bike:0,car:400});
+ assert.deepEqual(end.travelMeters,{walk:0,bike:0,car:400,bus:0});
  assert.equal(end.state.timeline.minute,32);assert.equal(end.state.mobility.car.usedMicrolitres,60000);
  assert.deepEqual(currentCarPosition(end.state),{node:'work'});
 });

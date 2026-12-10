@@ -53,7 +53,7 @@ test('preferred car makes a real station trip, fills once, then resumes the rout
  assert.equal(s.timeline.minute,33);assert.equal(s.mobility.car.fuelMicrolitres,1928000);
  const r=auto(s,20);
  assert.deepEqual(r.activityMinutes,{travel:3,'car.refuel':5,rest:12});
- assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:960});
+ assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:960,bus:0});
  assert.equal(r.state.timeline.minute,53);assert.equal(r.state.place,'work');
  assert.equal(r.state.mobility.car.fuelMicrolitres,10856000);
  assert.equal(r.state.mobility.car.purchasedMicrolitres,9000000);
@@ -215,7 +215,7 @@ test('four weeks of automatic fuel, food and car preference preserve time, money
 test('automatic refill and routine are identical across daily chunks and save/load',()=>{
  let s=createMinuteGame({profile:'learning',walking:true,food:true,place:'work'});
  s.moneyCents='300000';s=prefer(config(deplete(finish(start(s,'car.buy')))));
- const whole=auto(s,10080);let current=s,meters={walk:0,bike:0,car:0},receipts=[],moves=[],decisions=[];
+ const whole=auto(s,10080);let current=s,meters={walk:0,bike:0,car:0,bus:0},receipts=[],moves=[],decisions=[];
  for(let i=0;i<7;i++){
   const r=auto(current,1440);current=loadMinuteGame(JSON.stringify(r.state));
   for(const k of Object.keys(meters))meters[k]+=r.travelMeters[k];

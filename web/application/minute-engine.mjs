@@ -7,14 +7,14 @@ import {createTimeline,validateTimeline,startActivity,advanceActivity,cancelActi
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute} from '../domain/learning.mjs';
-import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd} from '../domain/economy.mjs';
+import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
-import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable} from '../domain/walking.mjs';
+import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable,walkingProgress,canCancelTravel} from '../domain/walking.mjs';
 import {validTransportPreference} from '../domain/transport-policy.mjs';
 import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mjs';
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
@@ -32,6 +32,7 @@ const carDuration=id=>id==='car.buy'?carRules.purchaseMinutes:carRules.refuelMin
 const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:
  id==='travel'&&s.timeline.activity?.route?.mode==='bike'?{...activities.travel,energy:-4}:
  id==='travel'&&s.timeline.activity?.route?.mode==='car'?{...activities.travel,energy:-1}:
+ id==='travel'&&s.timeline.activity?.route?.mode==='bus'&&walkingProgress(s.timeline.activity.route,s.timeline.minute-s.timeline.activity.start).phase!=='walk'?{...activities.travel,energy:-1}:
  id==='car.refuel'&&s.timeline.activity?.id==='car.refuel'?{...minuteActivities[id],costCents:quoteCarRefuel(s.mobility.car,s.timeline.activity.fuelLitres).costCents}:minuteActivities[id];
 const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
 const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
@@ -85,7 +86,7 @@ export function validateMinuteGame(s){
   }else check(!Object.hasOwn(a,'foodParams'),'MINUTE_FOOD_ACTIVITY');
   check(!minuteActivities[a.id].place||minuteActivities[a.id].place===s.place,'WRONG_LOCATION');
   check(a.id==='travel'?validPlace(a.destination)&&a.destination!==s.place:!Object.hasOwn(a,'destination'),'MINUTE_DESTINATION');
-  if(s.mobility==null)check(!Object.hasOwn(a,'route'),'INVALID_WALK_ROUTE');
+  if(s.mobility==null)check(!Object.hasOwn(a,'route')&&!Object.hasOwn(a,'transitFarePaid'),'INVALID_WALK_ROUTE');
   if(Object.hasOwn(a,'routineSlot'))check(discrete.has(a.id)&&Number.isSafeInteger(a.routineSlot)&&
    a.routineSlot===Math.floor(a.start/60)&&a.routineSlot!==s.servedSlot&&minutePlannedAt(s.week,a.start)===a.id&&a.end<=60*(a.routineSlot+1),'MINUTE_ROUTINE_ACTIVITY');
  }
@@ -99,7 +100,7 @@ export function executeMinuteCommand(state,command){
   validateMinuteGame(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
-  const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0};
+  const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
   function begin(cmd,routine=false){
     check(!s.event,'EVENT_PENDING');
     check(!s.timeline.activity,'ACTIVITY_BUSY');
@@ -143,11 +144,12 @@ export function executeMinuteCommand(state,command){
     }
     if(cmd.id==='travel'){
      s.timeline.activity.destination=cmd.destination;
-     if(route){s.timeline.activity.route=route;s.place=null;}
+     if(route){s.timeline.activity.route=route;s.place=null;if(route.mode==='bus')s.timeline.activity.transitFarePaid=false;}
     }
     if(routine&&Object.hasOwn(cmd,'routineSlot'))s.timeline.activity.routineSlot=cmd.routineSlot;
   }
   function cancelCurrent(){
+   check(canCancelTravel(s),'BUS_IN_MOTION');
    if(s.mobility!=null&&s.timeline.activity?.id==='travel'){
     const position=currentWalkingPosition(s);
     const mode=s.timeline.activity.route.mode;
@@ -160,6 +162,12 @@ export function executeMinuteCommand(state,command){
      const active=s.timeline.activity,a=actionFor(s,active.id);
      if(s.timeline.minute+1===active.end&&!canAfford(s.moneyCents,a.costCents??'0'))return 'INSUFFICIENT_FUNDS';
      const offset=s.timeline.minute-active.start;
+     const bus=active.route?.mode==='bus';
+     if(bus&&!active.transitFarePaid&&s.timeline.minute===active.route.boardMinute){
+      const fare=settleTransitFare(s.moneyCents,active.route.line,active.route.fareCents);
+      s.moneyCents=fare.balance;receipts.push(...fare.entries);
+      active.transitFarePaid=true;note(s,'Billete de autobús '+active.route.line+': '+active.route.fareCents+' céntimos.');
+     }
      // Deterministic effective practice; time and pay are independent.
      const practising=Math.floor((offset+1)*active.practicePercent/100)>Math.floor(offset*active.practicePercent/100);
      const actualSkill=practising?(a.skill??null):null;
@@ -184,7 +192,12 @@ export function executeMinuteCommand(state,command){
      receipts.push(...e.entries.map(entry=>active.automaticFuel&&entry.reason==='vehicle.fuel'?{...entry,automatic:true}:entry));
      if(s.food!=null)s.food=nextFood;
      if(foodResult)foodMovements.push({id:active.id,minute:r.slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
-     if(active.id==='travel'&&active.route){
+     if(bus){
+      const before=walkingProgress(active.route,offset),after=walkingProgress(active.route,offset+1);
+      travelMeters.walk+=after.walkedMeters-before.walkedMeters;
+      travelMeters.bus+=after.busMeters-before.busMeters;
+      transitMinutes[before.phase==='dwell'?'ride':before.phase]++;
+     }else if(active.id==='travel'&&active.route){
       const speed=travelSpeeds[active.route.mode];
       const meters=Math.min(active.route.meters,(offset+1)*speed)-Math.min(active.route.meters,offset*speed);
       travelMeters[active.route.mode]+=meters;
@@ -232,6 +245,7 @@ export function executeMinuteCommand(state,command){
    case 'travel.redirect':{
     check(!s.event,'EVENT_PENDING');check(s.mobility!=null&&s.timeline.activity?.id==='travel','NO_WALK_IN_PROGRESS');
     const mode=s.timeline.activity.route.mode;
+    check(mode!=='bus','BUS_REDIRECT');
     cancelCurrent();begin({id:'travel',destination:command.destination,mode});break;
    }
    case 'food.enable':{
@@ -305,6 +319,7 @@ export function executeMinuteCommand(state,command){
   const fuelDebits=receipts.filter(e=>e.reason==='vehicle.fuel').reduce((n,e)=>n-BigInt(e.deltaCents),0n);
   const purchased=BigInt(s.mobility?.car?.purchasedMicrolitres??0)-BigInt(state.mobility?.car?.purchasedMicrolitres??0);
   check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters};
- }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0}};}
+  check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes};
+ }catch(e){return {ok:false,code:e.code??'MINUTE_COMMAND_ERROR',error:e.message,state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};}
 }

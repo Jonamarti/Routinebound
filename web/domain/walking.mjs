@@ -2,6 +2,9 @@
 // provisional world-scale values, not distances inferred from screen pixels.
 import {world} from '../world.mjs';
 import {carRules,carFuelRequired,validateCarFuel} from './car.mjs';
+import {busRules,nextBusService} from './bus-service.mjs';
+import {validMinute,addMinutes,MINUTES_PER_DAY} from './clock.mjs';
+import {canAfford,economyRules} from './economy.mjs';
 export const walkingMetersPerMinute=80;
 export const bicycleMetersPerMinute=240;
 export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute,car:carRules.metersPerMinute});
@@ -74,7 +77,73 @@ export function planTravel(origin,destination,mode='walk'){
  return {mode,origin:{...origin},destination,segments,meters,duration:Math.ceil(meters/travelSpeeds[mode])};
 }
 export const planWalking=(origin,destination)=>planTravel(origin,destination,'walk');
+// A multimodal trip has at most one ride and real pedestrian connections.
+// Bus stops use public entrances at four existing places; park connects
+// to the nearest stop on foot. Roadside origins use the actual edge offset.
+function nearestBusStop(origin){
+ const routes=busRules.stops.map(stop=>planWalking(origin,stop));
+ routes.sort((a,b)=>a.meters-b.meters||a.destination.localeCompare(b.destination,'en'));
+ return routes[0];
+}
+function busSegment(from,to){
+ const e=edges.find(e=>(e.a===from&&e.b===to)||(e.b===from&&e.a===to));
+ check(e&&e.meters%busRules.speedMetersPerMinute===0,'BUS_GRAPH');
+ return segment(e,e.a===from?0:e.meters,e.a===to?0:e.meters);
+}
+export function planBusTravel(origin,destination,startMinute){
+ validateWalkingPosition(origin);check(isNode(destination),'NO_ROUTE');check(validMinute(startMinute),'INVALID_MINUTE');
+ const access=nearestBusStop(origin),egressStop=nearestBusStop(nodePosition(destination)).destination;
+ check(access.destination!==egressStop,'BUS_NO_CONNECTION');
+ const egress=planWalking(nodePosition(egressStop),destination);
+ const service=nextBusService(access.destination,egressStop,addMinutes(startMinute,access.duration));
+ const legs=[];
+ const add=(kind,minutes,segments=[])=>{if(minutes>0)legs.push({kind,minutes,segments,meters:distance(segments)});};
+ add('walk',access.duration,access.segments);
+ add('wait',service.waitMinutes);
+ for(let i=0;i<service.hops.length;i++){
+  const hop=service.hops[i];
+  if(i)add('dwell',hop.depart-service.hops[i-1].arrive);
+  const s=busSegment(hop.from,hop.to),minutes=hop.arrive-hop.depart;
+  check(s.meters===minutes*busRules.speedMetersPerMinute,'BUS_GRAPH');
+  add('ride',minutes,[s]);
+ }
+ add('walk',egress.duration,egress.segments);
+ const segments=legs.flatMap(l=>l.segments);
+ const arrivalMinute=addMinutes(service.alightMinute,egress.duration);
+ return {mode:'bus',origin:{...origin},destination,segments,meters:distance(segments),
+  duration:arrivalMinute-startMinute,startMinute,arrivalMinute,
+  line:service.line,direction:service.direction,terminalDeparture:service.terminalDeparture,
+  boardStop:service.boardStop,alightStop:service.alightStop,boardMinute:service.boardMinute,
+  alightMinute:service.alightMinute,waitMinutes:service.waitMinutes,
+  walkMinutes:access.duration+egress.duration,rideMinutes:service.alightMinute-service.boardMinute,
+  fareCents:service.fareCents,legs};
+}
+function sameSegment(s,e){return !!s&&s.edge===e.edge&&s.from===e.from&&s.to===e.to&&s.meters===e.meters;}
+function sameSegments(a,b){return Array.isArray(a)&&a.length===b.length&&a.every((s,i)=>sameSegment(s,b[i]));}
+function validateBusRoute(route){
+ const expected=planBusTravel(route.origin,route.destination,route.startMinute);
+ for(const k of ['mode','destination','meters','duration','startMinute','arrivalMinute','line','direction','terminalDeparture',
+  'boardStop','alightStop','boardMinute','alightMinute','waitMinutes','walkMinutes','rideMinutes','fareCents']){
+  check(route[k]===expected[k],'INVALID_BUS_ROUTE');
+ }
+ check(sameSegments(route.segments,expected.segments)&&Array.isArray(route.legs)&&route.legs.length===expected.legs.length&&
+  route.legs.every((l,i)=>{const e=expected.legs[i];return l&&l.kind===e.kind&&l.minutes===e.minutes&&l.meters===e.meters&&sameSegments(l.segments,e.segments);}),
+  'INVALID_BUS_ROUTE');
+ return true;
+}
+function busDistances(route,elapsed){
+ let left=elapsed,walkedMeters=0,busMeters=0,phase='arrived';
+ for(const leg of route.legs){
+  const n=Math.min(left,leg.minutes);
+  if(leg.kind==='walk')walkedMeters+=Math.min(leg.meters,n*walkingMetersPerMinute);
+  if(leg.kind==='ride')busMeters+=Math.min(leg.meters,n*busRules.speedMetersPerMinute);
+  left-=n;
+  if(n<leg.minutes){phase=leg.kind;break;}
+ }
+ return {walkedMeters,busMeters,phase};
+}
 export function validateWalkingRoute(route){
+ if(route?.mode==='bus')return validateBusRoute(route);
  check(route&&typeof route.mode==='string'&&Object.hasOwn(travelSpeeds,route.mode),'INVALID_WALK_ROUTE');
  const expected=planTravel(route.origin,route.destination,route.mode);
  check(route.meters===expected.meters&&route.duration===expected.duration&&route.duration>0&&
@@ -85,7 +154,8 @@ export function validateWalkingRoute(route){
 export function walkingProgress(route,elapsed){
  validateWalkingRoute(route);
  check(Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=route.duration,'INVALID_WALK_PROGRESS');
- const travelled=Math.min(route.meters,elapsed*travelSpeeds[route.mode]);
+ const bus=route.mode==='bus'?busDistances(route,elapsed):null;
+ const travelled=bus?bus.walkedMeters+bus.busMeters:Math.min(route.meters,elapsed*travelSpeeds[route.mode]);
  let remaining=travelled,position=route.origin,segmentIndex=0;
  for(const s of route.segments){
   const e=edgeById(s.edge);
@@ -95,7 +165,7 @@ export function walkingProgress(route,elapsed){
   }
   remaining-=s.meters;position=atEdge(e,s.to);segmentIndex++;
  }
- return {position:{...position},travelledMeters:travelled,remainingMeters:route.meters-travelled,segmentIndex};
+ return {position:{...position},travelledMeters:travelled,remainingMeters:route.meters-travelled,segmentIndex,...(bus??{})};
 }
 export function walkingCoordinates(p){
  validateWalkingPosition(p);
@@ -144,8 +214,22 @@ export function currentCarPosition(state){
 export function carAvailable(state){
  return !!state.mobility&&samePosition(currentCarPosition(state),currentWalkingPosition(state));
 }
+export function busFareAffordable(state,route){
+ const due=Math.floor(route.boardMinute/MINUTES_PER_DAY)-Math.floor(state.timeline.minute/MINUTES_PER_DAY);
+ return canAfford(state.moneyCents,route.fareCents)&&BigInt(state.moneyCents)-BigInt(Math.max(0,due))*BigInt(economyRules.dailyHousing)>=BigInt(route.fareCents);
+}
+export function canCancelTravel(state){
+ const a=state.timeline.activity;
+ if(a?.route?.mode!=='bus')return true;
+ const elapsed=state.timeline.minute-a.start,p=walkingProgress(a.route,elapsed);
+ return p.phase!=='ride'||p.position.node!==undefined;
+}
 export function quotePhysicalTravel(state,destination,mode='walk'){
  check(state.mobility!=null,'MOBILITY_DISABLED');
+ if(mode==='bus'){
+  const route=planBusTravel(currentWalkingPosition(state),destination,state.timeline.minute);
+  check(busFareAffordable(state,route),'INSUFFICIENT_FUNDS');return route;
+ }
  check(typeof mode==='string'&&Object.hasOwn(travelSpeeds,mode),'INVALID_TRAVEL_MODE');
  if(mode==='bike')check(bicycleAvailable(state),'BICYCLE_UNAVAILABLE');
  if(mode==='car')check(carAvailable(state),'CAR_UNAVAILABLE');
@@ -166,6 +250,10 @@ export function validateWalkingState(state){
   validateWalkingRoute(a.route);
   check(state.place===null&&a.route.destination===a.destination&&a.end-a.start===a.route.duration&&
    samePosition(m.position,a.route.origin),'INVALID_WALK_STATE');
+  if(a.route.mode==='bus'){
+   check(a.route.startMinute===a.start&&typeof a.transitFarePaid==='boolean'&&a.transitFarePaid===(state.timeline.minute>a.route.boardMinute),'INVALID_BUS_FARE');
+   if(!a.transitFarePaid)check(busFareAffordable(state,a.route),'INSUFFICIENT_FUNDS');
+  }else check(!Object.hasOwn(a,'transitFarePaid'),'INVALID_BUS_FARE');
   if(a.route.mode==='bike')check(m.bicycle&&samePosition(m.bicycle.position,a.route.origin),'INVALID_BICYCLE_ROUTE');
   if(a.route.mode==='car'){
    check(m.car&&samePosition(m.car.position,a.route.origin),'INVALID_CAR_ROUTE');
@@ -175,6 +263,7 @@ export function validateWalkingState(state){
  }else{
   check(state.place===(m.position.node??null),'INVALID_WALK_STATE');
   check(!a||!Object.hasOwn(a,'route'),'INVALID_WALK_STATE');
+  check(!a||!Object.hasOwn(a,'transitFarePaid'),'INVALID_BUS_FARE');
  }
  return true;
 }

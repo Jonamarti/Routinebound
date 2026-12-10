@@ -61,10 +61,10 @@ test('bike ride moves player and bicycle together, then parks at the destination
  const b=advance(a,2);
  assert.deepEqual(currentBicyclePosition(b.state),{edge:'work:gym',offset:480});
  assert.deepEqual(currentWalkingPosition(b.state),currentBicyclePosition(b.state));
- assert.deepEqual(b.travelMeters,{walk:0,bike:480,car:0});assert.equal(b.paid,0);
+ assert.deepEqual(b.travelMeters,{walk:0,bike:480,car:0,bus:0});assert.equal(b.paid,0);
  assert.equal(executeMinuteCommand(b.state,{type:'activity.start',id:'train'}).code,'ACTIVITY_BUSY');
  const c=advance(b.state,2);
- assert.equal(c.state.place,'gym');assert.deepEqual(c.travelMeters,{walk:0,bike:400,car:0});
+ assert.equal(c.state.place,'gym');assert.deepEqual(c.travelMeters,{walk:0,bike:400,car:0,bus:0});
  assert.deepEqual(currentBicyclePosition(c.state),{node:'gym'});
  assert.equal(c.state.moneyCents,'33000');assert.equal(c.state.timeline.activity,null);
 });
@@ -78,7 +78,7 @@ test('walking away leaves the bike parked and another ride requires retrieval',(
  const recovered=advance(move(home,'gym'),16).state;
  assert.equal(bicycleAvailable(recovered),true);
  const school=advance(move(recovered,'school','bike'),3);
- assert.deepEqual(school.travelMeters,{walk:0,bike:640,car:0});
+ assert.deepEqual(school.travelMeters,{walk:0,bike:640,car:0,bus:0});
  assert.deepEqual(currentBicyclePosition(school.state),{node:'school'});
 });
 test('roadside cancellation parks the bike at the exact offset and walking never drags it',()=>{
@@ -96,7 +96,7 @@ test('roadside cancellation parks the bike at the exact offset and walking never
  const recovered=run(approaching,{type:'activity.cancel'}).state;
  assert.equal(bicycleAvailable(recovered),true);
  const done=advance(move(recovered,'gym','bike'),2);
- assert.deepEqual(done.travelMeters,{walk:0,bike:400,car:0});
+ assert.deepEqual(done.travelMeters,{walk:0,bike:400,car:0,bus:0});
  assert.equal(done.state.place,'gym');
 });
 test('redirect retains transport mode and starts from the actual bike position',()=>{
@@ -138,7 +138,7 @@ test('explicit walking preference keeps routines pedestrian even with bicycle av
  const s=run(owned({week:weekOf('sleep')}),{type:'mobility.configure',preference:'walk'}).state;
  const r=run(s,{type:'routine.advance',minutes:50});
  assert.deepEqual(r.activityMinutes,{travel:12,sleep:38});
- assert.deepEqual(r.travelMeters,{walk:960,bike:0,car:0});
+ assert.deepEqual(r.travelMeters,{walk:960,bike:0,car:0,bus:0});
  assert.equal(r.state.place,'home');assert.deepEqual(currentBicyclePosition(r.state),{node:'work'});
  assert.equal(r.state.timeline.minute,60);
 });
@@ -146,6 +146,6 @@ test('mixed-mode automatic advance reports actual distance for both modes',()=>{
  const s=run(owned({week:weekOf('sleep')}),{type:'mobility.configure',preference:'walk'}).state,a=move(s,'gym','bike');
  const r=run(a,{type:'routine.advance',minutes:20});
  assert.equal(r.elapsed,20);assert.deepEqual(r.activityMinutes,{travel:20});
- assert.deepEqual(r.travelMeters,{walk:1280,bike:880,car:0});
+ assert.deepEqual(r.travelMeters,{walk:1280,bike:880,car:0,bus:0});
  assert.equal(r.state.place,'home');assert.deepEqual(currentBicyclePosition(r.state),{node:'gym'});
 });

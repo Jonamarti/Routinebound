@@ -2,6 +2,7 @@
 // mutates the simulated world. Travel is still an explicit engine command.
 import {world} from '../world.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
+import {busRules} from '../domain/bus-service.mjs';
 import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
 import {dayNames} from '../domain/routines.mjs';
 import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './map-camera.mjs';
@@ -41,7 +42,7 @@ export function mountMinuteShell({doc,getState,render}){
   car.style.transform='translate(65%, -145%) scale('+1/camera.zoom+')';
  }
  for(const p of world.places){
-  const n=el('button',p.icon+' '+p.name);n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
+  const n=el('button',p.icon+' '+p.name+(busRules.stops.includes(p.id)?' · L1':''));n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
   n.onclick=()=>{$('destination').value=p.id;render();};scene.append(n);markers.set(p.id,n);
  }
  $('map-plus').onclick=()=>{camera=zoomCamera(camera,.5);updateCamera();};
@@ -75,8 +76,8 @@ export function mountMinuteShell({doc,getState,render}){
   const loc=world.places.find(p=>p.id===state.place);
   const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
   for(const p of world.places){
-   const b=markers.get(p.id);b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
-   b.setAttribute('aria-label',p.name+(p.id===loc?.id?' (ubicación actual)':' · Consultar'));
+   const b=markers.get(p.id);b.textContent=p.icon+' '+p.name+(state.mobility&&busRules.stops.includes(p.id)?' · L1':'');b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
+   b.setAttribute('aria-label',p.name+(state.mobility&&busRules.stops.includes(p.id)?' · Parada L1':'')+(p.id===loc?.id?' (ubicación actual)':' · Consultar'));
    b.setAttribute('aria-pressed',String(p.id===selected.id));
    if(p.id===loc?.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');
   }
@@ -95,18 +96,24 @@ export function mountMinuteShell({doc,getState,render}){
    car.hidden=!parkedCar||state.timeline.activity?.route?.mode==='car';
    if(parkedCar){const p=walkingCoordinates(parkedCar);car.style.left=p.x+'%';car.style.top=p.y+'%';}
    $('walk-overlay').style.display='';
+   drawLine('bus-line',busRules.stops.map(node=>walkingCoordinates({node})));
+   walker.className='walking-marker';
    const active=state.timeline.activity?.id==='travel'?state.timeline.activity:null;
    // Selecting another location previews an alternative but never changes
    // the route in progress until the explicit redirect command succeeds.
    const preview=(!active||active.destination!==selected.id)&&route?.duration?walkingRouteGeometry(route).remaining:[];
    drawLine('walk-preview',preview);
-   $('travel-quote').textContent=travelError||(!route?'Selecciona un destino viable.':route.duration?route.meters+' m · '+route.duration+' min '+(route.mode==='car'?'en coche':route.mode==='bike'?'en bicicleta':'a pie')+' · '+arrivalLabel(state.timeline.minute,route.duration):'Ya estás en este lugar.');
+   $('travel-quote').textContent=travelError||(!route?'Selecciona un destino viable.':route.duration?route.meters+' m · '+route.duration+' min '+(route.mode==='car'?'en coche':route.mode==='bike'?'en bicicleta':route.mode==='bus'?'en autobús y a pie':'a pie')+' · '+arrivalLabel(route.mode==='bus'?route.startMinute:state.timeline.minute,route.duration):'Ya estás en este lugar.');
    if(active){
     const elapsed=state.timeline.minute-active.start,p=walkingProgress(active.route,elapsed),geometry=walkingRouteGeometry(active.route,elapsed);
     drawLine('walk-done',geometry.traversed);drawLine('walk-ahead',geometry.remaining);
     $('location').append(el('p',p.travelledMeters+' m recorridos · '+p.remainingMeters+' m restantes · '+arrivalLabel(state.timeline.minute,active.end-state.timeline.minute)));
+    if(active.route.mode==='bus'){
+     if(active.transitFarePaid&&['ride','dwell'].includes(p.phase))walker.className+=' transit-marker';
+     $('location').append(el('p',p.phase==='wait'?'Esperando en la parada L1.':p.phase==='ride'?(active.transitFarePaid?'En el autobús L1. Solo puedes bajar en una parada.':'Autobús en la parada L1. Listo para subir.'):p.phase==='dwell'?'Autobús detenido en una parada. Puedes bajar aquí.':'Caminando entre el destino y la parada.'));
+    }
    }else{drawLine('walk-done',[]);drawLine('walk-ahead',[]);}
-  }else{walker.hidden=true;bicycle.hidden=true;car.hidden=true;$('walk-overlay').style.display='none';drawLine('walk-done',[]);drawLine('walk-ahead',[]);drawLine('walk-preview',[]);$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
+  }else{walker.hidden=true;bicycle.hidden=true;car.hidden=true;$('walk-overlay').style.display='none';drawLine('walk-done',[]);drawLine('walk-ahead',[]);drawLine('walk-preview',[]);drawLine('bus-line',[]);$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
   updateCamera();
  }
  function reset(){contact=null;renderContact();camera=initialCamera();showView('world');}
