@@ -29,12 +29,14 @@ export function planFoodProvision(s,catalog,durations){
  const needs=readMinuteNeeds(s.needs);
  const obligation=nextObligation(s,catalog);
  const vehicles=transportResources(s),available=obligation.minute-now;
- const trip=(from,to,resources=vehicles,maxMinutes=available)=>automaticTravelLeg(s,to,{from,...resources,maxMinutes,legacyDuration:durations.travel});
- // Future reserves use both parked vehicle positions and the remaining fuel.
- const fits=(duration,place,resources=vehicles)=>{
+ const trip=(from,to,resources=vehicles,maxMinutes=available,departureMinute=now)=>automaticTravelLeg(s,to,{from,...resources,maxMinutes,departureMinute,legacyDuration:durations.travel});
+ // Future reserves use the actual onward departure time, parked vehicles,
+ // remaining fuel, and cash after the proposed purchases and fares.
+ const fits=(duration,place,resources=vehicles,costCents='0')=>{
   const left=available-duration;
   if(left<0)return false;
-  return !obligation.place||trip(place,obligation.place,resources,left).duration<=left;
+  const future=resources.cashCents===undefined?resources:{...resources,cashCents:(BigInt(resources.cashCents)-BigInt(costCents)).toString()};
+  return !obligation.place||trip(place,obligation.place,future,left,now+duration).duration<=left;
  };
  if(needs.hydration<30)return (!s.mobility||fits(durations.water,s.place))?{id:'water',duration:durations.water,planned,reason:'urgent_care'}:null;
  const owned=product=>foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product);
@@ -53,20 +55,20 @@ export function planFoodProvision(s,catalog,durations){
  if(!target)return null;
  const choose=(id,params,place,reason)=>{
   const duration=foodDuration(id,params);
-  if(!fits(duration,place))return null;
-  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);quoteMinuteFoodCompletion(d,id,params,now,s.place,s.moneyCents);}
+  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);const q=quoteMinuteFoodCompletion(d,id,params,now,s.place,s.moneyCents);if(!fits(duration,place,vehicles,q.costCents))return null;}
   catch(e){if(isFoodBlock(e.code))return null;throw e;}
   return {id,duration,planned,reason,...params};
  };
  const travel=(destination,leg=trip(s.place,destination))=>leg.duration>0&&fits(leg.duration,destination,resourcesAfterLeg(leg))?
-  {id:'travel',duration:leg.duration,planned,reason:'food_provision',destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:{})}:null;
+  {id:'travel',duration:leg.duration,planned,reason:'food_provision',destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:leg.mode==='bus'?{fareCents:leg.fareCents,boardMinute:leg.boardMinute,arrivalMinute:leg.arrivalMinute}:{})}:null;
  if(s.place==='home'&&bag>0)return choose('domestic.store',{},'home','food_provision');
  const q=missing(target);
  if(q.rice+q.vegetables>0){
   if(s.place==='work')return choose('domestic.buy',{quantities:q},'work','food_provision');
   // Do not depart for an errand if there is not even time to shop before work/sleep.
   const leg=trip(s.place,'work');
-  return fits(leg.duration+foodDuration('domestic.buy',{quantities:q}),'work',resourcesAfterLeg(leg))?travel('work',leg):null;
+  const purchaseCost=ingredients.reduce((a,k)=>a+BigInt(q[k])*BigInt(foodRules.prices[k]),0n).toString();
+  return fits(leg.duration+foodDuration('domestic.buy',{quantities:q}),'work',resourcesAfterLeg(leg),purchaseCost)?travel('work',leg):null;
  }
  if(s.place!=='home'){
   const cook=foodDuration('domestic.cook',{quantity:target});

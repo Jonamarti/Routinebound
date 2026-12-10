@@ -19,6 +19,7 @@ import {validTransportPreference} from '../domain/transport-policy.mjs';
 import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mjs';
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
+import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -59,7 +60,7 @@ export function validateMinuteGame(s){
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
  check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
- if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
+ if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);validateBusPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
  check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
   (s.event===null||(s.modules.events&&s.seen.includes(s.event))),'MINUTE_EVENTS');
@@ -87,6 +88,11 @@ export function validateMinuteGame(s){
   check(!minuteActivities[a.id].place||minuteActivities[a.id].place===s.place,'WRONG_LOCATION');
   check(a.id==='travel'?validPlace(a.destination)&&a.destination!==s.place:!Object.hasOwn(a,'destination'),'MINUTE_DESTINATION');
   if(s.mobility==null)check(!Object.hasOwn(a,'route')&&!Object.hasOwn(a,'transitFarePaid'),'INVALID_WALK_ROUTE');
+  if(Object.hasOwn(a,'automaticTransit')){
+   check(a.id==='travel'&&a.route?.mode==='bus'&&a.automaticTransit===true&&s.mobility?.busPolicy?.enabled,'INVALID_AUTO_TRANSIT');
+   if(!a.transitFarePaid)check(automaticFareAllowed(s,a.route),'BUS_BUDGET_LIMIT');
+   else check(BigInt(busPolicyAt(s,a.route.boardMinute).spentCents)>=BigInt(a.route.fareCents),'BUS_BUDGET_LIMIT');
+  }
   if(Object.hasOwn(a,'routineSlot'))check(discrete.has(a.id)&&Number.isSafeInteger(a.routineSlot)&&
    a.routineSlot===Math.floor(a.start/60)&&a.routineSlot!==s.servedSlot&&minutePlannedAt(s.week,a.start)===a.id&&a.end<=60*(a.routineSlot+1),'MINUTE_ROUTINE_ACTIVITY');
  }
@@ -144,7 +150,13 @@ export function executeMinuteCommand(state,command){
     }
     if(cmd.id==='travel'){
      s.timeline.activity.destination=cmd.destination;
-     if(route){s.timeline.activity.route=route;s.place=null;if(route.mode==='bus')s.timeline.activity.transitFarePaid=false;}
+     if(route){
+      s.timeline.activity.route=route;s.place=null;
+      if(route.mode==='bus'){
+       s.timeline.activity.transitFarePaid=false;
+       if(routine){check(automaticFareAllowed(s,route),'BUS_BUDGET_LIMIT');s.timeline.activity.automaticTransit=true;}
+      }
+     }
     }
     if(routine&&Object.hasOwn(cmd,'routineSlot'))s.timeline.activity.routineSlot=cmd.routineSlot;
   }
@@ -164,8 +176,12 @@ export function executeMinuteCommand(state,command){
      const offset=s.timeline.minute-active.start;
      const bus=active.route?.mode==='bus';
      if(bus&&!active.transitFarePaid&&s.timeline.minute===active.route.boardMinute){
+      if(active.automaticTransit){
+       check(automaticFareAllowed(s,active.route),'BUS_BUDGET_LIMIT');
+       s.mobility={...s.mobility,busPolicy:recordAutomaticFare(s,active.route.fareCents,s.timeline.minute)};
+      }
       const fare=settleTransitFare(s.moneyCents,active.route.line,active.route.fareCents);
-      s.moneyCents=fare.balance;receipts.push(...fare.entries);
+      s.moneyCents=fare.balance;receipts.push(...fare.entries.map(entry=>active.automaticTransit?{...entry,automatic:true,minute:s.timeline.minute}:entry));
       active.transitFarePaid=true;note(s,'Billete de autobús '+active.route.line+': '+active.route.fareCents+' céntimos.');
      }
      // Deterministic effective practice; time and pay are independent.
@@ -232,6 +248,10 @@ export function executeMinuteCommand(state,command){
    case 'mobility.enable':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.mobility==null,'MOBILITY_ALREADY_ENABLED');
     s.mobility=createWalkingState(s.place);break;
+   }
+   case 'transit.configure':{
+    check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');
+    s.mobility={...s.mobility,busPolicy:configureBusPolicy(s,command)};break;
    }
    case 'fuel.configure':{
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');

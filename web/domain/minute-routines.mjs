@@ -27,17 +27,19 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const next=s.mobility&&!protectedNow&&nextMinute<=MAX_MINUTE?minutePlannedAt(s.week,nextMinute):null;
  const obligation=next==='work'||next==='sleep'?catalog[next].place:null;
  const vehicles=transportResources(s);
- const legTo=(destination,from=s.place,resources=vehicles,maxMinutes=left,urgent=false,carDeadline=true)=>
-  automaticTravelLeg(s,destination,{from,...resources,maxMinutes,urgent,carDeadline,legacyDuration:durations.travel});
+ const legTo=(destination,from=s.place,resources=vehicles,maxMinutes=left,urgent=false,carDeadline=true,departureMinute=s.timeline.minute)=>
+  automaticTravelLeg(s,destination,{from,...resources,maxMinutes,urgent,carDeadline,departureMinute,legacyDuration:durations.travel});
  const departure=obligation?legTo(obligation):null;
- const spare=left-(departure?.duration??0);
- const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:{})});
+ // A bus has a fixed boarding time: waiting at home cannot shift its
+ // departure. Reserve the actual last minute to start walking to the stop.
+ const spare=departure?.mode==='bus'?Math.min(left,Math.max(0,departure.boardMinute-departure.accessMinutes-s.timeline.minute)):left-(departure?.duration??0);
+ const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:leg.mode==='bus'?{fareCents:leg.fareCents,boardMinute:leg.boardMinute,arrivalMinute:leg.arrivalMinute}:{})});
  const idle=reason=>select('rest',spare,reason);
  const travel=(destination,reason='required_place',minimumAction=1)=>{
   const leg=legTo(destination,s.place,vehicles,protectedNow?0:left,protectedNow,protectedNow||destination===obligation);
   if(obligation&&destination!==obligation){
    const remaining=left-leg.duration-minimumAction;
-   if(remaining<0||legTo(obligation,destination,resourcesAfterLeg(leg),remaining).duration>remaining)return idle('reserved_departure');
+   if(remaining<0||legTo(obligation,destination,resourcesAfterLeg(leg),remaining,false,true,s.timeline.minute+leg.duration+minimumAction).duration>remaining)return idle('reserved_departure');
   }
   return decision(leg,reason);
  };
@@ -47,7 +49,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
   const place=catalog[planned].place;
   return s.place!==place?travel(place):select(planned,left,'scheduled');
  }
- if(departure?.duration>0&&spare<=0)return decision(departure,'upcoming_obligation');
+ if(departure?.duration>0&&(spare<=0||departure.duration>left))return decision(departure,'upcoming_obligation');
  // A discrete scheduled action is attempted once per hour slot, provided
  // its whole duration fits. A failed or unfinished action is not marked done.
  if(discrete.has(planned)&&!served){

@@ -722,3 +722,48 @@ test('no service and unaffordable tickets are shown without starting a trip or c
   assert.equal(y.state().timeline.minute,360);assert.equal(y.state().moneyCents,'149');
  }finally{y.dispose();}
 });
+
+test('automatic bus allowance is opt-in and catches the actual departure before work',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week[1][7]='work';
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,minute:397,week})});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('auto-bus-mode').value,'manual');assert.equal(x.get('auto-bus-budget').value,'12,00');
+  x.get('auto-bus-mode').value='auto';x.get('auto-bus-budget').value='1,50';x.click('auto-bus-save');
+  assert.equal(x.state().mobility.busPolicy.enabled,true);
+  assert.equal(x.state().mobility.busPolicy.budgetCents,'150');
+  assert.equal(x.state().timeline.minute,397);assert.equal(x.state().moneyCents,'45000');
+  assert.match(x.get('auto-bus-info').textContent,/Autobús automático permitido/);
+  x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,402);assert.equal(x.state().timeline.activity.route.mode,'bus');
+  assert.equal(x.state().timeline.activity.automaticTransit,true);
+  assert.equal(x.state().timeline.activity.transitFarePaid,true);
+  assert.equal(x.state().moneyCents,'44850');assert.equal(x.get('auto-bus-save').disabled,true);
+  assert.match(x.get('summary').textContent,/Billetes automáticos: 1,50 €/);
+  assert.match(x.get('auto-bus-info').textContent,/Gastado esta semana: 1,50 € de 1,50 €/);
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.equal(y.get('auto-bus-mode').value,'auto');assert.equal(y.get('auto-bus-budget').value,'1,50');
+  assert.equal(y.state().timeline.activity.transitFarePaid,true);
+  y.click('finish');y.drain();
+  assert.equal(y.state().timeline.minute,403);assert.equal(y.state().place,'work');assert.equal(y.state().moneyCents,'44850');
+  assert.equal(y.state().mobility.busPolicy.spentCents,'150');
+  assert.match(y.get('summary').textContent,/Billetes: 0,00 €/);
+  y.get('auto-bus-budget').value='-1';y.click('auto-bus-save');
+  assert.equal(y.state().mobility.busPolicy.budgetCents,'150');
+  y.get('auto-transport').value='walk';y.get('auto-transport').onchange();
+  assert.match(y.get('auto-bus-info').textContent,/siempre a pie suspende/);
+ }finally{y.dispose();}
+});
+test('new and reset games do not authorize automatic fares or affect manual bus access',()=>{
+ const x=session();
+ try{
+  assert.equal(x.get('auto-bus-mode').value,'manual');assert.equal(x.get('auto-bus-save').disabled,false);
+  assert.equal(x.get('travel-mode').children.find(o=>o.value==='bus').disabled,false);
+  x.get('auto-bus-mode').value='auto';x.click('auto-bus-save');assert.equal(x.state().mobility.busPolicy.enabled,true);
+  x.click('tab-settings');x.click('reset');
+  assert.equal(x.state().mobility.busPolicy,undefined);
+  assert.equal(x.get('auto-bus-mode').value,'manual');assert.equal(x.get('auto-bus-budget').value,'12,00');
+ }finally{x.dispose();}
+});
