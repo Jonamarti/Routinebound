@@ -2,6 +2,7 @@
 // fabricated encounters. Four existing edges; other bonds appear on actual contact.
 import {npcIdentity,isStranger,playerKnowledge} from '../domain/npc-identities.mjs';
 import {activePopulationIds} from './minute-population.mjs';
+import {npcSocialHistories,npcPairKey} from '../domain/npc-social-state.mjs';
 import {relationshipKey,createRelationshipStore,validateRelationshipStore,recordRelationshipContact,relationshipView} from '../domain/relationships.mjs';
 const definitions=Object.freeze([
  Object.freeze({from:'p',to:'m',kind:'family',response:'steady',closeness:7800,trust:8200}),
@@ -11,10 +12,11 @@ const definitions=Object.freeze([
 ]);
 // First real NPC-to-NPC contact creates a sparse acquaintance pair, not
 // a pre-existing friendship or an inferred family relationship.
-const npcDefinitions=Object.freeze([
- Object.freeze({from:'m',to:'f',kind:'acquaintance',response:'steady',closeness:500,trust:0}),
- Object.freeze({from:'f',to:'m',kind:'acquaintance',response:'reserved',closeness:500,trust:0})
-]);
+const responseFor=id=>npcIdentity(id)?.response??(id==='m'?'steady':'reserved');
+function npcDefinitions([a,b]){
+ return [{from:a,to:b,kind:'acquaintance',response:responseFor(a),closeness:500,trust:0},
+  {from:b,to:a,kind:'acquaintance',response:responseFor(b),closeness:500,trust:0}];
+}
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 export const createWorldRelationships=minute=>createRelationshipStore(minute,definitions);
 function strangerDefinitions(id){
@@ -26,9 +28,9 @@ export function validateWorldRelationships(state){
  const store=state.relationships;
  check(state.population&&store,'INVALID_RELATIONSHIP_STORE');
  validateRelationshipStore(store,state.timeline.minute,new Set(['p',...activePopulationIds(state.population)]));
- const npcHistory=state.npcSocial?.history;
+ const npcHistories=npcSocialHistories(state.npcSocial),npcHistory=new Map(npcHistories.map(h=>[npcPairKey(...h.participants),h]));
  const newContacts=activePopulationIds(state.population).filter(id=>isStranger(id)&&state.encounters?.history[id]);
- const expected=[...definitions,...(npcHistory?npcDefinitions:[]),...newContacts.flatMap(strangerDefinitions)];
+ const expected=[...definitions,...npcHistories.flatMap(h=>npcDefinitions(h.participants)),...newContacts.flatMap(strangerDefinitions)];
  check(Object.keys(store.edges).length===expected.length,'INVALID_RELATIONSHIP_STORE');
  for(const d of expected){
   const edge=store.edges[relationshipKey(d.from,d.to)];
@@ -37,7 +39,7 @@ export function validateWorldRelationships(state){
   check(reverse&&edge.anchorMinute===reverse.anchorMinute&&edge.contactDay===reverse.contactDay&&
    edge.creditedMinutes===reverse.creditedMinutes,'INVALID_RELATIONSHIP_RECIPROCITY');
   const npcPair=d.from!=='p'&&d.to!=='p';
-  const npcId=d.from==='p'?d.to:d.from,history=npcPair?npcHistory:state.encounters?.history[npcId];
+  const npcId=d.from==='p'?d.to:d.from,history=npcPair?npcHistory.get(npcPairKey(d.from,d.to)):state.encounters?.history[npcId];
   if(npcPair){
    check(history&&edge.contactDay!==null&&edge.anchorMinute===history.lastMinute&&
     edge.anchorMinute>history.firstMinute&&[5,10].includes(edge.creditedMinutes)&&edge.creditedMinutes<=history.minutes,
@@ -61,7 +63,7 @@ export function applyNpcContact(store,active){
  const first=!Object.hasOwn(store.edges,relationshipKey(from,to));
  // Seed at the first encounter boundary, then immediately credit its real
  // minutes. No uncredited/fictitious historical edges are persisted.
- const seeded=first?{...store,edges:{...store.edges,...createRelationshipStore(active.start,npcDefinitions).edges}}:store;
+ const seeded=first?{...store,edges:{...store.edges,...createRelationshipStore(active.start,npcDefinitions(active.participants)).edges}}:store;
  return recordRelationshipContact(seeded,from,to,active.start,active.end);
 }
 // Only Alex's own view. Never expose the reverse edge, hidden NPC
