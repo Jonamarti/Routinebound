@@ -24,7 +24,7 @@ import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNp
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
-import {attachSecondary,validateSecondary,minuteAttention} from '../domain/secondary-actions.mjs';
+import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -107,6 +107,7 @@ function validateMinuteActor(s){
 }
 export function validateMinuteGame(s){
  validateMinuteActor(s);
+ if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
  if(Object.hasOwn(s,'population')){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
@@ -117,12 +118,12 @@ export function validateMinuteGame(s){
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
 // The returned state and ledger are atomic: any failure rejects the entire
 // command, including elapsed minutes, income and one-time effects.
-function executeMinuteActor(state,command){
+function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true){
  try{
   validateMinuteActor(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
-  const secondaryMinutes={};let secondaryPractice=0;
+  const secondaryMinutes={};let secondaryPractice=0,automaticWaterMinutes=0;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
   function begin(cmd,routine=false){
     check(!s.event,'EVENT_PENDING');
@@ -189,7 +190,11 @@ function executeMinuteActor(state,command){
   }
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
-     const active=s.timeline.activity,a=actionFor(s,active.id);
+     const primary=s.timeline.activity,a=actionFor(s,primary.id);
+     // An automatic drink is selected for this minute only. The temporary
+     // descriptor is not persisted or counted if the primary cannot advance.
+     const autoDrink=automaticHydration&&shouldDrinkDuringActivity(s);
+     const active=autoDrink?attachSecondary(s,'water',1):primary;
      if(s.timeline.minute+1===active.end&&!canAfford(s.moneyCents,a.costCents??'0'))return 'INSUFFICIENT_FUNDS';
      const offset=s.timeline.minute-active.start;
      const bus=active.route?.mode==='bus';
@@ -220,6 +225,7 @@ function executeMinuteActor(state,command){
      s.needs=advanceMinuteNeeds(s.needs,r.slice,a,secondaryDone&&secondary.id==='water'?{id:'water',activity:activities.water}:null);
      if(secondary){
       secondaryMinutes[secondary.id]=(secondaryMinutes[secondary.id]??0)+1;
+      if(autoDrink)automaticWaterMinutes++;
       if(attention.social)secondaryPractice++;
       if(secondaryDone&&r.timeline.activity)delete r.timeline.activity.secondary;
      }
@@ -373,7 +379,7 @@ function executeMinuteActor(state,command){
   check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
   check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
   check(Object.values(secondaryMinutes).reduce((a,b)=>a+b,0)<=elapsed&&practice+secondaryPractice<=elapsed,'ATTENTION_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{})};
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{}),...(automaticWaterMinutes?{automaticWaterMinutes}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -388,6 +394,11 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 function executeMinuteWorld(state,command){
  try{
   validateMinuteGame(state);
+  if(command?.type==='hydration.configure'){
+   check(!state.event,'EVENT_PENDING');check(typeof command.enabled==='boolean','INVALID_HYDRATION_POLICY');
+   const next={...structuredClone(state),automaticHydration:command.enabled};
+   validateMinuteGame(next);return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
+  }
   if(command?.type==='population.enable'){
    check(state.mobility!=null,'MOBILITY_DISABLED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
@@ -444,7 +455,7 @@ function executeMinuteWorld(state,command){
   const {population,encounters,relationships,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
-  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,executeMinuteActor);
+  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd)=>executeMinuteActor(npc,cmd,state.automaticHydration===true));
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{})};
   let encounterCompleted=null;
   if(encounters){
@@ -484,12 +495,14 @@ function mergeAdvance(total,r){
   p.receipts.push(...part.receipts);p.decisions.push(...part.decisions);
   for(const [activity,n] of Object.entries(part.activityMinutes))p.activityMinutes[activity]=(p.activityMinutes[activity]??0)+n;
  }
+ if(r.automaticWaterMinutes)total.automaticWaterMinutes=(total.automaticWaterMinutes??0)+r.automaticWaterMinutes;
  if(r.secondaryMinutes){
   total.secondaryMinutes??={};total.secondaryPractice=(total.secondaryPractice??0)+r.secondaryPractice;
   for(const [id,n] of Object.entries(r.secondaryMinutes))total.secondaryMinutes[id]=(total.secondaryMinutes[id]??0)+n;
  }
  for(const [id,part] of Object.entries(r.npcReports??{}))if(part.secondaryMinutes){
-  const p=total.npcReports[id];p.secondaryMinutes??={};p.secondaryPractice=(p.secondaryPractice??0)+part.secondaryPractice;
+  const p=total.npcReports[id];if(part.automaticWaterMinutes)p.automaticWaterMinutes=(p.automaticWaterMinutes??0)+part.automaticWaterMinutes;
+  p.secondaryMinutes??={};p.secondaryPractice=(p.secondaryPractice??0)+part.secondaryPractice;
   for(const [activity,n] of Object.entries(part.secondaryMinutes))p.secondaryMinutes[activity]=(p.secondaryMinutes[activity]??0)+n;
  }
  if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
