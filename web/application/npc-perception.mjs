@@ -2,7 +2,8 @@
 // A place node is not a warrant to see into another private dwelling.
 import {world} from '../world.mjs';
 import {currentWalkingPosition,walkingGraph} from '../domain/walking.mjs';
-import {populationIds,npcActor} from './minute-population.mjs';
+import {activePopulationIds,npcActor} from './minute-population.mjs';
+import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 export const npcPerceptionMeters=80;
 function pedestrian(actor){
  const active=actor.timeline.activity;
@@ -20,16 +21,15 @@ export function localNpcContacts(state){
  if(!state.population||!state.mobility)return [];
  const player=world.npcs.find(n=>n.id==='p'),origin=currentWalkingPosition(state);
  const result=[];
- for(const id of populationIds){
-  const n=world.npcs.find(n=>n.id===id),actor=npcActor(state,id),position=currentWalkingPosition(actor);
-  const known=player.parents.includes(id)||player.friends.includes(id);
+ for(const id of activePopulationIds(state.population)){
+  const n=npcIdentity(id),actor=npcActor(state,id),position=currentWalkingPosition(actor);
   // Public locations are coarse shared spaces in this prototype; home
   // is a building containing distinct private apartments.
   const inside=state.place!==null&&actor.place===state.place&&
    (state.place!=='home'||player.home===n.home);
   const street=state.place===null&&actor.place===null&&pedestrian(state)&&pedestrian(actor)&&
    streetDistance(origin,position)<=npcPerceptionMeters;
-  if(inside||street)result.push({id,name:known?n.name:'Persona desconocida',position,context:street?'street':'place'});
+  if(inside||street)result.push({id,name:perceivedNpcName(state,id),position,context:street?'street':'place'});
  }
  return result;
 }
