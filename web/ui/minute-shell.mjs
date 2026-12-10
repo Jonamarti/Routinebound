@@ -3,6 +3,7 @@
 import {world} from '../world.mjs';
 import {localNpcContacts} from '../application/npc-perception.mjs';
 import {playerRelationship} from '../application/world-relationships.mjs';
+import {npcSocialSessions} from '../domain/npc-social-state.mjs';
 import {playerKnowledge,strangerIds,isStranger} from '../domain/npc-identities.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
 import {busRules} from '../domain/bus-service.mjs';
@@ -127,8 +128,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
    b.id='m-nearby-'+n.id;b.onclick=()=>{contact=n.id;showView('contacts');renderContact();$('contact-back').focus();};
    row.append(b);return row;
   }):[el('p',state.population?'No ves a nadie cerca.':'Población autónoma aún no activada.')]));
-  const npcMeeting=state.npcSocial?.active;
-  if(npcMeeting&&npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
+  for(const npcMeeting of npcSocialSessions(state.npcSocial))if(npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
    $('nearby-npcs').append(el('p',npcMeeting.participants.map(id=>nearby.find(n=>n.id===id).name).join(' y ')+' están conversando.'));
   }
   for(const n of nearby)ensureNpcMarker(n.id);
