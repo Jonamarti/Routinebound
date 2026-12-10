@@ -767,3 +767,59 @@ test('new and reset games do not authorize automatic fares or affect manual bus 
   assert.equal(x.get('auto-bus-mode').value,'manual');assert.equal(x.get('auto-bus-budget').value,'12,00');
  }finally{x.dispose();}
 });
+
+test('optional autonomous population activates without advancing time and never reveals Sara in her separate home',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true})});
+ try{
+  x.click('tab-settings');
+  assert.match(x.get('population-status').textContent,/aún no tienen rutinas/);
+  assert.equal(x.get('population-enable').disabled,false);
+  x.click('population-enable');
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().moneyCents,'45000');
+  assert.equal(x.get('population-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/2 personajes/);
+  assert.match(x.get('nearby-npcs').textContent,/Elena/);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Sara/);
+  x.click('tab-contacts');x.click('contact-f');
+  assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
+  x.click('contact-back');x.click('contact-m');
+  assert.match(x.get('contact-info').textContent,/Está cerca de ti/);
+  const before=x.state();x.click('tab-world');x.click('place-school');x.click('map-plus');x.click('map-right');
+  assert.deepEqual(x.state(),before);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Sara/);
+ }finally{x.dispose();}
+});
+test('local NPC marker follows physical walking position and survives reload without camera-dependent simulation',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true,minute:480})});
+ x.click('place-work');x.click('travel');x.click('plus5');x.drain();
+ const before=x.state();
+ try{
+  assert.equal(before.timeline.minute,485);assert.equal(before.population.actors.m.place,null);
+  assert.match(x.get('nearby-npcs').textContent,/Elena.*En la calle/);
+  assert.equal(x.get('npc-m').hidden,false);assert.equal(x.get('npc-f').hidden,true);
+  assert.equal(x.get('npc-m').style.left,x.get('walker').style.left);
+  x.click('map-plus');x.click('map-right');assert.deepEqual(x.state(),before);
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.equal(y.get('npc-m').hidden,false);
+  y.click('finish');y.drain();
+  assert.equal(y.state().timeline.minute,492);assert.equal(y.state().place,'work');
+  assert.match(y.get('nearby-npcs').textContent,/Elena.*En este lugar/);
+  assert.equal(y.get('npc-m').hidden,true);
+  y.click('tab-contacts');y.click('contact-m');assert.match(y.get('contact-info').textContent,/Está cerca de ti/);
+ }finally{y.dispose();}
+});
+test('reset and old saves keep autonomous population opt-in and do not recreate actors on reload',()=>{
+ const x=session();
+ try{
+  assert.equal(x.state().population,undefined);
+  x.click('tab-settings');x.click('population-enable');
+  x.click('plus5');x.drain();const saved=x.state();
+  assert.equal(saved.timeline.minute,5);
+  x.dispose();
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),saved);y.click('tab-settings');y.click('reset');assert.equal(y.state().population,undefined);assert.equal(y.state().timeline.minute,0);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});

@@ -1,0 +1,96 @@
+// #38 A: two persistent actors, using the same actor engine as Alex.
+// The world clock is authoritative. A record stores an activity and actor
+// components, never a second current timestamp. Rendering does not advance it.
+import {world} from '../world.mjs';
+import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
+export const populationIds=Object.freeze(['m','f']);
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+const elenaWork=['sleep','sleep','sleep','sleep','sleep','sleep','hygiene','eat','travel','work','work','work','work','work','work','work','work','travel','eat','rest','social','travel','eat','sleep'];
+const elenaFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','travel','eat','rest','rest','rest','travel','social','travel','eat','rest','sleep'];
+const saraStudy=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','study','study','study','study','travel','eat','rest','travel','train','travel','social','travel','eat','sleep'];
+const saraFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','train','travel','eat','rest','travel','social','social','travel','rest','rest','eat','rest','sleep'];
+export function npcWeek(id){
+ check(populationIds.includes(id),'UNKNOWN_NPC');
+ return Array.from({length:7},(_,d)=>[...(id==='m'?(d<5?elenaWork:elenaFree):(d<5?saraStudy:saraFree))]);
+}
+function pack(actor){const {timeline,...state}=actor;return {...state,activity:timeline.activity};}
+export function unpackNpc(record,minute){
+ const {activity,...state}=record;
+ return {...state,timeline:{minute,activity}};
+}
+export function createPopulation(minute,createActor){
+ check(validMinute(minute),'INVALID_MINUTE');
+ const actors={};
+ for(const id of populationIds){
+  const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
+  // Individual provisional savings, not transfers out of Alex's wallet.
+  // Housing in this cut represents each person's living-cost contribution.
+  if(id==='f')actor.moneyCents='60000';
+  actors[id]=pack(actor);
+ }
+ return {version:1,actors};
+}
+export function validatePopulation(population,minute,validateActor){
+ check(population&&population.version===1&&Object.keys(population).length===2&&population.actors&&
+  Object.keys(population.actors).length===populationIds.length&&populationIds.every(id=>Object.hasOwn(population.actors,id)),'INVALID_POPULATION');
+ for(const id of populationIds){
+  const record=population.actors[id];
+  check(world.npcs.some(n=>n.id===id)&&record&&Object.hasOwn(record,'activity')&&
+   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population'),'INVALID_NPC_RECORD');
+  const actor=unpackNpc(record,minute);
+  validateActor(actor);
+  check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&
+   actor.mobility&&Object.keys(actor.mobility).length===2&&
+   (!actor.timeline.activity?.route||actor.timeline.activity.route.mode==='walk'),'INVALID_NPC_PROFILE');
+ }
+ return true;
+}
+export function npcActor(state,id){
+ const record=state.population?.actors[id];
+ return record?unpackNpc(record,state.timeline.minute):null;
+}
+function mergeReport(report,r){
+ report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
+ report.receipts.push(...r.receipts);report.decisions.push(...r.decisions);
+ for(const [id,n] of Object.entries(r.activityMinutes))report.activityMinutes[id]=(report.activityMinutes[id]??0)+n;
+ report.walkedMeters+=r.travelMeters.walk;
+}
+export function advancePopulation(population,from,elapsed,executeActor){
+ check(validMinute(from)&&Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=MINUTES_PER_WEEK&&validMinute(from+elapsed),'INVALID_POPULATION_WINDOW');
+ if(!elapsed)return {population,reports:{}};
+ const end=from+elapsed,actors={},reports={};
+ // No interactions yet: independent actors commute over the same interval.
+ // Process in stable identity order; activity decisions occur at engine
+ // boundaries, not at every rendered frame. Actor physiology is minute-exact.
+ for(const id of populationIds){
+  let actor=unpackNpc(population.actors[id],from);
+  const initialMoney=actor.moneyCents;
+  const report={elapsed:0,paid:0,practice:0,walkedMeters:0,receipts:[],decisions:[],activityMinutes:{}};
+  const execute=command=>{
+   const r=executeActor(actor,command);
+   check(r.ok,'NPC_ADVANCE_FAILED:'+id+':'+r.code);
+   actor=r.state;mergeReport(report,r);return r;
+  };
+  while(actor.timeline.minute<end){
+   const r=execute({type:'routine.advance',minutes:end-actor.timeline.minute});
+   if(actor.timeline.minute===end)break;
+   // An actor can run out of money between starting and completing a meal.
+   // Preserve elapsed time; cancel that blocked action, then replan.
+   if(r.code==='INSUFFICIENT_FUNDS'&&actor.timeline.activity){
+    execute({type:'activity.cancel'});continue;
+   }
+   // At the finite save horizon, the next whole scheduled activity may
+   // not fit. Rest only for the remaining representable minutes.
+   if(r.code==='CLOCK_HORIZON'&&!actor.timeline.activity){
+    execute({type:'activity.start',id:'rest',duration:end-actor.timeline.minute});
+    execute({type:'advance',minutes:end-actor.timeline.minute});break;
+   }
+   check(false,'NPC_ADVANCE_FAILED:'+id+':'+r.code);
+  }
+  check(actor.timeline.minute===end&&report.elapsed===elapsed&&
+   Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'NPC_TIME_CONSERVATION');
+  check(report.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n)===BigInt(actor.moneyCents)-BigInt(initialMoney),'NPC_MONEY_CONSERVATION');
+  actors[id]=pack(actor);reports[id]=report;
+ }
+ return {population:{version:1,actors},reports};
+}
