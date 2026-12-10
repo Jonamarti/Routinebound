@@ -91,17 +91,36 @@ test('public co-location can trigger Sara independently of the family contact; s
  assert.equal(second.state.timeline.minute,1275);assert.equal(pending(second.state).npcId,'m');
 });
 test('no initiative while player is occupied, protected by schedule, in transit, or NPC is remote',()=>{
+ const remote=game({minute:1140,place:'park',week:weekOf('rest')});
+ // Keep both actors at their private homes throughout this absence fixture.
+ // Sara's normal 19:00 travel slot would actually bring her to the park.
+ for(const id of ['m','f'])remote.population.actors[id].week=weekOf('rest');
  const cases=[
   game({minute:0,week:weekOf('sleep')}),
   game({minute:540,place:'work',week:weekOf('work')}),
   game({minute:1140,place:'school',week:weekOf('study')}),
-  game({minute:1140,place:'park',week:weekOf('rest')})
+  remote
  ];
  for(const s of cases){const r=auto(configure(s),15);assert.equal(r.elapsed,15);assert.equal(pending(r.state),null);}
  const s=configure(game());
  const travelling=run(s,{type:'activity.start',id:'travel',destination:'gym'}).state;
  const r=advance(travelling,15);
  assert.equal(r.elapsed,15);assert.equal(pending(r.state),null);
+});
+test('an NPC who starts remote can propose only after a real journey to the shared place',()=>{
+ const s=configure(game({minute:1140,place:'park',week:weekOf('rest')}));
+ assert.equal(npcActor(s,'f').place,'home');
+ const before=auto(s,10);
+ assert.equal(before.elapsed,10);assert.equal(pending(before.state),null);
+ assert.equal(npcActor(before.state,'f').place,null);
+ assert.equal(before.npcReports.f.walkedMeters,800);
+ const arrived=auto(loadMinuteGame(JSON.stringify(before.state)),5);
+ assert.equal(arrived.state.timeline.minute,1155);
+ assert.equal(npcActor(arrived.state,'f').place,'park');
+ assert.equal(arrived.npcReports.f.walkedMeters,80);
+ assert.equal(arrived.code,'INVITATION_PENDING');
+ assert.deepEqual(pending(arrived.state),{npcId:'f',minute:1155,duration:10,place:'park'});
+ assert.deepEqual(arrived.state.relationships,s.relationships);
 });
 test('initiative respects urgent needs, recent contact, lower reverse closeness and actual margin',()=>{
  const s=game({minute:1140}),manual=run(s,{type:'encounter.start',npcId:'m',duration:5}).state;
