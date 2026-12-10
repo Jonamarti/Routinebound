@@ -36,7 +36,7 @@ export function validatePopulation(population,minute,validateActor){
  for(const id of populationIds){
   const record=population.actors[id];
   check(world.npcs.some(n=>n.id===id)&&record&&Object.hasOwn(record,'activity')&&
-   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative'),'INVALID_NPC_RECORD');
+   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
   validateActor(actor);
   check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&
@@ -58,6 +58,7 @@ function mergeReport(report,r){
  report.receipts.push(...r.receipts);report.decisions.push(...r.decisions);
  for(const [id,n] of Object.entries(r.activityMinutes))report.activityMinutes[id]=(report.activityMinutes[id]??0)+n;
  report.walkedMeters+=r.travelMeters.walk;
+ if(r.automaticWaterMinutes)report.automaticWaterMinutes=(report.automaticWaterMinutes??0)+r.automaticWaterMinutes;
  if(r.secondaryMinutes){report.secondaryMinutes??={};report.secondaryPractice=(report.secondaryPractice??0)+r.secondaryPractice;
   for(const [id,n] of Object.entries(r.secondaryMinutes))report.secondaryMinutes[id]=(report.secondaryMinutes[id]??0)+n;}
 }
@@ -95,6 +96,7 @@ export function advancePopulation(population,from,elapsed,executeActor){
   }
   check(actor.timeline.minute===end&&report.elapsed===elapsed&&
    Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'NPC_TIME_CONSERVATION');
+  check((report.automaticWaterMinutes??0)<=(report.secondaryMinutes?.water??0),'NPC_HYDRATION_CONSERVATION');
   check(Object.values(report.secondaryMinutes??{}).reduce((a,b)=>a+b,0)<=elapsed&&report.practice+(report.secondaryPractice??0)<=elapsed,'NPC_ATTENTION_CONSERVATION');
   check(report.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n)===BigInt(actor.moneyCents)-BigInt(initialMoney),'NPC_MONEY_CONSERVATION');
   actors[id]=pack(actor);reports[id]=report;
