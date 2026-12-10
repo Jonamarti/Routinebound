@@ -823,3 +823,63 @@ test('reset and old saves keep autonomous population opt-in and do not recreate 
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+test('local contact opens a shared conversation and records actual time in contact history',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140,week})});
+ try{
+  x.click('nearby-m');
+  assert.equal(x.get('view-contacts').hidden,false);
+  assert.match(x.get('contact-info').textContent,/Elena/);
+  assert.match(x.get('talk-status').textContent,/Disponible hasta 15 min/);
+  assert.equal(x.get('talk-start').disabled,false);
+  x.get('talk-duration').value='10';x.get('talk-duration').onchange();
+  x.click('talk-start');
+  assert.equal(x.state().timeline.minute,1140);assert.equal(x.state().moneyCents,'45000');
+  assert.equal(x.state().timeline.activity.id,'conversation');
+  assert.equal(x.state().population.actors.m.activity.id,'conversation');
+  assert.match(x.get('active').textContent,/Conversar con Elena/);
+  assert.equal(x.get('talk-start').disabled,true);
+  x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,1145);
+  assert.equal(x.state().encounters.active.end,1150);
+  assert.deepEqual(x.state().encounters.history,{});
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,1150);
+  assert.equal(x.state().timeline.activity,null);assert.equal(x.state().population.actors.m.activity,null);
+  assert.equal(x.state().moneyCents,'45000');
+  assert.match(x.get('contact-info').textContent,/Última conversación: día 1 · 19:10/);
+  assert.match(x.get('contact-info').textContent,/Conversaciones: 1 · 10 min compartidos/);
+ }finally{x.dispose();}
+});
+test('remote, busy and unavailable contacts do not offer conversation or reveal their activity',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true,minute:0})});
+ try{
+  const before=x.state();x.click('tab-contacts');x.click('contact-f');
+  assert.equal(x.get('talk-start').disabled,true);
+  assert.match(x.get('talk-status').textContent,/Debéis coincidir físicamente/);
+  assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
+  x.click('talk-start');assert.deepEqual(x.state(),before);
+  x.click('contact-back');x.click('contact-m');
+  assert.equal(x.get('talk-start').disabled,true);
+  assert.match(x.get('talk-status').textContent,/Ahora no está disponible/);
+  x.click('talk-start');assert.deepEqual(x.state(),before);
+ }finally{x.dispose();}
+});
+test('reloading a shared conversation and cancelling releases both participants and preserves partial contact history',()=>{
+ const x=session({state:createMinuteGame({profile:'learning',walking:true,population:true,minute:1140})});
+ x.click('nearby-m');x.get('talk-duration').value='15';x.get('talk-duration').onchange();
+ x.click('talk-start');x.click('plus5');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.match(y.get('active').textContent,/Conversar con Elena/);
+  y.click('cancel');
+  assert.equal(y.state().timeline.minute,1145);assert.equal(y.state().timeline.activity,null);
+  assert.equal(y.state().population.actors.m.activity,null);
+  assert.deepEqual(y.state().encounters.history.m,{sessions:1,minutes:5,lastMinute:1145});
+  y.click('nearby-m');
+  assert.match(y.get('contact-info').textContent,/Conversaciones: 1 · 5 min compartidos/);
+  assert.equal(y.get('talk-start').disabled,false);
+ }finally{y.dispose();}
+});

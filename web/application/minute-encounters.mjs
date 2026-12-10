@@ -1,0 +1,101 @@
+// #38 B / #39 A: a shared, exclusive, face-to-face activity.
+// Authorization is read-only. The world transaction commits both actors.
+import {clockParts,validMinute,MAX_MINUTE} from '../domain/clock.mjs';
+import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
+import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
+import {readMinuteNeeds} from '../domain/minute-needs.mjs';
+import {localNpcContacts} from './npc-perception.mjs';
+import {populationIds,npcActor} from './minute-population.mjs';
+export const conversationDurations=Object.freeze([5,10,15]);
+export const conversationActivity=Object.freeze({label:'Conversar',place:null,energy:-2,stress:-5,skill:'social'});
+const free=id=>id==='rest'||id==='social';
+const protectedSlot=id=>['work','sleep','study','train'].includes(id);
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+const availableActor=a=>!a.timeline.activity||free(a.timeline.activity.id);
+const fresh=()=>({active:null,history:{}});
+export const encounterState=s=>s.encounters??fresh();
+
+function timeWindow(actor,catalog){
+ const minute=actor.timeline.minute,p=clockParts(minute),left=60-p.minute,nextMinute=minute+left;
+ let window=Math.min(left,MAX_MINUTE-minute,conversationDurations.at(-1));
+ // The current public encounter is stationary. Be conservative about the
+ // next scheduled duty by reserving the physical walking time.
+ if(nextMinute<=MAX_MINUTE){
+  const next=minutePlannedAt(actor.week,nextMinute);
+  const place=protectedSlot(next)?catalog[next].place:null;
+  if(place&&actor.place!==place)window=Math.min(window,left-planWalking(currentWalkingPosition(actor),place).duration);
+ }
+ return Math.max(0,window);
+}
+export function encounterAvailability(s,npcId,catalog,durations){
+ const denied=code=>({availableMinutes:0,code});
+ if(!s.population)return denied('POPULATION_DISABLED');
+ if(!populationIds.includes(npcId))return denied('UNKNOWN_NPC');
+ if(s.event)return denied('EVENT_PENDING');
+ if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
+ const local=localNpcContacts(s).find(n=>n.id===npcId);
+ if(!local)return denied('NPC_NOT_NEARBY');
+ // This cut cannot stop somebody in motion or converse from inside a vehicle.
+ if(local.context!=='place'||s.place===null)return denied('NPC_IN_TRANSIT');
+ const npc=npcActor(s,npcId);
+ if(!availableActor(s))return denied('ACTIVITY_BUSY');
+ if(!availableActor(npc))return denied('NPC_BUSY');
+ if(protectedSlot(minutePlannedAt(npc.week,s.timeline.minute)))return denied('NPC_BUSY');
+ const needs=readMinuteNeeds(npc.needs);
+ if(needs.energy<12||needs.hydration<30||needs.satiety<25||needs.hygiene<20)return denied('NPC_BUSY');
+ // An idle NPC is not necessarily free: ask the same routine planner
+ // without mutating its state. Pending meals, travel, study etc. take priority.
+ const idleNpc={...npc,timeline:{minute:s.timeline.minute,activity:null}};
+ const decision=planMinuteRoutine(idleNpc,catalog,durations);
+ if(!free(decision.id))return denied('NPC_BUSY');
+ const window=Math.min(timeWindow(s,catalog),timeWindow(npc,catalog),decision.duration);
+ return window>=conversationDurations[0]?{availableMinutes:window,code:'OK'}:denied('NPC_NO_TIME');
+}
+export function quoteEncounter(s,npcId,duration,catalog,durations){
+ check(conversationDurations.includes(duration),'INVALID_ENCOUNTER_DURATION');
+ const q=encounterAvailability(s,npcId,catalog,durations);
+ check(q.code==='OK',q.code);
+ check(duration<=q.availableMinutes,'NPC_NO_TIME');
+ return {npcId,start:s.timeline.minute,end:s.timeline.minute+duration,place:s.place};
+}
+export function openEncounter(s,session){
+ return {...encounterState(s),active:{...session}};
+}
+export function closeEncounter(encounters,minute){
+ const a=encounters.active;
+ check(a&&validMinute(minute)&&minute>=a.start&&minute<=a.end,'INVALID_ENCOUNTER');
+ const minutes=minute-a.start,history={...encounters.history};
+ if(minutes){
+  const prior=history[a.npcId]??{sessions:0,minutes:0,lastMinute:null};
+  history[a.npcId]={sessions:prior.sessions+1,minutes:prior.minutes+minutes,lastMinute:minute};
+ }
+ return {active:null,history};
+}
+export function validateEncounters(s){
+ const e=encounterState(s),minute=s.timeline.minute,a=e?.active;
+ check(e&&Object.keys(e).length===2&&Object.hasOwn(e,'active')&&e.history&&
+  typeof e.history==='object'&&!Array.isArray(e.history),'INVALID_ENCOUNTER');
+ if(Object.hasOwn(s,'encounters'))check(s.population&&s.encounters&&typeof s.encounters==='object'&&(a===null||typeof a==='object'),'INVALID_ENCOUNTER');
+ for(const [id,h] of Object.entries(e.history)){
+  check(populationIds.includes(id)&&h&&Object.keys(h).length===3&&
+   Number.isSafeInteger(h.sessions)&&h.sessions>0&&Number.isSafeInteger(h.minutes)&&h.minutes>=h.sessions&&
+   validMinute(h.lastMinute)&&h.lastMinute>=h.minutes&&h.lastMinute<=minute,'INVALID_ENCOUNTER_HISTORY');
+ }
+ check(Object.values(e.history).reduce((n,h)=>n+h.minutes,0)<=minute,'INVALID_ENCOUNTER_HISTORY');
+ const conversational=s.timeline.activity?.id==='conversation';
+ check(conversational===!!a,'INVALID_ENCOUNTER');
+ if(a){
+  check(Object.keys(a).length===4&&populationIds.includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
+   conversationDurations.includes(a.end-a.start)&&a.start<=minute&&minute<a.end&&a.place!==null&&
+   s.place===a.place&&!s.event&&s.timeline.activity.start===a.start&&s.timeline.activity.end===a.end&&
+   Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
+  check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
+ }
+ for(const id of populationIds){
+  const npc=npcActor(s,id),activity=npc?.timeline.activity;
+  const participating=!!a&&a.npcId===id;
+  check((activity?.id==='conversation')===participating,'INVALID_ENCOUNTER');
+  if(participating)check(activity.start===a.start&&activity.end===a.end&&npc.place===a.place,'INVALID_ENCOUNTER');
+ }
+ return true;
+}

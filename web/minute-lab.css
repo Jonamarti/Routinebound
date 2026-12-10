@@ -34,3 +34,5 @@
 
 .npc-marker{position:absolute;z-index:3;pointer-events:none;background:#223834;border:1px solid #a6d9bb;color:#f0fff2;border-radius:10px;padding:2px 6px;font-size:.72rem;white-space:nowrap}
 #m-nearby-npcs p{margin:.25rem 0;color:var(--muted)}
+
+#m-nearby-npcs button{width:100%;text-align:left;margin:.2rem 0}#m-talk-status{color:var(--muted);font-size:.9em}

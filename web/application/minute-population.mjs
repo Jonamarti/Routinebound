@@ -36,7 +36,7 @@ export function validatePopulation(population,minute,validateActor){
  for(const id of populationIds){
   const record=population.actors[id];
   check(world.npcs.some(n=>n.id===id)&&record&&Object.hasOwn(record,'activity')&&
-   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population'),'INVALID_NPC_RECORD');
+   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
   validateActor(actor);
   check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&
@@ -49,6 +49,10 @@ export function npcActor(state,id){
  const record=state.population?.actors[id];
  return record?unpackNpc(record,state.timeline.minute):null;
 }
+export function replaceNpcActor(population,id,actor){
+ check(populationIds.includes(id)&&population.actors[id],'UNKNOWN_NPC');
+ return {...population,actors:{...population.actors,[id]:pack(actor)}};
+}
 function mergeReport(report,r){
  report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
  report.receipts.push(...r.receipts);report.decisions.push(...r.decisions);
@@ -59,9 +63,9 @@ export function advancePopulation(population,from,elapsed,executeActor){
  check(validMinute(from)&&Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=MINUTES_PER_WEEK&&validMinute(from+elapsed),'INVALID_POPULATION_WINDOW');
  if(!elapsed)return {population,reports:{}};
  const end=from+elapsed,actors={},reports={};
- // No interactions yet: independent actors commute over the same interval.
- // Process in stable identity order; activity decisions occur at engine
- // boundaries, not at every rendered frame. Actor physiology is minute-exact.
+ // A shared conversation is reserved by the world transaction in both
+ // actor schedules before either advances. Their remaining intervals are
+ // independent. Process in stable identity order, not per rendered frame.
  for(const id of populationIds){
   let actor=unpackNpc(population.actors[id],from);
   const initialMoney=actor.moneyCents;

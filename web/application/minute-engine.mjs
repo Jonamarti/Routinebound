@@ -20,12 +20,13 @@ import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mj
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
-import {createPopulation,validatePopulation,advancePopulation} from './minute-population.mjs';
+import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
+import {conversationActivity,conversationDurations,quoteEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
 const fixed=new Set([...discrete,'travel']);
-export const minuteActivities=Object.freeze({...activities,...foodActions,'bicycle.buy':Object.freeze({label:'Comprar bicicleta',place:bicycleRules.shop,energy:-1,costCents:bicycleRules.costCents}),
+export const minuteActivities=Object.freeze({...activities,...foodActions,conversation:conversationActivity,'bicycle.buy':Object.freeze({label:'Comprar bicicleta',place:bicycleRules.shop,energy:-1,costCents:bicycleRules.costCents}),
  'car.buy':Object.freeze({label:'Comprar coche',place:carRules.shop,energy:-1,costCents:carRules.costCents}),
  'car.refuel':Object.freeze({label:'Repostar coche',place:carRules.fuelStation,energy:-1})});
 const foodAction=(s,id)=>s.food!=null&&(id==='eat'||Object.hasOwn(foodActions,id));
@@ -39,7 +40,7 @@ const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0
 const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
 const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
 const known=id=>Object.hasOwn(minuteDurations,id);
-const knownActivity=(s,id)=>known(id)||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
+const knownActivity=(s,id)=>known(id)||id==='conversation'||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
 const validPlace=id=>world.places.some(p=>p.id===id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
@@ -72,6 +73,7 @@ function validateMinuteActor(s){
   check(knownActivity(s,a.id)&&validPercent(a.practicePercent)&&
    (eligible(a.id)||a.practicePercent===0)&&a.end-a.start<=MINUTES_PER_WEEK&&
    (!fixed.has(a.id)||(s.mobility!=null&&a.id==='travel')||a.end-a.start===minuteDurations[a.id]),'MINUTE_ACTIVITY');
+  if(a.id==='conversation')check(conversationDurations.includes(a.end-a.start)&&s.place!==null&&a.practicePercent===100,'INVALID_ENCOUNTER');
   if(a.id==='bicycle.buy')check(s.mobility!=null&&!s.mobility.bicycle&&a.end-a.start===bicycleRules.purchaseMinutes,'INVALID_BICYCLE_PURCHASE');
   if(carAction(a.id)){
    check(a.end-a.start===carDuration(a.id),'INVALID_CAR_ACTIVITY');
@@ -106,6 +108,7 @@ export function validateMinuteGame(s){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
  }
+ validateEncounters(s);
  return true;
 }
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
@@ -130,6 +133,7 @@ function executeMinuteActor(state,command){
     if(route)check(route.duration>0,'INVALID_DESTINATION');
     const expected=route?route.duration:isFood?foodDuration(cmd.id,params):cmd.id==='bicycle.buy'?bicycleRules.purchaseMinutes:carAction(cmd.id)?carDuration(cmd.id):minuteDurations[cmd.id];
     const duration=cmd.duration??expected;
+    if(cmd.id==='conversation')check(conversationDurations.includes(duration)&&s.place!==null,'INVALID_ENCOUNTER_DURATION');
     check(!a.place||a.place===s.place,'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
      (!(fixed.has(cmd.id)||isFood||cmd.id==='bicycle.buy'||carAction(cmd.id))||duration===expected),'INVALID_DURATION');
@@ -372,13 +376,56 @@ export function executeMinuteCommand(state,command){
    const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createMinuteGame)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
+  // Conversation is a world-only action. A direct actor command must
+  // never create one without a willing, co-located second participant.
+  check(!(command?.type==='activity.start'&&command.id==='conversation'),'ENCOUNTER_REQUIRED');
+  if(command?.type==='encounter.start'){
+   const session=quoteEncounter(state,command.npcId,command.duration,activities,minuteDurations);
+   const {population,encounters,...player}=state;
+   const prepare=actor=>{
+    let next=actor;
+    if(next.timeline.activity){
+     const cancel=executeMinuteActor(next,{type:'activity.cancel'});
+     check(cancel.ok,cancel.code);next=cancel.state;
+    }
+    const start=executeMinuteActor(next,{type:'activity.start',id:'conversation',duration:command.duration});
+    check(start.ok,start.code);return start.state;
+   };
+   const npc=prepare(npcActor(state,session.npcId)),alex=prepare(player);
+   const next={...alex,population:replaceNpcActor(population,session.npcId,npc),encounters:openEncounter(state,session)};
+   validateMinuteGame(next);
+   return {...emptyResult(next),npcReports:{},encounterCompleted:null};
+  }
+  if(command?.type==='encounter.cancel'||(command?.type==='activity.cancel'&&state.encounters?.active)){
+   const active=state.encounters?.active;check(active,'NO_ENCOUNTER');
+   const {population,encounters,...player}=state;
+   const alex=executeMinuteActor(player,{type:'activity.cancel'}),npc=executeMinuteActor(npcActor(state,active.npcId),{type:'activity.cancel'});
+   check(alex.ok,alex.code);check(npc.ok,npc.code);
+   const next={...alex.state,population:replaceNpcActor(population,active.npcId,npc.state),
+    encounters:closeEncounter(encounters,state.timeline.minute)};
+   validateMinuteGame(next);
+   return {...emptyResult(next),npcReports:{},encounterCompleted:{npcId:active.npcId,minutes:state.timeline.minute-active.start,minute:state.timeline.minute,cancelled:true}};
+  }
   if(!Object.hasOwn(state,'population'))return executeMinuteActor(state,command);
-  const {population,...actor}=state;
+  const {population,encounters,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,executeMinuteActor);
   const next={...r.state,population:advanced.population};
+  let encounterCompleted=null;
+  if(encounters){
+   const active=encounters.active;
+   next.encounters=encounters;
+   if(active&&r.state.timeline.minute>=active.end){
+    next.encounters=closeEncounter(encounters,active.end);
+    encounterCompleted={npcId:active.npcId,minutes:active.end-active.start,minute:active.end,cancelled:false};
+   }
+   if(active&&r.elapsed){
+    const shared=Math.min(active.end,r.state.timeline.minute)-state.timeline.minute;
+    check(r.activityMinutes.conversation===shared&&advanced.reports[active.npcId].activityMinutes.conversation===shared,'ENCOUNTER_TIME_CONSERVATION');
+   }
+  }
   validateMinuteGame(next);
-  return {...r,state:next,npcReports:advanced.reports};
+  return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
