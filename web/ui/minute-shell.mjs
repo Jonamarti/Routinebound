@@ -3,6 +3,7 @@
 import {world} from '../world.mjs';
 import {localNpcContacts} from '../application/npc-perception.mjs';
 import {playerRelationship} from '../application/world-relationships.mjs';
+import {playerKnowledge,strangerIds,isStranger} from '../domain/npc-identities.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
 import {busRules} from '../domain/bus-service.mjs';
 import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
@@ -21,9 +22,14 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  let camera=initialCamera(),view='world',contact=null;
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
- const relation=n=>player.parents.includes(n.id)?'Familia':'Amistad';
+ const relation=n=>player.parents.includes(n.id)?'Familia':player.friends.includes(n.id)?'Amistad':'Conocido';
+ const knownContacts=state=>[...contacts.map(n=>playerKnowledge(state,n.id)),...strangerIds.map(id=>playerKnowledge(state,id)).filter(Boolean)];
  const npcMarkers=new Map();
- for(const n of contacts){const marker=el('span',n.name);marker.id='m-npc-'+n.id;marker.className='npc-marker';marker.hidden=true;marker.setAttribute('aria-label',n.name+' cerca');scene.append(marker);npcMarkers.set(n.id,marker);}
+ function ensureNpcMarker(id){
+  if(npcMarkers.has(id))return;
+  const marker=el('span');marker.id='m-npc-'+id;marker.className='npc-marker';marker.hidden=true;scene.append(marker);npcMarkers.set(id,marker);
+ }
+ for(const n of contacts)ensureNpcMarker(n.id);
  function showView(id){
   if(!minuteViews.includes(id))return;
   view=id;
@@ -57,13 +63,36 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
  const encounterMessages={SECONDARY_INCOMPATIBLE:'Necesitas una actividad principal compatible en este lugar.',SECONDARY_BUSY:'Ya hay una acción secundaria en curso.',POPULATION_DISABLED:'Activa primero la población autónoma.',NPC_NOT_NEARBY:'Debéis coincidir físicamente.',NPC_IN_TRANSIT:'Está en tránsito; conversa cuando coincidáis en un lugar.',NPC_BUSY:'Ahora no está disponible.',NPC_NO_TIME:'No hay tiempo suficiente antes de otra actividad.',ACTIVITY_BUSY:'Termina tu actividad antes de conversar.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',EVENT_PENDING:'Resuelve la decisión pendiente.'};
+ const contactButtons=new Map();
+ function refreshContactButtons(list){
+  if(list.length===contactButtons.size&&list.every(n=>contactButtons.has(n.id)))return;
+  contactButtons.clear();$('contacts').replaceChildren();
+  for(const n of list){
+   const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
+   b.onclick=()=>{contact=n.id;renderContact();$('contact-back').focus();};$('contacts').append(b);contactButtons.set(n.id,b);
+  }
+ }
  function renderContact(){
-  const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
-  const snapshot=getState(),views=contacts.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
+  const state=getState(),list=knownContacts(state),local=localNpcContacts(state);
+  refreshContactButtons(list);
+  const known=list.find(p=>p.id===contact),observed=local.find(p=>p.id===contact);
+  // An unidentified person has no remote profile. Leaving perception
+  // removes their temporary detail, rather than tracking them by ID.
+  const n=known??(observed?{id:observed.id,name:observed.name}:null);
+  if(!n)contact=null;
+  $('contacts').hidden=!!n;$('contact-detail').hidden=!n;
+  const snapshot=state,views=list.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
   $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.length+' contactos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Amistad'||v.category==='Familia').length+' familia/amistad · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
-  if(!n){$('talk-start').disabled=true;$('talk-mode').disabled=true;return;}
-  const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id),history=state.encounters?.history[n.id];
-  $('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));
+  if(!n){$('talk-start').disabled=true;$('talk-mode').disabled=true;$('contact-info').replaceChildren();$('talk-status').textContent='';return;}
+  const near=!!observed,history=state.encounters?.history[n.id];
+  $('contact-info').replaceChildren(el('h3',n.name),el('p',known?relation(n):'Persona desconocida'));
+  if(!isStranger(n.id))$('contact-info').append(el('p',n.age+' años · '+n.job));
+  else if(!known)$('contact-info').append(el('p','Todavía no sabes su nombre. Puedes presentarte si está disponible.'));
+  else{
+   $('contact-info').append(el('p',n.job?'Ocupación: '+n.job:'Ocupación aún desconocida.'));
+   $('contact-info').append(el('p',n.interest?'Interés: '+n.interest:'Intereses aún desconocidos.'));
+  }
+  $('contact-info').append(el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));
   if(state.population){
    if(history){
     const p=clockParts(history.lastMinute),pad=v=>String(v).padStart(2,'0');
@@ -79,11 +108,6 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   $('talk-status').textContent=q.code==='OK'?'Disponible hasta '+q.availableMinutes+' min'+(mode==='secondary'?' sin detener la actividad principal':'')+(duration>q.availableMinutes?'. Elige una duración menor.':'.'):encounterMessages[q.code]??'No disponible.';
  }
  $('talk-start').onclick=()=>{if(contact&&!$('talk-start').disabled)onTalk(contact,Number($('talk-duration').value),$('talk-mode').value);};
- const contactButtons=new Map();
- for(const n of contacts){
-  const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
-  b.onclick=()=>{contact=n.id;renderContact();$('contact-back').focus();};$('contacts').append(b);contactButtons.set(n.id,b);
- }
  $('contact-back').onclick=()=>{const b=contactButtons.get(contact);contact=null;renderContact();b?.focus();};
  $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),
   el('p','Familia: '+contacts.filter(n=>player.parents.includes(n.id)).map(n=>n.name).join(', ')),
@@ -102,12 +126,19 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
    const row=el('div'),b=el('button',n.name+(n.context==='street'?' · En la calle':' · En este lugar'));
    b.id='m-nearby-'+n.id;b.onclick=()=>{contact=n.id;showView('contacts');renderContact();$('contact-back').focus();};
    row.append(b);return row;
-  }):[el('p',state.population?'No ves a nadie conocido cerca.':'Población autónoma aún no activada.')]));
+  }):[el('p',state.population?'No ves a nadie cerca.':'Población autónoma aún no activada.')]));
   const npcMeeting=state.npcSocial?.active;
   if(npcMeeting&&npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
    $('nearby-npcs').append(el('p',npcMeeting.participants.map(id=>nearby.find(n=>n.id===id).name).join(' y ')+' están conversando.'));
   }
-  for(const [id,marker] of npcMarkers){const person=nearby.find(n=>n.id===id&&n.context==='street');marker.hidden=!person;if(person){const p=walkingCoordinates(person.position);marker.style.left=p.x+'%';marker.style.top=p.y+'%';}else{marker.style.left='';marker.style.top='';}}
+  for(const n of nearby)ensureNpcMarker(n.id);
+  for(const [id,marker] of npcMarkers){
+   const person=nearby.find(n=>n.id===id&&n.context==='street');marker.hidden=!person;
+   if(person){
+    const p=walkingCoordinates(person.position);marker.style.left=p.x+'%';marker.style.top=p.y+'%';
+    marker.textContent=person.name;marker.setAttribute('aria-label',person.name+' cerca');
+   }else{marker.style.left='';marker.style.top='';marker.textContent='';marker.removeAttribute('aria-label');}
+  }
   renderContact();
   const loc=world.places.find(p=>p.id===state.place);
   const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
