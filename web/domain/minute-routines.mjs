@@ -32,7 +32,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const departure=obligation?legTo(obligation):null;
  // A bus has a fixed boarding time: waiting at home cannot shift its
  // departure. Reserve the actual last minute to start walking to the stop.
- const spare=departure?.mode==='bus'?Math.max(0,departure.boardMinute-departure.accessMinutes-s.timeline.minute):left-(departure?.duration??0);
+ const spare=departure?.mode==='bus'?Math.min(left,Math.max(0,departure.boardMinute-departure.accessMinutes-s.timeline.minute)):left-(departure?.duration??0);
  const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:leg.mode==='bus'?{fareCents:leg.fareCents,boardMinute:leg.boardMinute,arrivalMinute:leg.arrivalMinute}:{})});
  const idle=reason=>select('rest',spare,reason);
  const travel=(destination,reason='required_place',minimumAction=1)=>{
@@ -49,7 +49,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
   const place=catalog[planned].place;
   return s.place!==place?travel(place):select(planned,left,'scheduled');
  }
- if(departure?.duration>0&&spare<=0)return decision(departure,'upcoming_obligation');
+ if(departure?.duration>0&&(spare<=0||departure.duration>left))return decision(departure,'upcoming_obligation');
  // A discrete scheduled action is attempted once per hour slot, provided
  // its whole duration fits. A failed or unfinished action is not marked done.
  if(discrete.has(planned)&&!served){
