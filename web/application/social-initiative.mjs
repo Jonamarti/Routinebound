@@ -10,7 +10,7 @@ import {preparedPortionsAt} from '../domain/minute-food.mjs';
 import {populationIds} from './minute-population.mjs';
 import {encounterAvailability} from './minute-encounters.mjs';
 export const initiativeRules=Object.freeze({
- interval:15,cooldown:MINUTES_PER_DAY,minimumCloseness:2500,
+ interval:15,cooldown:MINUTES_PER_DAY,globalCooldown:60,minimumCloseness:2500,
  familyContactGap:720,friendContactGap:MINUTES_PER_DAY,preferredDuration:10
 });
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -57,6 +57,7 @@ function motivation(state,id){
 export function proposeInvitation(state,catalog,durations){
  const p=state.initiative,now=state.timeline.minute;
  if(!p?.enabled||p.pending||now<=p.startedAt||now%initiativeRules.interval!==0)return null;
+ if(Object.values(p.lastOffered).some(last=>now-last<initiativeRules.globalCooldown))return null;
  const candidates=[];
  for(const id of populationIds){
   const last=p.lastOffered[id];
