@@ -1,6 +1,6 @@
 // #38 C / #39 C: player-consented NPC initiative at shared clock boundaries.
 // No invitations are created by rendering, inspection or wall-clock time.
-import {validMinute,MINUTES_PER_DAY,clockParts,nextBoundary} from '../domain/clock.mjs';
+import {validMinute,MINUTES_PER_DAY,nextBoundary} from '../domain/clock.mjs';
 import {projectRelationship,relationshipKey} from '../domain/relationships.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
@@ -42,7 +42,7 @@ function availableWindow(state,id,catalog,durations){
   planMinuteRoutine(idle,catalog,durations,state.food?{canEat:()=>preparedPortionsAt(state.food,state.timeline.minute+durations.eat)>0}:{});
  if(!free(decision.id))return 0;
  const window=Math.min(q.availableMinutes,decision.duration);
- return window>=10?10:window>=5?5:0;
+ return window>=initiativeRules.preferredDuration?initiativeRules.preferredDuration:window>=5?5:0;
 }
 function motivation(state,id){
  const edge=state.relationships?.edges[relationshipKey(id,'p')],now=state.timeline.minute;
