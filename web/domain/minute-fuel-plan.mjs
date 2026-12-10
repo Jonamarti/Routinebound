@@ -63,7 +63,7 @@ export function planFuelProvision(s,catalog,durations){
   if(!protectedSlot(id))continue;
   const left=deadline-completion;
   if(left<0)return null;
-  const onward=automaticTravelLeg(s,catalog[id].place,{from:station,bicycle:resources.bicycle,car:quote.car,maxMinutes:left,legacyDuration:durations.travel});
+  const onward=automaticTravelLeg(s,catalog[id].place,{from:station,bicycle:resources.bicycle,car:quote.car,maxMinutes:left,departureMinute:completion,cashCents:(BigInt(s.moneyCents)-BigInt(quote.costCents)).toString(),legacyDuration:durations.travel});
   if(onward.duration>left)return null;
   break;
  }
