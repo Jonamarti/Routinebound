@@ -452,3 +452,48 @@ test('bicycle position and in-progress mode survive reload and cancellation',()=
   assert.match(y.get('bicycle-status').textContent,/Bicicleta disponible/);
  }finally{y.dispose();}
 });
+
+test('automatic transport preference persists independently of the manual travel selector',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,place:'work'})});
+ x.click('bicycle-buy');x.click('finish');x.drain();
+ x.click('tab-settings');
+ try{
+  assert.equal(x.get('auto-transport').value,'auto');
+  assert.match(x.get('auto-transport-info').textContent,/ahorre tiempo/);
+  const before=x.state();
+  x.get('auto-transport').value='walk';x.get('auto-transport').onchange();
+  assert.equal(x.state().mobility.preference,'walk');
+  assert.equal(x.state().timeline.minute,before.timeline.minute);assert.equal(x.state().moneyCents,before.moneyCents);
+  assert.match(x.get('auto-transport-info').textContent,/siempre irán a pie/);
+  x.click('tab-world');x.get('travel-mode').value='bike';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel-mode').value,'bike');
+  assert.equal(x.state().mobility.preference,'walk');
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.equal(y.get('auto-transport').value,'walk');
+  assert.equal(y.get('travel-mode').value,'walk');
+  assert.equal(y.state().mobility.preference,'walk');
+  y.click('tab-settings');y.get('auto-transport').value='auto';y.get('auto-transport').onchange();
+  assert.equal(y.state().mobility.preference,'auto');
+ }finally{y.dispose();}
+});
+test('automatic advance uses the bicycle from its real location and arrives before work',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week[1][1]='work';
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,place:'work',week})});
+ try{
+  x.click('bicycle-buy');x.click('finish');x.drain();
+  x.click('place-home');x.get('travel-mode').value='bike';x.get('travel-mode').onchange();
+  x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,14);
+  x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+  x.click('hour');x.drain();
+  assert.equal(x.state().timeline.minute,74);
+  assert.equal(x.state().place,'work');assert.equal(x.state().timeline.activity.id,'work');
+  assert.equal(x.state().moneyCents,'33210');
+  assert.deepEqual(x.state().mobility.bicycle.position,{node:'work'});
+  assert.match(x.get('summary').textContent,/14 min remunerados/);
+  assert.match(x.get('summary').textContent,/Bicicleta: 0,96 km/);
+  assert.equal(x.get('auto-transport').disabled,true);
+ }finally{x.dispose();}
+});
