@@ -104,7 +104,7 @@ export function relationshipView(store,from,to,minute){
  const closeness=Math.round(value.closeness/100),trust=Math.round(value.trust/100);
  const category=edge.kind==='family'?(closeness>=70?'Familia cercana':'Familia'):
   closeness>=75?'Amistad cercana':closeness>=40?'Amistad':'Contacto conocido';
- const trend=edge.closeness-value.closeness>=100?'Menor cercanía desde el último contacto':
+ const trend=edge.closeness-value.closeness>=100?'Menor cercanía por el paso del tiempo':
   edge.contactDay!==null&&minute-edge.anchorMinute<=7*MINUTES_PER_DAY?'Contacto reciente':'Vínculo estable';
  return {closeness,trust,category,trend};
 }
