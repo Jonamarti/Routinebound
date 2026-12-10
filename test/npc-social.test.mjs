@@ -135,7 +135,7 @@ test('disabling new meetings and cancelling Alex primary do not interrupt a rese
  assert.equal(r.state.npcSocial.enabled,false);
  const later=auto(r.state,1440);
  assert.equal(later.state.npcSocial.history.sessions,1);
- assert.equal(configure(later).npcSocial.history.sessions,1);
+ assert.equal(configure(later.state).npcSocial.history.sessions,1);
 });
 test('NPCs already in a meeting cannot simultaneously talk to Alex',()=>{
  const s=game({place:'park',week:weekOf('rest')}),r=auto(configure(s),15);
