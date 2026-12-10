@@ -17,10 +17,10 @@ export function transportResources(state){
 export function resourcesAfterLeg(leg){return {bicycle:leg.bicycleAfter,car:leg.carAfter};}
 export function automaticTravelLeg(state,destination,{
  from=state.place,bicycle=currentBicyclePosition(state),car=transportResources(state).car,
- maxMinutes=Infinity,legacyDuration=30,urgent=false
+ maxMinutes=Infinity,legacyDuration=30,urgent=false,carDeadline=true
 }={}){
  check(maxMinutes===Infinity||(Number.isSafeInteger(maxMinutes)&&maxMinutes>=0),'INVALID_TRAVEL_WINDOW');
- check(typeof urgent==='boolean','INVALID_TRAVEL_WINDOW');
+ check(typeof urgent==='boolean'&&typeof carDeadline==='boolean','INVALID_TRAVEL_WINDOW');
  if(!state.mobility)return {destination,mode:'walk',duration:from===destination?0:legacyDuration,meters:0,bicycleAfter:null,carAfter:null,
   fuelMicrolitres:0,fuelCostMicrocents:0,reason:'legacy'};
  const origin=from===null?currentWalkingPosition(state):nodePosition(from);
@@ -56,8 +56,8 @@ export function automaticTravelLeg(state,destination,{
    const reserve=carFuelRequired(planTravel(nodePosition(destination),carRules.fuelStation,'car').meters);
    const saving=alternative.duration-drive.duration;
    if(fuel+reserve<=car.fuelMicrolitres){
-    if(saving>0&&drive.duration<=maxMinutes&&alternative.duration>maxMinutes)return result(drive,'car_deadline');
-    if(saving>0&&urgent&&alternative.duration>maxMinutes)return result(drive,'car_reduce_lateness');
+    if(carDeadline&&saving>0&&drive.duration<=maxMinutes&&alternative.duration>maxMinutes)return result(drive,'car_deadline');
+    if(carDeadline&&saving>0&&urgent&&alternative.duration>maxMinutes)return result(drive,'car_reduce_lateness');
     if(origin.edge!==undefined&&preference==='prefer_car'&&drive.duration<=alternative.duration)return result(drive,'car_recover_from_road');
     // Optional car trips must justify their equivalent fuel cost. Explicit
     // preference permits short trips, but never a slower trip than cycling.
