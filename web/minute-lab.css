@@ -11,3 +11,5 @@
 @media(max-width:1100px){.minute-world{grid-template-columns:minmax(0,1fr) 230px}}
 @media(max-width:800px){.minute-world{display:flex;flex-direction:column;gap:8px}.minute-game .game-tabs{top:auto}.minute-header .buttons{gap:4px}.minute-header .buttons button{font-size:12px;padding:5px 8px}.minute-stats .stat strong{font-size:12px}}
 @media(max-width:460px){.minute-stats{grid-template-columns:1fr 1fr}.minute-stats .stat:first-child{grid-column:1/-1}}
+
+.walking-marker{position:absolute;width:15px;height:15px;border:2px solid #fff2d6;border-radius:50%;background:#c9ebba;box-shadow:0 1px 5px #142222;z-index:2;pointer-events:none}

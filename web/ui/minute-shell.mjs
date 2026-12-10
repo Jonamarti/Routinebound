@@ -1,6 +1,7 @@
 // Shared map camera and gesture primitives; view/navigation state never
 // mutates the simulated world. Travel is still an explicit engine command.
 import {world} from '../world.mjs';
+import {currentWalkingPosition,walkingCoordinates,planWalking,walkingProgress} from '../domain/walking.mjs';
 import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './map-camera.mjs';
 import {mountMapGestures} from './map-gestures.mjs';
 
@@ -9,6 +10,7 @@ export function mountMinuteShell({doc,getState,render}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  const scene=$('map-scene'),frame=$('map'),markers=new Map();
+ const walker=el('span');walker.id='m-walker';walker.className='walking-marker';walker.hidden=true;walker.setAttribute('aria-label','Posición del personaje');scene.append(walker);
  let camera=initialCamera(),view='world',contact=null;
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
@@ -30,6 +32,7 @@ export function mountMinuteShell({doc,getState,render}){
   $('map-plus').disabled=camera.zoom>=3;$('map-minus').disabled=camera.zoom<=1;
   for(const id of ['map-up','map-down','map-left','map-right'])$(id).disabled=camera.zoom===1;
   for(const marker of markers.values())marker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
+  walker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
  }
  for(const p of world.places){
   const n=el('button',p.icon+' '+p.name);n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
@@ -37,7 +40,7 @@ export function mountMinuteShell({doc,getState,render}){
  }
  $('map-plus').onclick=()=>{camera=zoomCamera(camera,.5);updateCamera();};
  $('map-minus').onclick=()=>{camera=zoomCamera(camera,-.5);updateCamera();};
- $('map-center').onclick=()=>{camera=centerCamera(camera,world.places.find(p=>p.id===getState().place));updateCamera();};
+ $('map-center').onclick=()=>{const state=getState(),position=state.mobility?walkingCoordinates(currentWalkingPosition(state)):world.places.find(p=>p.id===state.place);camera=centerCamera(camera,position);updateCamera();};
  for(const [id,dx,dy] of [['map-up',0,20],['map-down',0,-20],['map-left',20,0],['map-right',-20,0]])
   $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
@@ -56,17 +59,28 @@ export function mountMinuteShell({doc,getState,render}){
   el('p','Intereses e historia personal: todavía no disponibles.'));
  function refresh(state){
   const loc=world.places.find(p=>p.id===state.place);
-  const selected=world.places.find(p=>p.id===$('destination').value)??loc;
+  const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
   for(const p of world.places){
-   const b=markers.get(p.id);b.className=(p.id===loc.id?'current ':'')+(p.id===selected.id?'selected-place':'');
-   b.setAttribute('aria-label',p.name+(p.id===loc.id?' (ubicación actual)':' · Consultar'));
+   const b=markers.get(p.id);b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
+   b.setAttribute('aria-label',p.name+(p.id===loc?.id?' (ubicación actual)':' · Consultar'));
    b.setAttribute('aria-pressed',String(p.id===selected.id));
-   if(p.id===loc.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');
+   if(p.id===loc?.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');
   }
   $('selected-name').textContent=selected.name;$('selected-description').textContent=selected.description;
   $('selected-facts').textContent=selected.id==='home'?world.building.floors+' plantas · '+world.building.units.length+' viviendas · '+world.building.shops.length+' locales':'';
-  $('location').replaceChildren(el('p',loc.description));
-  if(loc.rooms){const rooms=el('div');rooms.className='rooms';for(const name of loc.rooms)rooms.append(el('span',name));$('location').append(rooms);}
+  $('location').replaceChildren(el('p',loc?loc.description:'En la vía pública. No estás dentro de ningún edificio.'));
+  if(loc?.rooms){const rooms=el('div');rooms.className='rooms';for(const name of loc.rooms)rooms.append(el('span',name));$('location').append(rooms);}
+  if(state.mobility){
+   const position=currentWalkingPosition(state),coords=walkingCoordinates(position);
+   walker.hidden=position.node!==undefined&&state.timeline.activity?.id!=='travel';
+   walker.style.left=coords.x+'%';walker.style.top=coords.y+'%';
+   const route=planWalking(position,selected.id);
+   $('travel-quote').textContent=route.duration?route.meters+' m · '+route.duration+' min a pie':'Ya estás en este lugar.';
+   if(state.timeline.activity?.id==='travel'){
+    const a=state.timeline.activity,p=walkingProgress(a.route,state.timeline.minute-a.start);
+    $('location').append(el('p',p.travelledMeters+' m recorridos · '+p.remainingMeters+' m restantes'));
+   }
+  }else{walker.hidden=true;$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
   updateCamera();
  }
  function reset(){contact=null;renderContact();camera=initialCamera();showView('world');}

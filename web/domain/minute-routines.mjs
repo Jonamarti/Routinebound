@@ -3,6 +3,7 @@
 import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
+import {travelEstimate} from './walking.mjs';
 
 const discrete=new Set(['eat','water','hygiene']);
 export function minutePlannedAt(week,minute){
@@ -14,14 +15,14 @@ function nextPlace(s,catalog){
   const id=minutePlannedAt(s.week,(slot+h)*60);
   if(catalog[id].place)return catalog[id].place;
  }
- return s.place;
+ return s.place??'home';
 }
 export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.moneyCents,catalog.eat.costCents??'0')}={}){
  const p=clockParts(s.timeline.minute),planned=s.week[p.dayIndex][p.hour];
  const left=60-p.minute,served=s.servedSlot===p.legacyHour;
  const needs=readMinuteNeeds(s.needs);
  const select=(id,duration,reason,extra={})=>({id,duration,planned,reason,...extra});
- const travel=destination=>select('travel',durations.travel,'required_place',{destination});
+ const travel=(destination,reason='required_place')=>select('travel',travelEstimate(s,destination,s.place,durations.travel),reason,{destination});
  const idle=reason=>select('rest',left,reason);
  // Ordinary care never replaces a scheduled work or sleep block in this
  // first cut. Compatible secondary actions during those blocks come later.
@@ -55,7 +56,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  if(discrete.has(planned))return idle('slot_served');
  if(planned==='travel'){
   const destination=nextPlace(s,catalog);
-  return destination===s.place?idle('already_at_destination'):select('travel',durations.travel,'scheduled',{destination});
+  return destination===s.place?idle('already_at_destination'):travel(destination,'scheduled');
  }
  const a=catalog[planned];
  if(a.place&&s.place!==a.place)return travel(a.place);
