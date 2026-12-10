@@ -22,8 +22,9 @@ import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
 import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
-import {createWorldRelationships,validateWorldRelationships,applyWorldContact} from './world-relationships.mjs';
+import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
+import {configureNpcSocial,validateNpcSocial,proposeNpcEncounter,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -112,7 +113,7 @@ export function validateMinuteGame(s){
   check(s.mobility!=null,'MOBILITY_DISABLED');
   validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
  }
- validateEncounters(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
+ validateEncounters(s);validateNpcSocial(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
  return true;
 }
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
@@ -395,6 +396,10 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 function executeMinuteWorld(state,command){
  try{
   validateMinuteGame(state);
+  if(command?.type==='npcSocial.configure'){
+   const next={...structuredClone(state),npcSocial:configureNpcSocial(state,command.enabled)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
   if(command?.type==='hydration.configure'){
    check(!state.event,'EVENT_PENDING');check(typeof command.enabled==='boolean','INVALID_HYDRATION_POLICY');
    const next={...structuredClone(state),automaticHydration:command.enabled};
@@ -420,7 +425,7 @@ function executeMinuteWorld(state,command){
    check(command.mode===undefined||command.mode==='secondary','INVALID_ENCOUNTER_MODE');
    const secondary=command.mode==='secondary';
    const session=secondary?quoteSecondaryEncounter(state,command.npcId,command.duration):quoteEncounter(state,command.npcId,command.duration,activities,minuteDurations);
-   const {population,encounters,relationships,...player}=state;
+   const {population,encounters,relationships,npcSocial,...player}=state;
    const prepare=actor=>{
     let next=actor;
     if(secondary){
@@ -435,29 +440,29 @@ function executeMinuteWorld(state,command){
     check(start.ok,start.code);return start.state;
    };
    const npc=prepare(npcActor(state,session.npcId)),alex=prepare(player);
-   const next={...alex,population:replaceNpcActor(population,session.npcId,npc),encounters:openEncounter(state,session),...(relationships?{relationships}:{})};
+   const next={...alex,population:replaceNpcActor(population,session.npcId,npc),encounters:openEncounter(state,session),...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:null};
   }
   if(command?.type==='encounter.cancel'||(command?.type==='activity.cancel'&&state.encounters?.active)||
    (command?.type==='secondary.cancel'&&state.encounters?.active?.mode==='secondary')){
    const active=state.encounters?.active;check(active,'NO_ENCOUNTER');
-   const {population,encounters,relationships,...player}=state;
+   const {population,encounters,relationships,npcSocial,...player}=state;
    const secondary=active.mode==='secondary';
    const alex=executeMinuteActor(player,{type:secondary&&command.type!=='activity.cancel'?'secondary.cancel':'activity.cancel'}),
     npc=executeMinuteActor(npcActor(state,active.npcId),{type:secondary?'secondary.cancel':'activity.cancel'});
    check(alex.ok,alex.code);check(npc.ok,npc.code);
    const next={...alex.state,population:replaceNpcActor(population,active.npcId,npc.state),
-    encounters:closeEncounter(encounters,state.timeline.minute),...(relationships?{relationships:applyWorldContact(relationships,active,state.timeline.minute)}:{})};
+    encounters:closeEncounter(encounters,state.timeline.minute),...(relationships?{relationships:applyWorldContact(relationships,active,state.timeline.minute)}:{}),...(npcSocial?{npcSocial}:{})};
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:{npcId:active.npcId,minutes:state.timeline.minute-active.start,minute:state.timeline.minute,cancelled:true}};
   }
   if(!Object.hasOwn(state,'population'))return executeMinuteActor(state,command);
-  const {population,encounters,relationships,...actor}=state;
+  const {population,encounters,relationships,npcSocial,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd)=>executeMinuteActor(npc,cmd,state.automaticHydration===true));
-  const next={...r.state,population:advanced.population,...(relationships?{relationships}:{})};
+  const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
    const active=encounters.active;
@@ -474,8 +479,18 @@ function executeMinuteWorld(state,command){
     check(playerMinutes?.conversation===shared&&npcMinutes?.conversation===shared,'ENCOUNTER_TIME_CONSERVATION');
    }
   }
+  const npcActive=npcSocial?.active,npcEncountersCompleted=[];
+  if(npcActive&&r.elapsed){
+   const shared=Math.min(npcActive.end,r.state.timeline.minute)-state.timeline.minute;
+   for(const id of npcActive.participants)check(advanced.reports[id].activityMinutes.conversation===shared,'NPC_ENCOUNTER_TIME_CONSERVATION');
+   if(r.state.timeline.minute>=npcActive.end){
+    next.npcSocial=completeNpcEncounter(npcSocial);
+    next.relationships=applyNpcContact(next.relationships,npcActive);
+    npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
+   }
+  }
   validateMinuteGame(next);
-  return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{})};
+  return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -507,6 +522,7 @@ function mergeAdvance(total,r){
   for(const [activity,n] of Object.entries(part.secondaryMinutes))p.secondaryMinutes[activity]=(p.secondaryMinutes[activity]??0)+n;
  }
  if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
+ if(r.npcEncountersCompleted)(total.npcEncountersCompleted??=[]).push(...r.npcEncountersCompleted);
 }
 export function executeMinuteCommand(state,command){
  try{
@@ -537,9 +553,10 @@ export function executeMinuteCommand(state,command){
    }
    check(false,'INVITATION_PENDING');
   }
-  if(!policy)return executeMinuteWorld(state,command);
+  const scan=!!policy?.enabled||!!state.npcSocial?.enabled;
+  if(!policy&&(!advancing||!scan))return executeMinuteWorld(state,command);
   const {initiative,...worldState}=state;
-  if(!advancing||!policy.enabled){
+  if(!advancing||!scan){
    const r=executeMinuteWorld(worldState,command);
    if(!r.ok)return {...r,state};
    const next={...r.state,initiative:policy};validateMinuteGame(next);return {...r,state:next};
@@ -555,12 +572,19 @@ export function executeMinuteCommand(state,command){
    mergeAdvance(total,r);current=r.state;
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
    if(current.timeline.minute===boundary){
-    const offer=proposeInvitation({...current,initiative:nextPolicy},activities,minuteDurations);
+    // A real player-facing question takes precedence at this boundary;
+    // otherwise eligible NPCs may reserve their own meeting silently.
+    const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);
     if(offer){nextPolicy=recordInvitation(nextPolicy,offer);total.code='INVITATION_PENDING';break;}
+    const session=proposeNpcEncounter(current,activities,minuteDurations);
+    if(session){
+     current=reserveNpcEncounter(current,session,executeMinuteActor);
+     validateMinuteGame(current);
+    }
    }
    if(!r.elapsed||(command.type==='advance'&&!current.timeline.activity))break;
   }
-  const next={...current,initiative:nextPolicy};
+  const next={...current,...(nextPolicy?{initiative:nextPolicy}:{})};
   validateMinuteGame(next);
   check(next.timeline.minute-state.timeline.minute===total.elapsed,'TIME_CONSERVATION');
   check(total.receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(next.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
