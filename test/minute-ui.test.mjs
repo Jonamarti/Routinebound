@@ -563,3 +563,47 @@ test('new game and reset never grant a free car, and insufficient purchase funds
   assert.equal(x.state().mobility.car,undefined);assert.equal(x.state().moneyCents,'45000');
  }finally{x.dispose();}
 });
+
+test('preferred car setting persists independently of manual transport and drives at the scheduled departure',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week[1][1]='work';
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work',week});s.moneyCents='300000';
+ const x=session({state:s});
+ x.click('car-buy');x.click('finish');x.drain();
+ x.click('place-home');x.get('travel-mode').value='car';x.get('travel-mode').onchange();
+ x.click('travel');x.click('finish');x.drain();
+ assert.equal(x.state().timeline.minute,33);
+ x.click('tab-settings');
+ x.get('auto-transport').value='prefer_car';x.get('auto-transport').onchange();
+ assert.equal(x.state().mobility.preference,'prefer_car');
+ assert.match(x.get('auto-transport-info').textContent,/Se preferirá el coche/);
+ x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+ assert.equal(x.state().mobility.preference,'prefer_car');
+ const data=x.data;x.dispose();
+ const y=session({data});
+ try{
+  assert.equal(y.get('auto-transport').value,'prefer_car');
+  assert.equal(y.get('travel-mode').value,'walk');
+  y.click('hour');y.drain();
+  assert.equal(y.state().timeline.minute,93);assert.equal(y.state().place,'work');
+  assert.equal(y.state().timeline.activity.id,'work');assert.equal(y.state().moneyCents,'60495');
+  assert.equal(y.state().mobility.car.fuelMicrolitres,4856000);
+  assert.match(y.get('summary').textContent,/33 min remunerados/);
+  assert.match(y.get('summary').textContent,/Coche: 0,96 km/);
+  assert.equal(y.get('auto-transport').disabled,true);
+ }finally{y.dispose();}
+});
+test('automatic preference text distinguishes the parked vehicles and explicit walking fallback',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});s.moneyCents='300000';
+ const x=session({state:s});
+ try{
+  x.click('car-buy');x.click('finish');x.drain();
+  x.click('place-home');x.click('travel');x.click('finish');x.drain();
+  x.click('tab-settings');x.get('auto-transport').value='prefer_car';x.get('auto-transport').onchange();
+  assert.match(x.get('auto-transport-info').textContent,/Coche estacionado en otro lugar/);
+  assert.match(x.get('auto-transport-info').textContent,/combustible para regresar/);
+  assert.equal(x.get('travel-mode').disabled,true);
+  x.get('auto-transport').value='walk';x.get('auto-transport').onchange();
+  assert.match(x.get('auto-transport-info').textContent,/siempre irán a pie/);
+  assert.deepEqual(x.state().mobility.car.position,{node:'work'});
+ }finally{x.dispose();}
+});
