@@ -31,7 +31,7 @@ const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
 const fuelText=amount=>(amount/microlitresPerLitre).toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:3})+' L';
 const travelLabel=mode=>mode==='car'?'en coche':mode==='bike'?'en bicicleta':mode==='bus'?'en autobús y a pie':'a pie';
 const minuteLabel=minute=>{const p=clockParts(minute);return hhmm(p.hour,p.minute);};
-const labels={RELATIONSHIPS_ALREADY_ENABLED:'Las relaciones dinámicas ya están activas.',POPULATION_DISABLED:'Activa la población autónoma para conversar.',NPC_NOT_NEARBY:'No puedes conversar con alguien que no está contigo.',NPC_IN_TRANSIT:'Para conversar, primero debéis coincidir en un lugar.',NPC_BUSY:'Ahora no está disponible para conversar.',NPC_NO_TIME:'No tiene margen suficiente para esa conversación.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',INVALID_ENCOUNTER_DURATION:'Elige 5, 10 o 15 minutos.',ENCOUNTER_REQUIRED:'Inicia la conversación desde Contactos.',NO_ENCOUNTER:'No hay ninguna conversación en curso.',POPULATION_ALREADY_ENABLED:'La población autónoma ya está activa.',INVALID_BUS_POLICY:'Configuración de autobús no válida.',BUS_BUDGET_LIMIT:'El billete automático supera el presupuesto disponible.',BUS_NO_CONNECTION:'No hay conexión útil en autobús entre esas ubicaciones. Puedes ir a pie.',BUS_NO_SERVICE:'No hay autobús disponible en los próximos 30 minutos. Elige otro medio.',BUS_IN_MOTION:'Espera a la siguiente parada para bajar del autobús.',BUS_REDIRECT:'Para cambiar de destino, cancela en una parada y elige otro viaje.',INVALID_FUEL_POLICY:'Configuración de repostaje no válida.',FUEL_BUDGET_LIMIT:'El repostaje automático supera el presupuesto disponible.',CAR_UNAVAILABLE:'El coche no está en tu ubicación actual.',CAR_ALREADY_OWNED:'Ya tienes un coche.',CAR_PARKING:'No se puede aparcar en ese destino. Elige otro lugar o camina.',CAR_ACCESS:'No hay acceso para coches desde esa posición.',INSUFFICIENT_FUEL:'No hay combustible suficiente para completar el trayecto.',INVALID_FUEL_QUANTITY:'Indica una cantidad entera de litros entre 1 y 40.',FUEL_TANK_CAPACITY:'La cantidad supera la capacidad del depósito.',INVALID_TRANSPORT_PREFERENCE:'La preferencia de transporte no es válida.',BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+const labels={INVITATION_PENDING:'Un personaje quiere conversar. Responde para continuar.',NO_INVITATION:'No hay ninguna propuesta pendiente.',RELATIONSHIPS_REQUIRED:'Activa primero las relaciones dinámicas.',INVALID_INITIATIVE:'Configuración de iniciativa no válida.',RELATIONSHIPS_ALREADY_ENABLED:'Las relaciones dinámicas ya están activas.',POPULATION_DISABLED:'Activa la población autónoma para conversar.',NPC_NOT_NEARBY:'No puedes conversar con alguien que no está contigo.',NPC_IN_TRANSIT:'Para conversar, primero debéis coincidir en un lugar.',NPC_BUSY:'Ahora no está disponible para conversar.',NPC_NO_TIME:'No tiene margen suficiente para esa conversación.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',INVALID_ENCOUNTER_DURATION:'Elige 5, 10 o 15 minutos.',ENCOUNTER_REQUIRED:'Inicia la conversación desde Contactos.',NO_ENCOUNTER:'No hay ninguna conversación en curso.',POPULATION_ALREADY_ENABLED:'La población autónoma ya está activa.',INVALID_BUS_POLICY:'Configuración de autobús no válida.',BUS_BUDGET_LIMIT:'El billete automático supera el presupuesto disponible.',BUS_NO_CONNECTION:'No hay conexión útil en autobús entre esas ubicaciones. Puedes ir a pie.',BUS_NO_SERVICE:'No hay autobús disponible en los próximos 30 minutos. Elige otro medio.',BUS_IN_MOTION:'Espera a la siguiente parada para bajar del autobús.',BUS_REDIRECT:'Para cambiar de destino, cancela en una parada y elige otro viaje.',INVALID_FUEL_POLICY:'Configuración de repostaje no válida.',FUEL_BUDGET_LIMIT:'El repostaje automático supera el presupuesto disponible.',CAR_UNAVAILABLE:'El coche no está en tu ubicación actual.',CAR_ALREADY_OWNED:'Ya tienes un coche.',CAR_PARKING:'No se puede aparcar en ese destino. Elige otro lugar o camina.',CAR_ACCESS:'No hay acceso para coches desde esa posición.',INSUFFICIENT_FUEL:'No hay combustible suficiente para completar el trayecto.',INVALID_FUEL_QUANTITY:'Indica una cantidad entera de litros entre 1 y 40.',FUEL_TANK_CAPACITY:'La cantidad supera la capacidad del depósito.',INVALID_TRANSPORT_PREFERENCE:'La preferencia de transporte no es válida.',BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
@@ -112,7 +112,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(!r.ok){stop();render();return;}
   collect(r);
   if(target!==null&&state.timeline.minute>=target)target=null;
-  if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'){
+  if(r.code==='EVENT_PENDING'||r.code==='INVITATION_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'){
    stop(labels[r.code]);render();return;
   }
   if(mode==='fast'&&target===null){stop('Salto completado.');render();return;}
@@ -121,7 +121,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   render();queue(mode==='fast'?0:1000);
  }
  function fast(minutes){
-  if(locked||state.event||mode)return;
+  if(locked||state.event||state.initiative?.pending||mode)return;
   try{target=addMinutes(state.timeline.minute,minutes);}
   catch{status=labels.CLOCK_HORIZON;render();return;}
   newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);
@@ -129,7 +129,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='relationships.enable'?'Relaciones dinámicas activadas sin alterar el historial.':command.type==='encounter.start'?'Conversación iniciada. El reloj avanza para ambos.':command.type==='activity.cancel'||command.type==='encounter.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='population.enable'?'Elena y Sara ya siguen sus propias rutinas.':command.type==='transit.configure'?'Configuración de autobús guardada.':command.type==='fuel.configure'?'Configuración de repostaje guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='initiative.configure'?(command.enabled?'Propuestas de conversación activadas.':'Propuestas de conversación desactivadas.'):command.type==='initiative.respond'?(command.accept?'Conversación iniciada. Puedes reanudar el reloj.':'Has declinado la propuesta. Puedes continuar.'):command.type==='relationships.enable'?'Relaciones dinámicas activadas sin alterar el historial.':command.type==='encounter.start'?'Conversación iniciada. El reloj avanza para ambos.':command.type==='activity.cancel'||command.type==='encounter.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='population.enable'?'Elena y Sara ya siguen sus propias rutinas.':command.type==='transit.configure'?'Configuración de autobús guardada.':command.type==='fuel.configure'?'Configuración de repostaje guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();return r;
  }
  function bars(id,values,names){
@@ -150,7 +150,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('remaining').textContent=p?duration(p.remaining)+' restantes de '+duration(p.duration):'La rutina elegirá la próxima actividad al avanzar.';
   if(a?.route){const route=walkingProgress(a.route,p.elapsed);$('remaining').textContent+=' · '+route.remainingMeters+' m '+travelLabel(a.route.mode);
    if(a.route.mode==='bus')$('remaining').textContent+=' · '+({walk:'A pie',wait:'Esperando en la parada',ride:a.transitFarePaid?'A bordo':'Listo para subir',dwell:'En una parada'}[route.phase]??'Llegada');}
-  const pending=!!state.event,busy=locked||pending||mode!==null;
+  const pending=!!state.event,offer=state.initiative?.pending,busy=locked||pending||!!offer||mode!==null;
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
   for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
@@ -160,11 +160,17 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('event-text').textContent=pending?(state.event==='project'?'Sara propone un proyecto.':'Sesión especial de judo.')+' ¿Invertir '+formatEuros(economyRules.opportunityCost)+' €?':'';
   $('accept').disabled=locked||!pending||!canAfford(state.moneyCents,economyRules.opportunityCost);
   $('reject').disabled=locked||!pending;
+  $('invitation').hidden=!offer;
+  $('invitation-text').textContent=offer?world.npcs.find(n=>n.id===offer.npcId).name+' te propone conversar durante '+offer.duration+' min. ¿Te apetece?':'';
+  $('invitation-accept').disabled=$('invitation-decline').disabled=locked||!!mode||!offer;
   const choice=activities[$('action').value],wrong=!!choice?.place&&choice.place!==state.place;
   const prepared=state.food!=null&&$('action').value==='eat';
   const affordable=choice&&(prepared?preparedPortionsAt(state.food,state.timeline.minute+minuteDurations.eat)>0:canAfford(state.moneyCents,choice.costCents??'0'));
   $('start').disabled=busy||!!a||!choice||wrong||!affordable;
   const walking=state.mobility!=null,walkingTrip=walking&&a?.id==='travel';
+  $('initiative-toggle').disabled=busy||!state.relationships||!!state.encounters?.active;
+  $('initiative-toggle').textContent=state.initiative?.enabled?'Desactivar propuestas de conversación':'Activar propuestas de conversación';
+  $('initiative-status').textContent=!state.relationships?'Activa primero las relaciones dinámicas.':state.initiative?.enabled?'Iniciativa de NPC activa. Tú decides si aceptas.':'Iniciativa de NPC desactivada.';
   $('relationships-enable').hidden=!state.population||!!state.relationships;$('relationships-enable').disabled=busy||!!a||!state.population||!!state.relationships;
   $('relationships-status').textContent=state.relationships?'Relaciones dinámicas activas. La cercanía evoluciona con el reloj y los encuentros.':state.population?'Puedes activar los vínculos dinámicos desde este momento, conservando el historial.':'Activa primero la población autónoma.';
   $('population-enable').hidden=!!state.population;$('population-enable').disabled=busy||!!a||!walking||!!state.population;
@@ -262,21 +268,24 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  }
  const shell=mountMinuteShell({doc,getState:()=>state,render,
   getAvailability:id=>encounterAvailability(state,id,activities,minuteDurations),
-  isBusy:()=>locked||!!state.event||mode!==null,
+  isBusy:()=>locked||!!state.event||!!state.initiative?.pending||mode!==null,
   onTalk:(npcId,duration)=>manual({type:'encounter.start',npcId,duration},{clearTarget:true})});
  $('talk-duration').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
  for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
  $('finish').onclick=()=>{const p=activityProgress(state.timeline);if(p)fast(p.remaining);};
- $('auto').onclick=()=>{if(locked||mode||state.event)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
+ $('auto').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
- $('resume').onclick=()=>{if(locked||mode||state.event||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
+ $('resume').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
  $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
  $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value,mode:$('travel-mode').value},{clearTarget:true});
  $('bicycle-buy').onclick=()=>manual({type:'activity.start',id:'bicycle.buy'},{clearTarget:true});
  $('car-buy').onclick=()=>manual({type:'activity.start',id:'car.buy'},{clearTarget:true});
  $('car-refuel').onclick=()=>manual({type:'activity.start',id:'car.refuel',litres:Number($('car-litres').value)},{clearTarget:true});
  $('redirect').onclick=()=>manual({type:'travel.redirect',destination:$('destination').value},{clearTarget:true});
+ $('initiative-toggle').onclick=()=>manual({type:'initiative.configure',enabled:!state.initiative?.enabled});
+ $('invitation-accept').onclick=()=>manual({type:'initiative.respond',accept:true});
+ $('invitation-decline').onclick=()=>manual({type:'initiative.respond',accept:false});
  $('relationships-enable').onclick=()=>manual({type:'relationships.enable'},{clearTarget:true});
  $('population-enable').onclick=()=>manual({type:'population.enable'},{clearTarget:true});
  $('mobility-enable').onclick=()=>manual({type:'mobility.enable'},{clearTarget:true});
