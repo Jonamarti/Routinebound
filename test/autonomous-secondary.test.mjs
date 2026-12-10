@@ -216,6 +216,9 @@ test('weekly enabled autocare and refused simultaneous offers preserve the same 
  assert.equal(drinks,baseline.automaticWaterMinutes??0);
  assert.deepEqual(receipts,baseline.receipts);assert.deepEqual(moves,baseline.foodMovements);
  assert.ok(validateMinuteFood(current.food,current.timeline.minute));
- assert.ok(npcDrinks>0);assert.ok(offers.length<=14);
+ // An ordinary week can satisfy hydration through meals and standalone care.
+ // Do not require unnecessary secondary drinks; compare the exact count.
+ assert.equal(npcDrinks,Object.values(baseline.npcReports).reduce((n,p)=>n+(p.automaticWaterMinutes??0),0));
+ assert.ok(offers.length<=14);
  t.diagnostic(JSON.stringify({paid,drinks,npcDrinks,offers:offers.length,secondaryOffers:offers.filter(o=>o.mode==='secondary').length,eaten:current.food.eaten,balance:current.moneyCents,health:current.needs.health/6000}));
 });
