@@ -76,7 +76,7 @@ export function mountMinuteShell({doc,getState,render}){
   const loc=world.places.find(p=>p.id===state.place);
   const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
   for(const p of world.places){
-   const b=markers.get(p.id);b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
+   const b=markers.get(p.id);b.textContent=p.icon+' '+p.name+(state.mobility&&busRules.stops.includes(p.id)?' · L1':'');b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
    b.setAttribute('aria-label',p.name+(state.mobility&&busRules.stops.includes(p.id)?' · Parada L1':'')+(p.id===loc?.id?' (ubicación actual)':' · Consultar'));
    b.setAttribute('aria-pressed',String(p.id===selected.id));
    if(p.id===loc?.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');
@@ -97,7 +97,7 @@ export function mountMinuteShell({doc,getState,render}){
    if(parkedCar){const p=walkingCoordinates(parkedCar);car.style.left=p.x+'%';car.style.top=p.y+'%';}
    $('walk-overlay').style.display='';
    drawLine('bus-line',busRules.stops.map(node=>walkingCoordinates({node})));
-   walker.className='walking-marker'+(state.timeline.activity?.route?.mode==='bus'&&state.timeline.activity.transitFarePaid?' transit-marker':'');
+   walker.className='walking-marker';
    const active=state.timeline.activity?.id==='travel'?state.timeline.activity:null;
    // Selecting another location previews an alternative but never changes
    // the route in progress until the explicit redirect command succeeds.
@@ -108,7 +108,10 @@ export function mountMinuteShell({doc,getState,render}){
     const elapsed=state.timeline.minute-active.start,p=walkingProgress(active.route,elapsed),geometry=walkingRouteGeometry(active.route,elapsed);
     drawLine('walk-done',geometry.traversed);drawLine('walk-ahead',geometry.remaining);
     $('location').append(el('p',p.travelledMeters+' m recorridos · '+p.remainingMeters+' m restantes · '+arrivalLabel(state.timeline.minute,active.end-state.timeline.minute)));
-    if(active.route.mode==='bus')$('location').append(el('p',p.phase==='wait'?'Esperando en la parada L1.':p.phase==='ride'?'En el autobús L1. Solo puedes bajar en una parada.':p.phase==='dwell'?'Autobús detenido en una parada. Puedes bajar aquí.':'Caminando entre el destino y la parada.'));
+    if(active.route.mode==='bus'){
+     if(active.transitFarePaid&&['ride','dwell'].includes(p.phase))walker.className+=' transit-marker';
+     $('location').append(el('p',p.phase==='wait'?'Esperando en la parada L1.':p.phase==='ride'?(active.transitFarePaid?'En el autobús L1. Solo puedes bajar en una parada.':'Autobús en la parada L1. Listo para subir.'):p.phase==='dwell'?'Autobús detenido en una parada. Puedes bajar aquí.':'Caminando entre el destino y la parada.'));
+    }
    }else{drawLine('walk-done',[]);drawLine('walk-ahead',[]);}
   }else{walker.hidden=true;bicycle.hidden=true;car.hidden=true;$('walk-overlay').style.display='none';drawLine('walk-done',[]);drawLine('walk-ahead',[]);drawLine('walk-preview',[]);drawLine('bus-line',[]);$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
   updateCamera();
