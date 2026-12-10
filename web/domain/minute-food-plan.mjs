@@ -38,7 +38,7 @@ export function planFoodProvision(s,catalog,durations){
   if(left<0)return false;
   return !obligation.place||trip(place,obligation.place,bicycle,left).duration<=left;
  };
- if(needs.hydration<30)return fits(durations.water,s.place)?{id:'water',duration:durations.water,planned,reason:'urgent_care'}:null;
+ if(needs.hydration<30)return (!s.mobility||fits(durations.water,s.place))?{id:'water',duration:durations.water,planned,reason:'urgent_care'}:null;
  const owned=product=>foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product);
  const missing=n=>Object.fromEntries(ingredients.map(k=>[k,Math.max(0,n-owned(k))]));
  const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
