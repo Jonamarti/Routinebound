@@ -56,12 +56,12 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  for(const [id,dx,dy] of [['map-up',0,20],['map-down',0,-20],['map-left',20,0],['map-right',-20,0]])
   $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
- const encounterMessages={POPULATION_DISABLED:'Activa primero la población autónoma.',NPC_NOT_NEARBY:'Debéis coincidir físicamente.',NPC_IN_TRANSIT:'Está en tránsito; conversa cuando coincidáis en un lugar.',NPC_BUSY:'Ahora no está disponible.',NPC_NO_TIME:'No hay tiempo suficiente antes de otra actividad.',ACTIVITY_BUSY:'Termina tu actividad antes de conversar.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',EVENT_PENDING:'Resuelve la decisión pendiente.'};
+ const encounterMessages={SECONDARY_INCOMPATIBLE:'Necesitas una actividad principal compatible en este lugar.',SECONDARY_BUSY:'Ya hay una acción secundaria en curso.',POPULATION_DISABLED:'Activa primero la población autónoma.',NPC_NOT_NEARBY:'Debéis coincidir físicamente.',NPC_IN_TRANSIT:'Está en tránsito; conversa cuando coincidáis en un lugar.',NPC_BUSY:'Ahora no está disponible.',NPC_NO_TIME:'No hay tiempo suficiente antes de otra actividad.',ACTIVITY_BUSY:'Termina tu actividad antes de conversar.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',EVENT_PENDING:'Resuelve la decisión pendiente.'};
  function renderContact(){
   const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
   const snapshot=getState(),views=contacts.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
   $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.length+' contactos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Amistad'||v.category==='Familia').length+' familia/amistad · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
-  if(!n){$('talk-start').disabled=true;return;}
+  if(!n){$('talk-start').disabled=true;$('talk-mode').disabled=true;return;}
   const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id),history=state.encounters?.history[n.id];
   $('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));
   if(state.population){
@@ -72,12 +72,13 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   }
   const bond=playerRelationship(state,n.id);
   if(bond)$('contact-info').append(el('h4','Tu vínculo'),el('p',bond.category+' · Cercanía: '+bond.closeness+'/100 · Confianza: '+bond.trust+'/100'),el('p',bond.trend+'.'));
-  const q=getAvailability(n.id),duration=Number($('talk-duration').value),busy=isBusy();
+  const mode=$('talk-mode').value,q=getAvailability(n.id,mode),duration=Number($('talk-duration').value),busy=isBusy();
+  $('talk-mode').disabled=busy;
   $('talk-duration').disabled=busy||q.code!=='OK';
   $('talk-start').disabled=busy||q.code!=='OK'||![5,10,15].includes(duration)||duration>q.availableMinutes;
-  $('talk-status').textContent=q.code==='OK'?'Disponible hasta '+q.availableMinutes+' min'+(duration>q.availableMinutes?'. Elige una duración menor.':'.'):encounterMessages[q.code]??'No disponible.';
+  $('talk-status').textContent=q.code==='OK'?'Disponible hasta '+q.availableMinutes+' min'+(mode==='secondary'?' sin detener la actividad principal':'')+(duration>q.availableMinutes?'. Elige una duración menor.':'.'):encounterMessages[q.code]??'No disponible.';
  }
- $('talk-start').onclick=()=>{if(contact&&!$('talk-start').disabled)onTalk(contact,Number($('talk-duration').value));};
+ $('talk-start').onclick=()=>{if(contact&&!$('talk-start').disabled)onTalk(contact,Number($('talk-duration').value),$('talk-mode').value);};
  const contactButtons=new Map();
  for(const n of contacts){
   const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
