@@ -87,6 +87,18 @@ export function walkingCoordinates(p){
  const e=edgeById(p.edge),a=nodes[e.a],b=nodes[e.b],f=p.offset/e.meters;
  return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f};
 }
+// Presentation geometry uses the exact same segments and elapsed minutes as
+// the authoritative walk. Preview, completed and remaining paths are read-only.
+export function walkingRouteGeometry(route,elapsed=0){
+ const progress=walkingProgress(route,elapsed);
+ const origin=walkingCoordinates(route.origin);
+ const ends=route.segments.map(s=>walkingCoordinates(atEdge(edgeById(s.edge),s.to)));
+ const current=walkingCoordinates(progress.position);
+ const traversed=[origin,...ends.slice(0,progress.segmentIndex)];
+ const last=traversed.at(-1);
+ if(last.x!==current.x||last.y!==current.y)traversed.push(current);
+ return {traversed,remaining:[current,...ends.slice(progress.segmentIndex)],current};
+}
 export function createWalkingState(place){return {version:1,position:nodePosition(place)};}
 export function currentWalkingPosition(state){
  if(!state.mobility)return null;
@@ -99,7 +111,7 @@ export function validateWalkingState(state){
  if(a?.id==='travel'){
   validateWalkingRoute(a.route);
   check(state.place===null&&a.route.destination===a.destination&&a.end-a.start===a.route.duration&&
-   JSON.stringify(m.position)===JSON.stringify(a.route.origin),'INVALID_WALK_STATE');
+   (m.position.node!==undefined?m.position.node===a.route.origin.node:m.position.edge===a.route.origin.edge&&m.position.offset===a.route.origin.offset),'INVALID_WALK_STATE');
  }else{
   check(state.place===(m.position.node??null),'INVALID_WALK_STATE');
   check(!a||!Object.hasOwn(a,'route'),'INVALID_WALK_STATE');
