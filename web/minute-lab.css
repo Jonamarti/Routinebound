@@ -24,3 +24,6 @@
 .minute-game .map-destinations{flex-wrap:wrap}
 .minute-game #m-travel-mode{flex:0 1 auto;min-width:105px}
 #m-bicycle-status,#m-bicycle-info{color:var(--muted)}
+
+.car-marker{position:absolute;display:grid;place-items:center;min-width:24px;height:24px;background:#172b32;border:1px solid #e8bf82;border-radius:50%;font-size:14px;z-index:2;pointer-events:none}
+#m-car-status,#m-car-info,#m-car-fuel-quote{color:var(--muted)}
