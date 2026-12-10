@@ -5,6 +5,8 @@ import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-
 import {quotePhysicalTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition,carAvailable,currentCarPosition} from './domain/walking.mjs';
 import {carRules,quoteCarRefuel,microlitresPerLitre,carFuelRequired} from './domain/car.mjs';
 import {transportPreference} from './domain/transport-policy.mjs';
+import {fuelPolicyAt,essentialReserveCents,autoFuelRules} from './domain/fuel-budget.mjs';
+import {forecastFuelDemand} from './domain/minute-fuel-plan.mjs';
 import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
@@ -25,7 +27,7 @@ const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
 const duration=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
 const fuelText=amount=>(amount/microlitresPerLitre).toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:3})+' L';
 const travelLabel=mode=>mode==='car'?'en coche':mode==='bike'?'en bicicleta':'a pie';
-const labels={CAR_UNAVAILABLE:'El coche no está en tu ubicación actual.',CAR_ALREADY_OWNED:'Ya tienes un coche.',CAR_PARKING:'No se puede aparcar en ese destino. Elige otro lugar o camina.',CAR_ACCESS:'No hay acceso para coches desde esa posición.',INSUFFICIENT_FUEL:'No hay combustible suficiente para completar el trayecto.',INVALID_FUEL_QUANTITY:'Indica una cantidad entera de litros entre 1 y 40.',FUEL_TANK_CAPACITY:'La cantidad supera la capacidad del depósito.',INVALID_TRANSPORT_PREFERENCE:'La preferencia de transporte no es válida.',BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
+const labels={INVALID_FUEL_POLICY:'Configuración de repostaje no válida.',FUEL_BUDGET_LIMIT:'El repostaje automático supera el presupuesto disponible.',CAR_UNAVAILABLE:'El coche no está en tu ubicación actual.',CAR_ALREADY_OWNED:'Ya tienes un coche.',CAR_PARKING:'No se puede aparcar en ese destino. Elige otro lugar o camina.',CAR_ACCESS:'No hay acceso para coches desde esa posición.',INSUFFICIENT_FUEL:'No hay combustible suficiente para completar el trayecto.',INVALID_FUEL_QUANTITY:'Indica una cantidad entera de litros entre 1 y 40.',FUEL_TANK_CAPACITY:'La cantidad supera la capacidad del depósito.',INVALID_TRANSPORT_PREFERENCE:'La preferencia de transporte no es válida.',BICYCLE_UNAVAILABLE:'La bicicleta no está en tu ubicación actual.',BICYCLE_ALREADY_OWNED:'Ya tienes una bicicleta.',MOBILITY_DISABLED:'Activa la red de movilidad antes de comprar o usar una bicicleta.',NO_ROUTE:'No existe una ruta hasta ese lugar.',INVALID_DESTINATION:'Ya estás en ese lugar o el destino no es válido.',FOOD_STOCK:'No hay existencias suficientes. Cancela la actividad si está bloqueada y vuelve a planificar.',FOOD_CAPACITY:'No hay espacio suficiente para las provisiones.',FOOD_BUDGET_LIMIT:'Presupuesto semanal de alimentación insuficiente.',FOOD_CONFIG:'El presupuesto o el número de raciones no es válido.',EVENT_PENDING:'Decisión pendiente. Resuelve el evento y reanuda el salto.',INSUFFICIENT_FUNDS:'Fondos insuficientes. Puedes cancelar la actividad bloqueada.',WRONG_LOCATION:'Debes estar en el lugar indicado.',ACTIVITY_BUSY:'Ya hay una actividad en curso.',SLOT_ALREADY_SERVED:'Este bloque ya se ha completado.',CLOCK_HORIZON:'Límite del reloj alcanzado.'};
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
@@ -51,6 +53,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  select('destination',world.places.map(p=>[p.id,p.name]),'work');
  select('travel-mode',[['walk','A pie'],['bike','Bicicleta'],['car','Coche']],'walk');
  $('car-litres').value='10';
+ select('auto-fuel-mode',[['manual','Solo manual'],['auto','Automático']],fuelPolicyAt(state).enabled?'auto':'manual');
+ function syncFuel(){const p=fuelPolicyAt(state);$('auto-fuel-mode').value=p.enabled?'auto':'manual';$('auto-fuel-budget').value=formatEuros(p.budgetCents);}
+ syncFuel();
  select('auto-transport',[['auto','Automático equilibrado'],['prefer_car','Preferir coche'],['walk','Siempre a pie']],transportPreference(state));
  select('edit-day',dayNames.map((name,i)=>[i,name]),clockParts(state.timeline.minute).dayIndex);
  select('edit-hour',Array.from({length:24},(_,i)=>[i,hhmm(i)]),clockParts(state.timeline.minute).hour);
@@ -71,12 +76,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   timer=schedule(()=>{if(token!==generation)return;timer=null;tick();},ms);
  }
  function newReport(){
-  report={startMoney:state.moneyCents,elapsed:0,paid:0,practice:0,minutes:{},missedMeals:0,walkingMeters:0,cyclingMeters:0,drivingMeters:0};
+  report={startMoney:state.moneyCents,elapsed:0,paid:0,practice:0,minutes:{},missedMeals:0,walkingMeters:0,cyclingMeters:0,drivingMeters:0,autoFuelSpent:0n};
  }
  function collect(r){
   if(!report)return;
   report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
   report.walkingMeters+=r.travelMeters.walk;report.cyclingMeters+=r.travelMeters.bike;report.drivingMeters+=r.travelMeters.car??0;
+  report.autoFuelSpent+=r.receipts.filter(e=>e.reason==='vehicle.fuel'&&e.automatic).reduce((n,e)=>n-BigInt(e.deltaCents),0n);
   report.missedMeals+=r.decisions.filter(d=>d.reason==='no_prepared_meal').length;
   for(const [id,n] of Object.entries(r.activityMinutes))report.minutes[id]=(report.minutes[id]??0)+n;
  }
@@ -112,7 +118,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='activity.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='fuel.configure'?'Configuración de repostaje guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();return r;
  }
  function bars(id,values,names){
@@ -179,6 +185,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('redirect').hidden=!walkingTrip;$('redirect').disabled=busy||!walkingTrip||!walkQuote?.duration||selected===a?.destination;
   $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;
   const preference=transportPreference(state);
+  const fuelPolicy=fuelPolicyAt(state),fuelBlocked=busy||!!a||!car;
+  $('auto-fuel-mode').disabled=$('auto-fuel-budget').disabled=$('auto-fuel-save').disabled=fuelBlocked;
+  const fuelInfo=!car?'Compra un coche para configurar su repostaje.':
+   (fuelPolicy.enabled?'Repostaje automático activo.':'Repostaje manual.')+' Gastado esta semana: '+formatEuros(fuelPolicy.spentCents)+' € de '+formatEuros(fuelPolicy.budgetCents)+' €. Reserva de vivienda y alimentación: '+formatEuros(essentialReserveCents(state))+' €. Umbral habitual: '+fuelText(autoFuelRules.lowMicrolitres)+'; objetivo: '+fuelText(autoFuelRules.targetMicrolitres)+'. Consumo potencial de las próximas 24 h: '+fuelText(forecastFuelDemand(state,activities))+'.';
+  $('auto-fuel-info').textContent=fuelInfo+(fuelPolicy.enabled&&preference==='walk'?' El modo siempre a pie suspende el repostaje automático.':'');
   $('auto-transport').value=preference;$('auto-transport').disabled=busy||!!a||!walking;
   const bikeAvailability=!bike?'Sin bicicleta propia.':bikeHere?'Bicicleta disponible aquí.':'Bicicleta aparcada en otro lugar.';
   const carAvailability=!car?'Sin coche propio.':carHere?'Coche disponible aquí.':'Coche estacionado en otro lugar.';
@@ -223,7 +234,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    const n=el('li',hhmm(b.start)+'–'+hhmm(b.end)+' · '+activities[b.id].label);
    if(time.hour>=b.start&&time.hour<b.end)n.className='current-slot';return n;
   }));
-  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.walkingMeters?' · Caminado: '+(report.walkingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.cyclingMeters?' · Bicicleta: '+(report.cyclingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.drivingMeters?' · Coche: '+(report.drivingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km · Combustible: '+fuelText(carFuelRequired(report.drivingMeters))+' (valor '+(carFuelRequired(report.drivingMeters)*carRules.priceCentsPerLitre/microlitresPerLitre/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'})+')':'')+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
+  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.walkingMeters?' · Caminado: '+(report.walkingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.cyclingMeters?' · Bicicleta: '+(report.cyclingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.drivingMeters?' · Coche: '+(report.drivingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km · Combustible: '+fuelText(carFuelRequired(report.drivingMeters))+' (valor '+(carFuelRequired(report.drivingMeters)*carRules.priceCentsPerLitre/microlitresPerLitre/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'})+')':'')+(report.autoFuelSpent?' · Repostaje automático: '+formatEuros(report.autoFuelSpent.toString())+' €':'')+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
   $('breakdown').replaceChildren(...Object.entries(report?.minutes??{}).map(([id,n])=>el('li',activities[id].label+': '+duration(n))));
   $('log').replaceChildren(...state.log.map(line=>el('p',line)));
  }
@@ -241,6 +252,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('car-refuel').onclick=()=>manual({type:'activity.start',id:'car.refuel',litres:Number($('car-litres').value)},{clearTarget:true});
  $('redirect').onclick=()=>manual({type:'travel.redirect',destination:$('destination').value},{clearTarget:true});
  $('mobility-enable').onclick=()=>manual({type:'mobility.enable'},{clearTarget:true});
+ $('auto-fuel-save').onclick=()=>{try{const budgetCents=parseEuros($('auto-fuel-budget').value);const r=manual({type:'fuel.configure',enabled:$('auto-fuel-mode').value==='auto',budgetCents});if(r?.ok)syncFuel();}catch{status=labels.INVALID_FUEL_POLICY;render();}};
  $('auto-transport').onchange=()=>manual({type:'mobility.configure',preference:$('auto-transport').value});
  $('cancel').onclick=()=>manual({type:'activity.cancel'});
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
@@ -253,7 +265,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('food-buy').onclick=()=>manual({type:'activity.start',id:'domestic.buy',quantities:{rice:Number($('food-rice').value),vegetables:Number($('food-vegetables').value)}},{clearTarget:true});
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});
- $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
  render();
  return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
 }

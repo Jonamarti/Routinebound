@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mountMinuteLab,minuteSaveKey,fastChunkMinutes} from '../web/minute-lab.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
+import {consumeCarFuel} from '../web/domain/car.mjs';
 
 const html=readFileSync(new URL('../web/minute.html',import.meta.url),'utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
@@ -605,5 +606,56 @@ test('automatic preference text distinguishes the parked vehicles and explicit w
   x.get('auto-transport').value='walk';x.get('auto-transport').onchange();
   assert.match(x.get('auto-transport-info').textContent,/siempre irán a pie/);
   assert.deepEqual(x.state().mobility.car.position,{node:'work'});
+ }finally{x.dispose();}
+});
+
+test('automatic refuel settings are opt-in, persist, and charge the configured allowance only at completion',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work',week:Array.from({length:7},()=>Array(24).fill('rest'))});
+ s.moneyCents='300000';
+ const started=executeMinuteCommand(s,{type:'activity.start',id:'car.buy'});
+ assert.ok(started.ok);
+ const bought=executeMinuteCommand(started.state,{type:'advance',minutes:30});
+ assert.ok(bought.ok);
+ bought.state.mobility.car=consumeCarFuel(bought.state.mobility.car,40000);
+ const x=session({state:bought.state});
+ try{
+  x.click('tab-economy');
+  assert.equal(x.get('auto-fuel-mode').value,'manual');assert.equal(x.get('auto-fuel-budget').value,'16,00');
+  x.get('auto-fuel-mode').value='auto';x.get('auto-fuel-budget').value='3,20';x.click('auto-fuel-save');
+  assert.equal(x.state().mobility.fuelPolicy.enabled,true);
+  assert.equal(x.state().mobility.fuelPolicy.budgetCents,'320');
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.state().moneyCents,'60000');
+  assert.match(x.get('auto-fuel-info').textContent,/Repostaje automático activo/);
+  assert.match(x.get('auto-fuel-info').textContent,/126,00 €/);
+  x.click('plus1');x.drain();
+  assert.equal(x.state().timeline.activity.id,'car.refuel');assert.equal(x.state().timeline.activity.automaticFuel,true);
+  assert.equal(x.state().moneyCents,'60000');assert.equal(x.get('auto-fuel-save').disabled,true);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,35);assert.equal(x.state().moneyCents,'59680');
+  assert.equal(x.state().mobility.car.fuelMicrolitres,4000000);
+  assert.match(x.get('auto-fuel-info').textContent,/Gastado esta semana: 3,20 € de 3,20 €/);
+  assert.match(x.get('summary').textContent,/Repostaje automático: 3,20 €/);
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.equal(y.get('auto-fuel-mode').value,'auto');assert.equal(y.get('auto-fuel-budget').value,'3,20');
+  assert.match(y.get('auto-fuel-info').textContent,/Gastado esta semana: 3,20 €/);
+  y.get('auto-fuel-budget').value='-1';y.click('auto-fuel-save');
+  assert.equal(y.state().mobility.fuelPolicy.budgetCents,'320');
+  assert.match(y.get('status').textContent,/no válida/);
+  y.click('tab-settings');y.get('auto-transport').value='walk';y.get('auto-transport').onchange();
+  assert.match(y.get('auto-fuel-info').textContent,/siempre a pie suspende/);
+ }finally{y.dispose();}
+});
+test('new game and reset leave automatic fuel disabled and never grant a car',()=>{
+ const x=session();
+ try{
+  assert.equal(x.get('auto-fuel-mode').value,'manual');
+  assert.equal(x.get('auto-fuel-save').disabled,true);
+  assert.match(x.get('auto-fuel-info').textContent,/Compra un coche/);
+  x.click('tab-settings');x.click('reset');
+  assert.equal(x.state().mobility.car,undefined);
+  assert.equal(x.get('auto-fuel-mode').value,'manual');
+  assert.equal(x.get('auto-fuel-budget').value,'16,00');
  }finally{x.dispose();}
 });
