@@ -1094,3 +1094,60 @@ test('separate opt-in enables background invitation with explicit consent and pr
   assert.match(x.get('summary').textContent,/Práctica social adicional: 5 min/);
  }finally{x.dispose();}
 });
+
+test('NPC social life is opt-in and observable only when Alex physically shares their place',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,place:'park',minute:540,week});
+ for(const id of ['m','f']){
+  const n=s.population.actors[id];n.place='park';n.mobility.position={node:'park'};
+  n.week=Array.from({length:7},()=>Array(24).fill('social'));
+ }
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.match(x.get('npc-social-status').textContent,/No se iniciarán/);
+  x.click('npc-social-toggle');
+  assert.equal(x.state().npcSocial.enabled,true);assert.equal(x.state().timeline.minute,540);
+  assert.equal(Object.keys(x.state().relationships.edges).length,4);
+  x.click('plus5');x.drain();x.click('plus5');x.drain();x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,555);assert.equal(x.state().npcSocial.active.end,565);
+  assert.match(x.get('nearby-npcs').textContent,/Elena y Sara están conversando/);
+  assert.equal(x.get('invitation').hidden,true);
+  x.click('nearby-m');assert.equal(x.get('talk-start').disabled,true);
+  assert.match(x.get('talk-status').textContent,/Ahora no está disponible/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/Sara|Conocida nueva/);
+  const saved=x.state();x.dispose();
+  const y=session({data:x.data});
+  try{
+   assert.deepEqual(y.state(),saved);
+   assert.match(y.get('nearby-npcs').textContent,/Elena y Sara están conversando/);
+   y.click('tab-settings');y.click('npc-social-toggle');
+   assert.equal(y.state().npcSocial.enabled,false);assert.equal(y.state().npcSocial.active.end,565);
+   y.click('plus5');y.drain();y.click('plus5');y.drain();
+   assert.equal(y.state().timeline.minute,565);assert.equal(y.state().npcSocial.active,null);
+   assert.equal(y.state().npcSocial.history.minutes,10);assert.equal(Object.keys(y.state().relationships.edges).length,6);
+   assert.doesNotMatch(y.get('nearby-npcs').textContent,/están conversando/);
+   y.click('nearby-m');assert.equal(y.get('talk-start').disabled,false);
+  }finally{y.dispose();}
+ }finally{x.dispose();}
+});
+test('remote NPC meetings never appear in map or contact history and do not pause a paid advance',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('work'));
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,place:'work',minute:540,week});
+ for(const id of ['m','f']){
+  const n=s.population.actors[id];n.place='park';n.mobility.position={node:'park'};
+  n.week=Array.from({length:7},()=>Array(24).fill('social'));
+ }
+ const x=session({state:s});
+ try{
+  x.click('npc-social-toggle');x.click('hour');x.drain();
+  assert.equal(x.state().timeline.minute,600);assert.equal(x.state().npcSocial.history.minutes,10);
+  assert.equal(x.state().moneyCents,'45900');assert.equal(x.get('invitation').hidden,true);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Elena|Sara|conversando/);
+  x.click('place-park');assert.doesNotMatch(x.get('nearby-npcs').textContent,/Elena|Sara|conversando/);
+  x.click('tab-contacts');x.click('contact-m');
+  assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
+  assert.match(x.get('contact-info').textContent,/Aún no habéis conversado/);
+  assert.doesNotMatch(x.get('contact-info').textContent,/Sara|10 min compartidos/);
+ }finally{x.dispose();}
+});

@@ -103,6 +103,10 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
    b.id='m-nearby-'+n.id;b.onclick=()=>{contact=n.id;showView('contacts');renderContact();$('contact-back').focus();};
    row.append(b);return row;
   }):[el('p',state.population?'No ves a nadie conocido cerca.':'Población autónoma aún no activada.')]));
+  const npcMeeting=state.npcSocial?.active;
+  if(npcMeeting&&npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
+   $('nearby-npcs').append(el('p',npcMeeting.participants.map(id=>nearby.find(n=>n.id===id).name).join(' y ')+' están conversando.'));
+  }
   for(const [id,marker] of npcMarkers){const person=nearby.find(n=>n.id===id&&n.context==='street');marker.hidden=!person;if(person){const p=walkingCoordinates(person.position);marker.style.left=p.x+'%';marker.style.top=p.y+'%';}else{marker.style.left='';marker.style.top='';}}
   renderContact();
   const loc=world.places.find(p=>p.id===state.place);

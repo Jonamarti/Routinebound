@@ -28,6 +28,17 @@ function timeWindow(actor,catalog){
  }
  return Math.max(0,window);
 }
+// Both autonomous participants must independently have leisure available.
+// Reuse the same protected-departure and routine decisions as player contact.
+export function autonomousLeisureWindow(actor,catalog,durations){
+ if(actor.place===null||actor.event||actor.timeline.activity?.secondary||!availableActor(actor))return 0;
+ if(!free(minutePlannedAt(actor.week,actor.timeline.minute)))return 0;
+ const needs=readMinuteNeeds(actor.needs);
+ if(needs.energy<12||needs.hydration<30||needs.satiety<25||needs.hygiene<20)return 0;
+ const idle={...actor,timeline:{minute:actor.timeline.minute,activity:null}};
+ const decision=planMinuteRoutine(idle,catalog,durations);
+ return free(decision.id)?Math.min(timeWindow(actor,catalog),decision.duration):0;
+}
 export function encounterAvailability(s,npcId,catalog,durations){
  const denied=code=>({availableMinutes:0,code});
  if(!s.population)return denied('POPULATION_DISABLED');
@@ -120,10 +131,14 @@ export function validateEncounters(s){
  }
  for(const id of populationIds){
   const npc=npcActor(s,id),activity=npc?.timeline.activity;
-  const participating=!!a&&a.npcId===id;
+  const playerParticipating=!!a&&a.npcId===id;
+  const npcSession=s.npcSocial?.active;
+  const npcParticipating=!!npcSession&&Array.isArray(npcSession.participants)&&npcSession.participants.includes(id);
+  check(!(playerParticipating&&npcParticipating),'INVALID_ENCOUNTER');
   const conversational=activity?.id==='conversation'||activity?.secondary?.id==='conversation';
-  check(conversational===participating,'INVALID_ENCOUNTER');
-  if(participating){const talk=secondary?activity?.secondary:activity;check(talk?.id==='conversation'&&talk.start===a.start&&talk.end===a.end&&npc.place===a.place,'INVALID_ENCOUNTER');}
+  check(conversational===(playerParticipating||npcParticipating),'INVALID_ENCOUNTER');
+  if(playerParticipating){const talk=secondary?activity?.secondary:activity;check(talk?.id==='conversation'&&talk.start===a.start&&talk.end===a.end&&npc.place===a.place,'INVALID_ENCOUNTER');}
+  if(npcParticipating)check(activity?.id==='conversation'&&activity.start===npcSession.start&&activity.end===npcSession.end&&npc.place===npcSession.place,'INVALID_NPC_ENCOUNTER');
  }
  return true;
 }
