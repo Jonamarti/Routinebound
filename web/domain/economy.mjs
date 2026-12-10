@@ -114,3 +114,9 @@ export function settleMinuteEnd(balance,id,activity,minuteAfter,completed){
  if(minuteAfter%1440===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});
  return settle(balance,movements);
 }
+
+// A ticket is paid on boarding, independently of minute-end housing.
+export function settleTransitFare(balance,line,fareCents){
+ requireMoney(typeof line==='string'&&line.length>0&&validCost(fareCents)&&fareCents!=='0','INVALID_TRANSIT_FARE');
+ return settle(balance,[{reason:'transport.fare',target:line,deltaCents:(-BigInt(fareCents)).toString(),requiresFunds:true}]);
+}
