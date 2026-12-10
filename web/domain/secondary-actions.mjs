@@ -1,6 +1,7 @@
 // #32: one primary interval, at most one compatible secondary action.
 // Secondary minutes are a subset of elapsed minutes, not extra time.
 import {validMinute,addMinutes} from './clock.mjs';
+import {NEED_SCALE} from './minute-needs.mjs';
 export const waterCompatible=Object.freeze(['work','study','train','rest','social','domestic.cook']);
 export const talkCompatible=Object.freeze(['work','study','train','rest','social']);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -41,4 +42,11 @@ export function minuteAttention(activity,minute){
  const anchor=Math.floor((b.start-activity.start)*p/100);
  const primary=Math.floor((after-anchor)/2)>Math.floor((before-anchor)/2);
  return {primary,social:!primary};
+}
+
+// The same urgent hydration threshold as the ordinary routine planner.
+// Select only at the beginning of an actual minute; no extra elapsed time.
+export const automaticHydrationThreshold=30*NEED_SCALE;
+export function shouldDrinkDuringActivity(actor){
+ return actor.needs.hydration<automaticHydrationThreshold&&secondaryAvailable(actor,'water');
 }

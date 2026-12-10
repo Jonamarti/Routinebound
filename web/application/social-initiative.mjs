@@ -7,20 +7,20 @@ import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
 import {planFoodProvision} from '../domain/minute-food-plan.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {preparedPortionsAt} from '../domain/minute-food.mjs';
-import {populationIds} from './minute-population.mjs';
-import {encounterAvailability} from './minute-encounters.mjs';
+import {populationIds,npcActor} from './minute-population.mjs';
+import {encounterAvailability,secondaryEncounterAvailability} from './minute-encounters.mjs';
 export const initiativeRules=Object.freeze({
  interval:15,cooldown:MINUTES_PER_DAY,globalCooldown:60,minimumCloseness:2500,
  familyContactGap:720,friendContactGap:MINUTES_PER_DAY,preferredDuration:10
 });
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const free=id=>id==='rest'||id==='social';
-export function configureInitiative(state,enabled){
+export function configureInitiative(state,enabled,duringActivities){
  check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
- check(typeof enabled==='boolean','INVALID_INITIATIVE');
+ check(typeof enabled==='boolean'&&(duringActivities===undefined||typeof duringActivities==='boolean'),'INVALID_INITIATIVE');
  check(!state.event,'EVENT_PENDING');check(!state.encounters?.active,'ENCOUNTER_BUSY');
  check(!state.initiative?.pending,'INVITATION_PENDING');
- return {...(state.initiative??{version:1,startedAt:state.timeline.minute,lastOffered:{},pending:null}),enabled};
+ return {...(state.initiative??{version:1,startedAt:state.timeline.minute,lastOffered:{},pending:null}),enabled,...(duringActivities===undefined?{}:{duringActivities})};
 }
 export function nextInitiativeBoundary(minute){
  return nextBoundary(minute,initiativeRules.interval);
@@ -44,6 +44,21 @@ function availableWindow(state,id,catalog,durations){
  const window=Math.min(q.availableMinutes,decision.duration);
  return window>=initiativeRules.preferredDuration?initiativeRules.preferredDuration:window>=5?5:0;
 }
+function offerWindow(state,id,catalog,durations){
+ const exclusive=availableWindow(state,id,catalog,durations);
+ if(exclusive)return {duration:exclusive};
+ if(!state.initiative?.duringActivities||state.event||state.encounters?.active)return null;
+ const npc=npcActor(state,id),playerAction=state.timeline.activity?.id,npcAction=npc?.timeline.activity?.id;
+ // Reserve the secondary mode for conversations that actually overlap
+ // a productive activity. Ordinary leisure invitations keep their old mode.
+ if(![playerAction,npcAction].some(id=>['work','study','train'].includes(id)))return null;
+ const needs=readMinuteNeeds(state.needs);
+ if(needs.energy<12||needs.hydration<30||needs.satiety<25||needs.hygiene<20)return null;
+ const q=secondaryEncounterAvailability(state,id);
+ if(q.code!=='OK')return null;
+ const duration=q.availableMinutes>=initiativeRules.preferredDuration?initiativeRules.preferredDuration:q.availableMinutes>=5?5:0;
+ return duration?{duration,mode:'secondary'}:null;
+}
 function motivation(state,id){
  const edge=state.relationships?.edges[relationshipKey(id,'p')],now=state.timeline.minute;
  if(!edge||projectRelationship(edge,now).closeness<initiativeRules.minimumCloseness)return null;
@@ -64,13 +79,13 @@ export function proposeInvitation(state,catalog,durations){
   if(last!==undefined&&now-last<initiativeRules.cooldown)continue;
   const priority=motivation(state,id);
   if(priority===null)continue;
-  const duration=availableWindow(state,id,catalog,durations);
-  if(duration)candidates.push({id,duration,priority});
+  const offer=offerWindow(state,id,catalog,durations);
+  if(offer)candidates.push({id,...offer,priority});
  }
  // Stable tie-break, no random draw depending on simulation chunk size.
  candidates.sort((a,b)=>b.priority-a.priority||a.id.localeCompare(b.id,'en'));
  const c=candidates[0];
- return c?{npcId:c.id,minute:now,duration:c.duration,place:state.place}:null;
+ return c?{npcId:c.id,minute:now,duration:c.duration,place:state.place,...(c.mode?{mode:c.mode}:{})}:null;
 }
 export function recordInvitation(policy,offer){
  return {...policy,lastOffered:{...policy.lastOffered,[offer.npcId]:offer.minute},pending:{...offer}};
@@ -78,7 +93,7 @@ export function recordInvitation(policy,offer){
 export function validateInitiative(state,catalog,durations){
  if(!Object.hasOwn(state,'initiative'))return true;
  const p=state.initiative,now=state.timeline.minute;
- check(state.population&&state.relationships&&p&&Object.keys(p).length===5&&p.version===1&&typeof p.enabled==='boolean'&&
+ check(state.population&&state.relationships&&p&&Object.keys(p).length===(Object.hasOwn(p,'duringActivities')?6:5)&&(!Object.hasOwn(p,'duringActivities')||typeof p.duringActivities==='boolean')&&p.version===1&&typeof p.enabled==='boolean'&&
   validMinute(p.startedAt)&&p.startedAt<=now&&p.startedAt>=state.relationships.startedAt&&p.lastOffered&&
   typeof p.lastOffered==='object'&&!Array.isArray(p.lastOffered)&&Object.hasOwn(p,'pending'),'INVALID_INITIATIVE');
  for(const [id,m] of Object.entries(p.lastOffered)){
@@ -86,10 +101,11 @@ export function validateInitiative(state,catalog,durations){
  }
  if(p.pending!==null){
   const a=p.pending;
-  check(p.enabled&&a&&Object.keys(a).length===4&&populationIds.includes(a.npcId)&&a.minute===now&&
+  check(p.enabled&&a&&Object.keys(a).length===(a.mode==='secondary'?5:4)&&(!Object.hasOwn(a,'mode')||a.mode==='secondary')&&populationIds.includes(a.npcId)&&a.minute===now&&
    p.lastOffered[a.npcId]===now&&a.place===state.place&&a.place!==null&&
    (a.duration===5||a.duration===10)&&!state.event&&!state.encounters?.active,'INVALID_INVITATION');
-  check(motivation(state,a.npcId)!==null&&availableWindow(state,a.npcId,catalog,durations)===a.duration,'INVALID_INVITATION');
+  const offer=offerWindow(state,a.npcId,catalog,durations);
+  check(motivation(state,a.npcId)!==null&&offer?.duration===a.duration&&offer?.mode===a.mode,'INVALID_INVITATION');
  }
  return true;
 }
