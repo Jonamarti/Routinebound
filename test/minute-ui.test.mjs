@@ -400,7 +400,8 @@ test('old saved fixed-duration travel remains unchanged until explicitly enabled
 test('manual bicycle purchase and travel update the map, wallet and availability',()=>{
  const x=session({state:createMinuteGame({profile:'basic',walking:true,place:'work'})});
  try{
-  assert.equal(x.get('travel-mode').disabled,true);
+  assert.equal(x.get('travel-mode').disabled,false);
+  assert.equal(x.get('travel-mode').children.find(o=>o.value==='bike').disabled,true);
   assert.equal(x.get('bicycle-marker').hidden,true);
   x.click('tab-economy');assert.match(x.get('bicycle-info').textContent,/120,00 €/);
   x.click('bicycle-buy');assert.equal(x.state().timeline.activity.id,'bicycle.buy');
@@ -422,7 +423,8 @@ test('manual bicycle purchase and travel update the map, wallet and availability
   x.click('place-home');x.click('travel');x.click('finish');x.drain();
   assert.equal(x.state().timeline.minute,30);assert.equal(x.state().place,'home');
   assert.match(x.get('bicycle-status').textContent,/Bicicleta aparcada: Dojo/);
-  assert.equal(x.get('travel-mode').disabled,true);
+  assert.equal(x.get('travel-mode').disabled,false);
+  assert.equal(x.get('travel-mode').children.find(o=>o.value==='bike').disabled,true);
   assert.equal(x.get('travel-mode').value,'walk');
   assert.equal(x.get('bicycle-marker').style.left,'72%');
   x.click('place-gym');x.click('travel');x.click('finish');x.drain();
@@ -529,7 +531,7 @@ test('car purchase, refuelling and parking restrictions work through the browser
   x.click('place-home');x.click('travel');x.click('finish');x.drain();
   assert.equal(x.state().timeline.minute,54);assert.equal(x.state().place,'home');
   assert.match(x.get('car-status').textContent,/Coche estacionado: Dojo/);
-  assert.equal(x.get('travel-mode').disabled,true);assert.equal(x.get('car-marker').style.left,'72%');
+  assert.equal(x.get('travel-mode').disabled,false);assert.equal(x.get('travel-mode').children.find(o=>o.value==='car').disabled,true);assert.equal(x.get('car-marker').style.left,'72%');
  }finally{x.dispose();}
 });
 test('in-progress car save reload preserves exact fuel and blocks illegal redirection',()=>{
@@ -602,7 +604,8 @@ test('automatic preference text distinguishes the parked vehicles and explicit w
   x.click('tab-settings');x.get('auto-transport').value='prefer_car';x.get('auto-transport').onchange();
   assert.match(x.get('auto-transport-info').textContent,/Coche estacionado en otro lugar/);
   assert.match(x.get('auto-transport-info').textContent,/combustible para regresar/);
-  assert.equal(x.get('travel-mode').disabled,true);
+  assert.equal(x.get('travel-mode').disabled,false);
+  assert.equal(x.get('travel-mode').children.find(o=>o.value==='car').disabled,true);
   x.get('auto-transport').value='walk';x.get('auto-transport').onchange();
   assert.match(x.get('auto-transport-info').textContent,/siempre irán a pie/);
   assert.deepEqual(x.state().mobility.car.position,{node:'work'});
@@ -658,4 +661,64 @@ test('new game and reset leave automatic fuel disabled and never grant a car',()
   assert.equal(x.get('auto-fuel-mode').value,'manual');
   assert.equal(x.get('auto-fuel-budget').value,'16,00');
  }finally{x.dispose();}
+});
+
+test('bus is available without property and shows exact schedule, paid boarding and intermediate stop cancellation',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,minute:355});
+ const x=session({state:s});
+ try{
+  assert.equal(x.get('travel-mode').disabled,false);
+  assert.equal(x.get('bus-line').getAttribute('points'),'20,25 72,25 46,48 72,72');
+  assert.match(x.get('place-home').getAttribute('aria-label'),/Parada L1/);
+  x.click('place-gym');x.get('travel-mode').value='bus';x.get('travel-mode').onchange();
+  assert.match(x.get('travel-quote').textContent,/2240 m · 14 min en autobús y a pie · Llegada: Martes 06:09/);
+  assert.match(x.get('bus-info').textContent,/Subida: Casa.*06:00.*Espera: 5 min.*Autobús: 9 min.*Billete: 1,50 €/);
+  assert.equal(x.state().timeline.minute,355);assert.equal(x.state().moneyCents,'45000');
+  x.click('travel');assert.match(x.get('remaining').textContent,/Esperando en la parada/);
+  assert.equal(x.get('redirect').hidden,true);assert.equal(x.get('cancel').disabled,false);
+  x.click('plus5');x.drain();assert.equal(x.state().timeline.minute,360);
+  assert.equal(x.state().moneyCents,'45000');assert.match(x.get('bus-info').textContent,/pendiente de subir/);
+  x.click('plus1');x.drain();assert.equal(x.state().timeline.minute,361);
+  assert.equal(x.state().moneyCents,'44850');assert.match(x.get('bus-info').textContent,/pagado/);
+  assert.match(x.get('remaining').textContent,/A bordo/);assert.equal(x.get('cancel').disabled,true);
+  assert.equal(x.get('walker').className,'walking-marker transit-marker');
+  x.click('plus1');x.drain();x.click('plus1');x.drain();
+  assert.equal(x.state().timeline.minute,363);assert.equal(x.get('cancel').disabled,false);
+  assert.match(x.get('remaining').textContent,/En una parada/);
+  x.click('cancel');assert.equal(x.state().place,'work');assert.equal(x.state().moneyCents,'44850');
+ }finally{x.dispose();}
+});
+test('mixed bus trip reloads its paid ticket, then completes the walking connection with no second fare',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,minute:360})});
+ x.click('place-park');x.get('travel-mode').value='bus';x.get('travel-mode').onchange();
+ assert.match(x.get('bus-info').textContent,/Bajada: Biblioteca 06:06.*A pie: 8 min/);
+ x.click('travel');x.click('plus5');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);assert.equal(y.get('travel-mode').value,'bus');
+  assert.match(y.get('bus-info').textContent,/pagado/);assert.equal(y.get('cancel').disabled,true);
+  y.click('finish');y.drain();
+  assert.equal(y.state().place,'park');assert.equal(y.state().timeline.minute,374);assert.equal(y.state().moneyCents,'44850');
+  assert.match(y.get('summary').textContent,/Caminado: 0,64 km/);
+  assert.match(y.get('summary').textContent,/Autobús: 0,32 km · Espera: 0 min · A bordo: 1 min · Billetes: 0,00 €/);
+  assert.equal(y.get('place-park').getAttribute('aria-current'),'location');
+ }finally{y.dispose();}
+});
+test('no service and unaffordable tickets are shown without starting a trip or changing the clock',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,minute:0})});
+ try{
+  x.click('place-gym');x.get('travel-mode').value='bus';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').disabled,true);assert.match(x.get('travel-quote').textContent,/No hay autobús disponible/);
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().moneyCents,'45000');
+  x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').disabled,false);
+ }finally{x.dispose();}
+ const s=createMinuteGame({profile:'basic',walking:true,minute:360});s.moneyCents='149';
+ const y=session({state:s});
+ try{
+  y.click('place-gym');y.get('travel-mode').value='bus';y.get('travel-mode').onchange();
+  assert.equal(y.get('travel').disabled,true);assert.match(y.get('travel-quote').textContent,/Fondos insuficientes/);
+  assert.equal(y.state().timeline.minute,360);assert.equal(y.state().moneyCents,'149');
+ }finally{y.dispose();}
 });
