@@ -488,7 +488,7 @@ function executeMinuteWorld(state,command){
    }
   }
   const npcEncountersCompleted=[];
-  if(r.elapsed)for(const npcActive of npcSocialSessions(npcSocial)){
+  if(r.elapsed)for(const npcActive of npcSocialSessions(npcSocial).sort((a,b)=>a.end-b.end)){
    const shared=Math.min(npcActive.end,r.state.timeline.minute)-state.timeline.minute;
    for(const id of npcActive.participants)check(advanced.reports[id].activityMinutes.conversation===shared,'NPC_ENCOUNTER_TIME_CONSERVATION');
    if(r.state.timeline.minute>=npcActive.end){
