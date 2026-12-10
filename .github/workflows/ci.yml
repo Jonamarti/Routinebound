@@ -23,6 +23,8 @@ jobs:
           npm run gate
       - name: Measure minute-engine workload (informational timings)
         run: npm run benchmark:minute
+      - name: Measure isolated process memory and CPU attribution
+        run: npm run profile:minute -- --repeats=3 --independent=16,32,64,128 --cpu
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
