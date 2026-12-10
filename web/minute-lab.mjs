@@ -2,7 +2,7 @@
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
-import {currentWalkingPosition,planWalking,walkingProgress} from './domain/walking.mjs';
+import {currentWalkingPosition,planWalking,walkingProgress,walkingMetersPerMinute} from './domain/walking.mjs';
 import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {world} from './world.mjs';
@@ -29,7 +29,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  confirmRoutine=message=>globalThis.confirm(message)}={}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
- let state=createMinuteGame({food:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
+ let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
  try{
   const raw=storage.getItem(minuteSaveKey);
   if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
@@ -64,11 +64,12 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   timer=schedule(()=>{if(token!==generation)return;timer=null;tick();},ms);
  }
  function newReport(){
-  report={startMoney:state.moneyCents,elapsed:0,paid:0,practice:0,minutes:{},missedMeals:0};
+  report={startMoney:state.moneyCents,elapsed:0,paid:0,practice:0,minutes:{},missedMeals:0,walkingMeters:0};
  }
  function collect(r){
   if(!report)return;
   report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
+  if(r.state.mobility)report.walkingMeters+=(r.activityMinutes.travel??0)*walkingMetersPerMinute;
   report.missedMeals+=r.decisions.filter(d=>d.reason==='no_prepared_meal').length;
   for(const [id,n] of Object.entries(r.activityMinutes))report.minutes[id]=(report.minutes[id]??0)+n;
  }
@@ -144,7 +145,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('travel').disabled=busy||!!a||(walking?walkQuote.duration===0:selected===state.place);
   $('redirect').hidden=!walkingTrip;$('redirect').disabled=busy||!walkingTrip||!walkQuote?.duration||selected===a?.destination;
   $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;
-  $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Desplazamientos provisionales de 30 minutos.';
+  $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
   const needs=readMinuteNeeds(state.needs);
@@ -182,7 +183,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    const n=el('li',hhmm(b.start)+'–'+hhmm(b.end)+' · '+activities[b.id].label);
    if(time.hour>=b.start&&time.hour<b.end)n.className='current-slot';return n;
   }));
-  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
+  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.walkingMeters?' · Caminado: '+(report.walkingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
   $('breakdown').replaceChildren(...Object.entries(report?.minutes??{}).map(([id,n])=>el('li',activities[id].label+': '+duration(n))));
   $('log').replaceChildren(...state.log.map(line=>el('p',line)));
  }
@@ -208,7 +209,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('food-buy').onclick=()=>manual({type:'activity.start',id:'domestic.buy',quantities:{rice:Number($('food-rice').value),vegetables:Number($('food-vegetables').value)}},{clearTarget:true});
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});
- $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame({food:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();shell.reset();render();};
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();shell.reset();render();};
  render();
  return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
 }
