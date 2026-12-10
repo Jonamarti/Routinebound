@@ -41,6 +41,45 @@ export function minuteNeedEffects(id,activity){
  }
  return {continuous,completion};
 }
+const deficitKeys=['energy','satiety','hydration','hygiene'];
+function healthDelta(value,id){
+ let deficits=0;
+ for(const k of deficitKeys)if(value(k)<15*NEED_SCALE)deficits++;
+ return -deficits*40-(value('stress')>90*NEED_SCALE?20:0)
+  +(deficits===0&&value('stress')<70*NEED_SCALE&&id==='sleep'?35:0);
+}
+function applyNeedMinute(next,continuous,completion,extra,id){
+ for(const k of keys)next[k]=clamp(next[k]+continuous[k]+(completion[k]??0)+(extra[k]??0));
+ next.health=clamp(next.health+healthDelta(k=>next[k],id));
+}
+// Each continuous need is monotone under a constant rate and clamping.
+// Health changes only when one of the six strict threshold predicates
+// flips. Find the first changed integer minute by binary search; within
+// a segment the health delta is constant and clamping can be applied once.
+// The discrete final minute remains separate, including its health effect.
+function advanceConstantNeeds(next,rate,id,minutes){
+ const at=(k,t)=>clamp(next[k]+rate[k]*t);
+ const boundaries=new Set([1,minutes+1]);
+ const find=(k,predicate)=>{
+  const first=predicate(at(k,1));
+  if(predicate(at(k,minutes))===first)return;
+  let lo=2,hi=minutes;
+  while(lo<hi){
+   const mid=Math.floor((lo+hi)/2);
+   if(predicate(at(k,mid))===first)lo=mid+1;else hi=mid;
+  }
+  boundaries.add(lo);
+ };
+ for(const k of deficitKeys)find(k,v=>v<15*NEED_SCALE);
+ find('stress',v=>v>90*NEED_SCALE);
+ if(id==='sleep')find('stress',v=>v<70*NEED_SCALE);
+ const sorted=[...boundaries].sort((a,b)=>a-b);
+ for(let i=0;i<sorted.length-1;i++){
+  const from=sorted[i],span=sorted[i+1]-from;
+  next.health=clamp(next.health+span*healthDelta(k=>at(k,from),id));
+ }
+ for(const k of keys)next[k]=at(k,minutes);
+}
 // The timeline provides one fresh elapsed slice. It is the caller's
 // responsibility to commit the timeline and these effects atomically, never
 // replay a committed slice. No clock is stored in this needs component.
@@ -56,12 +95,11 @@ export function advanceMinuteNeeds(state,slice,activity,secondaryCompletion=null
  requireValue(secondaryCompletion===null||(secondaryCompletion.id==='water'&&slice.elapsed===1),'INVALID_SECONDARY_EFFECT');
  const extra=secondaryCompletion?minuteNeedEffects('water',secondaryCompletion.activity).completion:{};
  const next={...state};
- for(let i=0;i<slice.elapsed;i++){
-  const last=slice.completed&&i===slice.elapsed-1;
-  for(const k of keys)next[k]=clamp(next[k]+continuous[k]+(last?completion[k]:0)+(extra[k]??0));
-  const deficits=['energy','satiety','hydration','hygiene'].filter(k=>next[k]<15*NEED_SCALE).length;
-  next.health=clamp(next.health-deficits*40-(next.stress>90*NEED_SCALE?20:0)
-   +(deficits===0&&next.stress<70*NEED_SCALE&&slice.id==='sleep'?35:0));
- }
+ // A secondary completion can occur only in a single-minute slice.
+ // Keep the ordinary single-minute path and the discrete final minute exact.
+ const regular=slice.elapsed-(slice.completed||secondaryCompletion?1:0);
+ if(regular>1)advanceConstantNeeds(next,continuous,slice.id,regular);
+ else if(regular===1)applyNeedMinute(next,continuous,{}, {},slice.id);
+ if(regular<slice.elapsed)applyNeedMinute(next,continuous,slice.completed?completion:{},extra,slice.id);
  return next;
 }

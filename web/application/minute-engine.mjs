@@ -6,7 +6,7 @@ import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
-import {skillKeys,validateMinuteLearning,advanceLearningMinute} from '../domain/learning.mjs';
+import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
@@ -196,6 +196,25 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
      const primary=s.timeline.activity,a=actionFor(s,primary.id);
+     // Exact first event-span cut: uninterrupted sleep without a domestic
+     // inventory. No compatible secondary, practice, payment, travel or
+     // discovery can happen during sleep. Stop at activity/command/social
+     // boundary (until), and at midnight to post housing exactly once.
+     if(primary.id==='sleep'&&s.food===null&&!primary.secondary&&
+       primary.practicePercent===0&&!a.skill&&!a.incomeCents&&(a.costCents??'0')==='0'){
+      const from=s.timeline.minute,to=Math.min(until,primary.end,(Math.floor(from/1440)+1)*1440);
+      if(to-from>1){
+       const span=to-from,done=to===primary.end;
+       s.needs=advanceMinuteNeeds(s.needs,{id:primary.id,from,to,elapsed:span,completed:done},a);
+       if(s.modules.learning)Object.assign(s,advanceIdleLearningMinutes(s,span));
+       const e=settleMinuteEnd(s.moneyCents,primary.id,a,to,done);
+       s.moneyCents=e.balance;receipts.push(...e.entries);
+       s.timeline.minute=to;
+       elapsed+=span;activityMinutes[primary.id]=(activityMinutes[primary.id]??0)+span;
+       if(done){s.timeline.activity=null;completed=true;}
+       continue;
+      }
+     }
      // An automatic drink is selected for this minute only. The temporary
      // descriptor is not persisted or counted if the primary cannot advance.
      const autoDrink=automaticHydration&&shouldDrinkDuringActivity(s);
