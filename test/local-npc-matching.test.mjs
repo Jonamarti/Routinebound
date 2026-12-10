@@ -6,6 +6,7 @@ import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteActivities,mi
 import {npcActor} from '../web/application/minute-population.mjs';
 import {proposeNpcEncounters,npcSocialRules} from '../web/application/npc-social.mjs';
 import {relationshipKey} from '../web/domain/relationships.mjs';
+import {clockParts} from '../web/domain/clock.mjs';
 const ids=['m','f','n1','n2'],weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const run=(s,command)=>{const r=executeMinuteCommand(s,command);assert.ok(r.ok,r.code+': '+r.error);return r;};
 const configure=(s,enabled=true)=>run(s,{type:'npcSocial.configure',enabled}).state;
@@ -200,4 +201,19 @@ test('natural weekly simulation of all four NPCs retains original player pay and
  const actorMinutes=ids.reduce((n,id)=>n+(whole.npcReports[id].activityMinutes.conversation??0),0);
  assert.equal(actorMinutes,completed.reduce((n,e)=>n+2*e.minutes,0));
  t.diagnostic(JSON.stringify({actors:4,meetings:completed.length,pairs:histories(current).length,sharedMinutes:actorMinutes/2,playerPaid:paid,elenaPaid:whole.npcReports.m.paid,ikerPaid:whole.npcReports.n1.paid,saraStudy:whole.npcReports.f.activityMinutes.study,noraStudy:whole.npcReports.n2.activityMinutes.study,edges:Object.keys(current.relationships.edges).length,balance:current.moneyCents}));
+});
+
+test('shorter and longer disjoint meetings close in chronological order across a larger advance',()=>{
+ const s=base({minute:1170});
+ const next=clockParts(1200);
+ s.population.actors.f.week[next.dayIndex][next.hour]='study';
+ const initial=auto(configure(s),15).state;
+ const reservations=sessions(initial);
+ assert.equal(reservations.length,2);
+ assert.deepEqual(reservations.map(a=>a.end-a.start).sort((a,b)=>a-b),[5,10]);
+ const whole=auto(initial,10),part=auto(initial,5),end=auto(loadMinuteGame(JSON.stringify(part.state)),5);
+ assert.equal(sessions(part.state).length,1);assert.equal(histories(part.state).length,1);
+ assert.deepEqual(whole.state,end.state);
+ assert.deepEqual(whole.npcEncountersCompleted,[...part.npcEncountersCompleted,...end.npcEncountersCompleted]);
+ assert.deepEqual(whole.npcEncountersCompleted.map(a=>a.end),[1190,1195]);
 });
