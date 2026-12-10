@@ -1,6 +1,7 @@
 // #39 B: initial relationships come from existing world identities, not
 // fabricated encounters. Four existing edges; other bonds appear on actual contact.
-import {world} from '../world.mjs';
+import {npcIdentity,isStranger,playerKnowledge} from '../domain/npc-identities.mjs';
+import {activePopulationIds} from './minute-population.mjs';
 import {relationshipKey,createRelationshipStore,validateRelationshipStore,recordRelationshipContact,relationshipView} from '../domain/relationships.mjs';
 const definitions=Object.freeze([
  Object.freeze({from:'p',to:'m',kind:'family',response:'steady',closeness:7800,trust:8200}),
@@ -16,13 +17,18 @@ const npcDefinitions=Object.freeze([
 ]);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 export const createWorldRelationships=minute=>createRelationshipStore(minute,definitions);
+function strangerDefinitions(id){
+ return [{from:'p',to:id,kind:'acquaintance',response:'steady',closeness:500,trust:0},
+  {from:id,to:'p',kind:'acquaintance',response:npcIdentity(id).response,closeness:500,trust:0}];
+}
 export function validateWorldRelationships(state){
  if(!Object.hasOwn(state,'relationships'))return true;
  const store=state.relationships;
  check(state.population&&store,'INVALID_RELATIONSHIP_STORE');
- validateRelationshipStore(store,state.timeline.minute,new Set(world.npcs.map(n=>n.id)));
+ validateRelationshipStore(store,state.timeline.minute,new Set(['p',...activePopulationIds(state.population)]));
  const npcHistory=state.npcSocial?.history;
- const expected=npcHistory?[...definitions,...npcDefinitions]:definitions;
+ const newContacts=activePopulationIds(state.population).filter(id=>isStranger(id)&&state.encounters?.history[id]);
+ const expected=[...definitions,...(npcHistory?npcDefinitions:[]),...newContacts.flatMap(strangerDefinitions)];
  check(Object.keys(store.edges).length===expected.length,'INVALID_RELATIONSHIP_STORE');
  for(const d of expected){
   const edge=store.edges[relationshipKey(d.from,d.to)];
@@ -36,6 +42,8 @@ export function validateWorldRelationships(state){
    check(history&&edge.contactDay!==null&&edge.anchorMinute===history.lastMinute&&
     edge.anchorMinute>history.firstMinute&&[5,10].includes(edge.creditedMinutes)&&edge.creditedMinutes<=history.minutes,
     'INVALID_RELATIONSHIP_CONTACT');
+  }else if(isStranger(npcId)){
+   check(history&&edge.contactDay!==null&&edge.anchorMinute<=history.lastMinute&&edge.creditedMinutes<=history.minutes,'INVALID_RELATIONSHIP_CONTACT');
   }else if(edge.contactDay===null)check(edge.closeness===d.closeness&&edge.trust===d.trust,'INVALID_RELATIONSHIP_SCORE');
   else check(history&&edge.anchorMinute<=history.lastMinute&&edge.creditedMinutes<=history.minutes,'INVALID_RELATIONSHIP_CONTACT');
  }
@@ -43,7 +51,10 @@ export function validateWorldRelationships(state){
  return true;
 }
 export function applyWorldContact(store,active,minute){
- return store?recordRelationshipContact(store,'p',active.npcId,active.start,minute):store;
+ if(!store||minute===active.start)return store;
+ const id=active.npcId,first=isStranger(id)&&!Object.hasOwn(store.edges,relationshipKey('p',id));
+ const seeded=first?{...store,edges:{...store.edges,...createRelationshipStore(active.start,strangerDefinitions(id)).edges}}:store;
+ return recordRelationshipContact(seeded,'p',id,active.start,minute);
 }
 export function applyNpcContact(store,active){
  const [from,to]=active.participants;
@@ -56,5 +67,5 @@ export function applyNpcContact(store,active){
 // Only Alex's own view. Never expose the reverse edge, hidden NPC
 // feelings, exact remote position or fabricated pre-activation history.
 export function playerRelationship(state,npcId){
- return relationshipView(state.relationships,'p',npcId,state.timeline.minute);
+ return playerKnowledge(state,npcId)?relationshipView(state.relationships,'p',npcId,state.timeline.minute):null;
 }
