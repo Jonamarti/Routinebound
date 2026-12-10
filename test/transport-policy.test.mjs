@@ -62,7 +62,7 @@ test('flexible slot schedules actual cycling departure before paid work',()=>{
  const r=auto(s,106);
  assert.equal(r.state.timeline.minute,120);assert.equal(r.state.place,'work');
  assert.deepEqual(r.activityMinutes,{rest:42,travel:4,work:60});
- assert.deepEqual(r.travelMeters,{walk:0,bike:960});assert.equal(r.paid,60);
+ assert.deepEqual(r.travelMeters,{walk:0,bike:960,car:0});assert.equal(r.paid,60);
  assert.equal(r.state.moneyCents,'33900');assert.deepEqual(currentBicyclePosition(r.state),{node:'work'});
  const departure=r.decisions.find(d=>d.reason==='upcoming_obligation');
  assert.equal(departure.minute,56);assert.equal(departure.mode,'bike');
@@ -73,7 +73,7 @@ test('unavailable bicycle causes timely walking fallback without retrieving remo
  assert.equal(s.timeline.minute,30);assert.equal(bicycleAvailable(s),false);
  const r=auto(s,90);
  assert.deepEqual(r.activityMinutes,{rest:18,travel:12,work:60});
- assert.deepEqual(r.travelMeters,{walk:960,bike:0});assert.equal(r.paid,60);
+ assert.deepEqual(r.travelMeters,{walk:960,bike:0,car:0});assert.equal(r.paid,60);
  assert.equal(r.decisions.find(d=>d.reason==='upcoming_obligation').transportReason,'bicycle_elsewhere');
  assert.deepEqual(currentBicyclePosition(r.state),{node:'gym'});
 });
@@ -81,7 +81,7 @@ test('planned walking remains a valid choice and leaves the bicycle at its actua
  const s=prefer(move(owned({week:schedule('rest','work')}),'home','bike'),'walk');
  const r=auto(s,106);
  assert.deepEqual(r.activityMinutes,{rest:34,travel:12,work:60});
- assert.deepEqual(r.travelMeters,{walk:960,bike:0});
+ assert.deepEqual(r.travelMeters,{walk:960,bike:0,car:0});
  assert.equal(r.paid,60);assert.deepEqual(currentBicyclePosition(r.state),{node:'home'});
 });
 test('automatic provisioning reserves both bicycle legs and reaches home before sleep',()=>{
@@ -90,7 +90,7 @@ test('automatic provisioning reserves both bicycle legs and reaches home before 
  const r=auto(s,28);
  assert.equal(r.state.timeline.minute,60);assert.equal(r.state.place,'home');
  assert.deepEqual(r.activityMinutes,{travel:8,'domestic.buy':20});
- assert.deepEqual(r.travelMeters,{walk:0,bike:1920});
+ assert.deepEqual(r.travelMeters,{walk:0,bike:1920,car:0});
  assert.equal(foodQuantity(r.state.food,'bag'),28);assert.equal(r.state.moneyCents,'29920');
  assert.deepEqual(currentBicyclePosition(r.state),{node:'home'});
  assert.equal(r.receipts.filter(e=>e.reason==='inventory.purchase').length,1);
@@ -110,7 +110,7 @@ test('optional visit is deferred if it would jeopardize the next paid block',()=
  const r=auto(s,65);
  assert.deepEqual(r.activityMinutes,{rest:1,travel:4,work:60});
  assert.equal(r.decisions[0].reason,'reserved_departure');assert.equal(r.paid,60);
- assert.deepEqual(r.travelMeters,{walk:0,bike:960});
+ assert.deepEqual(r.travelMeters,{walk:0,bike:960,car:0});
 });
 test('already scheduled paid time is not cut to travel for a subsequent sleep block',()=>{
  const s=owned({week:schedule('work','sleep')});
@@ -118,7 +118,7 @@ test('already scheduled paid time is not cut to travel for a subsequent sleep bl
  assert.deepEqual(r.activityMinutes,{work:50});assert.equal(r.paid,50);
  assert.equal(r.state.timeline.minute,60);assert.equal(r.state.place,'work');
  const b=auto(r.state,4);
- assert.deepEqual(b.travelMeters,{walk:0,bike:960});assert.equal(b.state.place,'home');
+ assert.deepEqual(b.travelMeters,{walk:0,bike:960,car:0});assert.equal(b.state.place,'home');
 });
 test('four weeks of automatic bicycle transport, food and work remain conserved',t=>{
  let s=owned({profile:'learning',food:true});
@@ -142,10 +142,10 @@ test('four weeks of automatic bicycle transport, food and work remain conserved'
 });
 test('weekly automatic transport is invariant to daily chunks and save/load',()=>{
  const s=owned({profile:'learning',food:true}),whole=auto(s,10080);
- let current=s,meters={walk:0,bike:0},decisions=[],receipts=[],moves=[];
+ let current=s,meters={walk:0,bike:0,car:0},decisions=[],receipts=[],moves=[];
  for(let i=0;i<7;i++){
   const r=auto(current,1440);current=loadMinuteGame(JSON.stringify(r.state));
-  meters.walk+=r.travelMeters.walk;meters.bike+=r.travelMeters.bike;
+  meters.walk+=r.travelMeters.walk;meters.bike+=r.travelMeters.bike;meters.car+=r.travelMeters.car;
   decisions.push(...r.decisions);receipts.push(...r.receipts);moves.push(...r.foodMovements);
  }
  assert.deepEqual(current,whole.state);assert.deepEqual(meters,whole.travelMeters);
