@@ -36,7 +36,7 @@ test('automatic preference defaults without migrating older mobility saves; chan
 test('transport quotes are read-only and carry projected bicycle location across future legs',()=>{
  const s=owned(),before=structuredClone(s);
  const leg=automaticTravelLeg(s,'home');
- assert.deepEqual(leg,{destination:'home',mode:'bike',duration:4,meters:960,bicycleAfter:{node:'home'},reason:'faster_available_bicycle'});
+ assert.deepEqual(leg,{destination:'home',mode:'bike',duration:4,meters:960,bicycleAfter:{node:'home'},carAfter:null,fuelMicrolitres:0,fuelCostMicrocents:0,reason:'faster_available_bicycle'});
  const onward=automaticTravelLeg(s,'gym',{from:'home',bicycle:leg.bicycleAfter});
  assert.equal(onward.mode,'bike');assert.equal(onward.duration,6);
  assert.deepEqual(onward.bicycleAfter,{node:'gym'});

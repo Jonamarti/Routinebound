@@ -51,7 +51,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  select('destination',world.places.map(p=>[p.id,p.name]),'work');
  select('travel-mode',[['walk','A pie'],['bike','Bicicleta'],['car','Coche']],'walk');
  $('car-litres').value='10';
- select('auto-transport',[['auto','Automático (bicicleta si conviene)'],['walk','Siempre a pie']],transportPreference(state));
+ select('auto-transport',[['auto','Automático equilibrado'],['prefer_car','Preferir coche'],['walk','Siempre a pie']],transportPreference(state));
  select('edit-day',dayNames.map((name,i)=>[i,name]),clockParts(state.timeline.minute).dayIndex);
  select('edit-hour',Array.from({length:24},(_,i)=>[i,hhmm(i)]),clockParts(state.timeline.minute).hour);
  select('edit-action',Object.keys(minuteDurations).map(id=>[id,activities[id].label]),'rest');
@@ -180,7 +180,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;
   const preference=transportPreference(state);
   $('auto-transport').value=preference;$('auto-transport').disabled=busy||!!a||!walking;
-  $('auto-transport-info').textContent=!walking?'Activa primero la red peatonal.':preference==='walk'?'Las rutinas y compras automáticas siempre irán a pie.':!bike?'Sin bicicleta propia: las rutinas irán a pie.':bikeHere?'Se usará la bicicleta cuando ahorre tiempo o permita llegar a tiempo.':'La bicicleta está en otro lugar: se irá a pie hasta volver a coincidir con ella.';
+  const bikeAvailability=!bike?'Sin bicicleta propia.':bikeHere?'Bicicleta disponible aquí.':'Bicicleta aparcada en otro lugar.';
+  const carAvailability=!car?'Sin coche propio.':carHere?'Coche disponible aquí.':'Coche estacionado en otro lugar.';
+  $('auto-transport-info').textContent=!walking?'Activa primero la red peatonal.':preference==='walk'?'Las rutinas y compras automáticas siempre irán a pie.':
+   (preference==='prefer_car'?'Se preferirá el coche cuando ahorre tiempo y su consumo lo justifique.':'Se usará la bicicleta cuando ahorre tiempo; el coche se reserva para llegar a tiempo o trayectos largos.')+
+   ' '+bikeAvailability+' '+carAvailability+' No se conducirán rutas sin acceso o sin combustible para regresar a repostar.';
   $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
@@ -219,7 +223,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    const n=el('li',hhmm(b.start)+'–'+hhmm(b.end)+' · '+activities[b.id].label);
    if(time.hour>=b.start&&time.hour<b.end)n.className='current-slot';return n;
   }));
-  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.walkingMeters?' · Caminado: '+(report.walkingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.cyclingMeters?' · Bicicleta: '+(report.cyclingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.drivingMeters?' · Coche: '+(report.drivingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km · Combustible: '+fuelText(carFuelRequired(report.drivingMeters)):'')+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
+  $('summary').textContent=report?duration(report.elapsed)+' simulados · '+duration(report.paid)+' remunerados · '+duration(report.practice)+' de práctica · Saldo: '+formatEuros((BigInt(state.moneyCents)-BigInt(report.startMoney)).toString())+' €'+(report.walkingMeters?' · Caminado: '+(report.walkingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.cyclingMeters?' · Bicicleta: '+(report.cyclingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km':'')+(report.drivingMeters?' · Coche: '+(report.drivingMeters/1000).toLocaleString('es-ES',{maximumFractionDigits:2})+' km · Combustible: '+fuelText(carFuelRequired(report.drivingMeters))+' (valor '+(carFuelRequired(report.drivingMeters)*carRules.priceCentsPerLitre/microlitresPerLitre/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'})+')':'')+(report.missedMeals?' · Bloques sin raciones: '+report.missedMeals:''):'Todavía no hay un avance que resumir.';
   $('breakdown').replaceChildren(...Object.entries(report?.minutes??{}).map(([id,n])=>el('li',activities[id].label+': '+duration(n))));
   $('log').replaceChildren(...state.log.map(line=>el('p',line)));
  }

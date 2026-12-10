@@ -3,8 +3,7 @@
 import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
-import {automaticTravelLeg} from './transport-policy.mjs';
-import {currentBicyclePosition} from './walking.mjs';
+import {automaticTravelLeg,transportResources,resourcesAfterLeg} from './transport-policy.mjs';
 
 const discrete=new Set(['eat','water','hygiene']);
 export function minutePlannedAt(week,minute){
@@ -27,18 +26,18 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const nextMinute=(p.legacyHour+1)*60;
  const next=s.mobility&&!protectedNow&&nextMinute<=MAX_MINUTE?minutePlannedAt(s.week,nextMinute):null;
  const obligation=next==='work'||next==='sleep'?catalog[next].place:null;
- const bike=currentBicyclePosition(s);
- const legTo=(destination,from=s.place,bicycle=bike,maxMinutes=left)=>
-  automaticTravelLeg(s,destination,{from,bicycle,maxMinutes,legacyDuration:durations.travel});
+ const vehicles=transportResources(s);
+ const legTo=(destination,from=s.place,resources=vehicles,maxMinutes=left,urgent=false,carDeadline=true)=>
+  automaticTravelLeg(s,destination,{from,...resources,maxMinutes,urgent,carDeadline,legacyDuration:durations.travel});
  const departure=obligation?legTo(obligation):null;
  const spare=left-(departure?.duration??0);
- const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason});
+ const decision=(leg,reason)=>select('travel',leg.duration,reason,{destination:leg.destination,mode:leg.mode,transportReason:leg.reason,...(leg.mode==='car'?{fuelMicrolitres:leg.fuelMicrolitres,fuelCostMicrocents:leg.fuelCostMicrocents}:{})});
  const idle=reason=>select('rest',spare,reason);
  const travel=(destination,reason='required_place',minimumAction=1)=>{
-  const leg=legTo(destination,s.place,bike,protectedNow?0:left);
+  const leg=legTo(destination,s.place,vehicles,protectedNow?0:left,protectedNow,protectedNow||destination===obligation);
   if(obligation&&destination!==obligation){
    const remaining=left-leg.duration-minimumAction;
-   if(remaining<0||legTo(obligation,destination,leg.bicycleAfter,remaining).duration>remaining)return idle('reserved_departure');
+   if(remaining<0||legTo(obligation,destination,resourcesAfterLeg(leg),remaining).duration>remaining)return idle('reserved_departure');
   }
   return decision(leg,reason);
  };
