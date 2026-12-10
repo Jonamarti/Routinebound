@@ -1,6 +1,7 @@
 // Shared map camera and gesture primitives; view/navigation state never
 // mutates the simulated world. Travel is still an explicit engine command.
 import {world} from '../world.mjs';
+import {localNpcContacts} from '../application/npc-perception.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
 import {busRules} from '../domain/bus-service.mjs';
 import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
@@ -20,6 +21,8 @@ export function mountMinuteShell({doc,getState,render}){
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
  const relation=n=>player.parents.includes(n.id)?'Familia':'Amistad';
+ const npcMarkers=new Map();
+ for(const n of contacts){const marker=el('span',n.name);marker.id='m-npc-'+n.id;marker.className='npc-marker';marker.hidden=true;marker.setAttribute('aria-label',n.name+' cerca');scene.append(marker);npcMarkers.set(n.id,marker);}
  function showView(id){
   if(!minuteViews.includes(id))return;
   view=id;
@@ -40,6 +43,7 @@ export function mountMinuteShell({doc,getState,render}){
   walker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
   bicycle.style.transform='translate(-50%, -145%) scale('+1/camera.zoom+')';
   car.style.transform='translate(65%, -145%) scale('+1/camera.zoom+')';
+  for(const marker of npcMarkers.values())marker.style.transform='translate(-50%, 55%) scale('+1/camera.zoom+')';
  }
  for(const p of world.places){
   const n=el('button',p.icon+' '+p.name+(busRules.stops.includes(p.id)?' · L1':''));n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
@@ -53,7 +57,7 @@ export function mountMinuteShell({doc,getState,render}){
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
  function renderContact(){
   const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
-  if(n)$('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p','Horarios e intereses: aún no simulados.'));
+  if(n){const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id);$('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));}
  }
  const contactButtons=new Map();
  for(const n of contacts){
@@ -73,6 +77,10 @@ export function mountMinuteShell({doc,getState,render}){
   return 'Llegada: '+dayNames[p.dayIndex]+' '+pad(p.hour)+':'+pad(p.minute);
  }
  function refresh(state,route=null,travelError=''){
+  const nearby=localNpcContacts(state);
+  $('nearby-npcs').replaceChildren(...(nearby.length?nearby.map(n=>el('p',n.name+(n.context==='street'?' · En la calle':' · En este lugar'))):[el('p',state.population?'No ves a nadie conocido cerca.':'Población autónoma aún no activada.')]));
+  for(const [id,marker] of npcMarkers){const person=nearby.find(n=>n.id===id&&n.context==='street');marker.hidden=!person;if(person){const p=walkingCoordinates(person.position);marker.style.left=p.x+'%';marker.style.top=p.y+'%';}else{marker.style.left='';marker.style.top='';}}
+  renderContact();
   const loc=world.places.find(p=>p.id===state.place);
   const selected=world.places.find(p=>p.id===$('destination').value)??loc??world.places[0];
   for(const p of world.places){
