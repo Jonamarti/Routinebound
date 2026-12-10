@@ -177,7 +177,7 @@ test('tampered car fuel, ownership, access and refuel state cannot be loaded',()
  const r=start(owned(),'car.refuel',{litres:1});r.timeline.activity.fuelLitres=40;
  assert.throws(()=>loadMinuteGame(JSON.stringify(r)));
 });
-test('car and bicycle are separate property and automatic routine does not drive yet',()=>{
+test('car and bicycle are separate property and automatic routine cannot use a remote car',()=>{
  const s=finish(start(owned(),'bicycle.buy')).state;
  const gym=finish(move(s,'gym')).state;
  assert.deepEqual(currentBicyclePosition(gym),{node:'work'});assert.deepEqual(currentCarPosition(gym),{node:'gym'});
@@ -188,8 +188,9 @@ test('car and bicycle are separate property and automatic routine does not drive
  assert.equal(r.travelMeters.car,0);assert.equal(r.travelMeters.walk,960);
  assert.deepEqual(currentCarPosition(r.state),{node:'gym'});assert.equal(r.state.place,'work');
 });
-test('one week with automatic food and manual car ownership preserves wages, fuel and inventory',t=>{
- const s=finish(move(owned({profile:'learning',food:true}),'home')).state;
+test('one week with automatic food and explicit pedestrian preference preserves parked car fuel',t=>{
+ const initial=finish(move(owned({profile:'learning',food:true}),'home')).state;
+ const s=run(initial,{type:'mobility.configure',preference:'walk'}).state;
  const fuel=s.mobility.car.fuelMicrolitres;
  const r=run(s,{type:'routine.advance',minutes:10080});
  assert.equal(r.elapsed,10080);assert.equal(r.paid,1800);assert.equal(r.travelMeters.car,0);
