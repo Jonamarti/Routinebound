@@ -60,7 +60,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  function renderContact(){
   const n=contacts.find(p=>p.id===contact);$('contacts').hidden=!!n;$('contact-detail').hidden=!n;
   const snapshot=getState(),views=contacts.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
-  $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
+  $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.length+' contactos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Amistad'||v.category==='Familia').length+' familia/amistad · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
   if(!n){$('talk-start').disabled=true;return;}
   const state=getState(),near=localNpcContacts(state).some(p=>p.id===n.id),history=state.encounters?.history[n.id];
   $('contact-info').replaceChildren(el('h3',n.name),el('p',relation(n)),el('p',n.age+' años · '+n.job),el('p',!state.population?'Horarios e intereses: aún no simulados.':near?'Está cerca de ti.':'No sabes dónde está ahora.'));
