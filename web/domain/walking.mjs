@@ -2,6 +2,9 @@
 // provisional world-scale values, not distances inferred from screen pixels.
 import {world} from '../world.mjs';
 export const walkingMetersPerMinute=80;
+export const bicycleMetersPerMinute=240;
+export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute});
+export const bicycleRules=Object.freeze({costCents:'12000',purchaseMinutes:10,shop:'work'});
 const nodes=Object.freeze(Object.fromEntries(world.places.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
 const edges=Object.freeze([
  ['home','work',960],['home','park',880],['work','gym',880],['park','gym',960],
@@ -45,8 +48,9 @@ function shortest(from,to){
  throw Object.assign(new Error('NO_ROUTE'),{code:'NO_ROUTE'});
 }
 const distance=segments=>segments.reduce((n,s)=>n+s.meters,0);
-export function planWalking(origin,destination){
+export function planTravel(origin,destination,mode='walk'){
  validateWalkingPosition(origin);check(isNode(destination),'NO_ROUTE');
+ check(typeof mode==='string'&&Object.hasOwn(travelSpeeds,mode),'INVALID_TRAVEL_MODE');
  let segments;
  if(origin.node!==undefined)segments=shortest(origin.node,destination);
  else{
@@ -56,11 +60,12 @@ export function planWalking(origin,destination){
   segments=distance(a)<=distance(b)?a:b;
  }
  const meters=distance(segments);
- return {mode:'walk',origin:{...origin},destination,segments,meters,duration:meters/walkingMetersPerMinute};
+ return {mode,origin:{...origin},destination,segments,meters,duration:Math.ceil(meters/travelSpeeds[mode])};
 }
+export const planWalking=(origin,destination)=>planTravel(origin,destination,'walk');
 export function validateWalkingRoute(route){
- check(route&&route.mode==='walk','INVALID_WALK_ROUTE');
- const expected=planWalking(route.origin,route.destination);
+ check(route&&typeof route.mode==='string'&&Object.hasOwn(travelSpeeds,route.mode),'INVALID_WALK_ROUTE');
+ const expected=planTravel(route.origin,route.destination,route.mode);
  check(route.meters===expected.meters&&route.duration===expected.duration&&route.duration>0&&
   Array.isArray(route.segments)&&route.segments.length===expected.segments.length&&route.segments.every((s,i)=>{
    const e=expected.segments[i];return s&&s.edge===e.edge&&s.from===e.from&&s.to===e.to&&s.meters===e.meters;
@@ -69,7 +74,7 @@ export function validateWalkingRoute(route){
 export function walkingProgress(route,elapsed){
  validateWalkingRoute(route);
  check(Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=route.duration,'INVALID_WALK_PROGRESS');
- const travelled=elapsed*walkingMetersPerMinute;
+ const travelled=Math.min(route.meters,elapsed*travelSpeeds[route.mode]);
  let remaining=travelled,position=route.origin,segmentIndex=0;
  for(const s of route.segments){
   const e=edgeById(s.edge);
@@ -105,13 +110,38 @@ export function currentWalkingPosition(state){
  const a=state.timeline.activity;
  return a?.id==='travel'?walkingProgress(a.route,state.timeline.minute-a.start).position:{...state.mobility.position};
 }
+export function samePosition(a,b){
+ return !!a&&!!b&&(a.node!==undefined?a.node===b.node:b.node===undefined&&a.edge===b.edge&&a.offset===b.offset);
+}
+// A moving bicycle shares the rider's authoritative position. Otherwise it
+// remains parked at its stored node/road offset, independently of the player.
+export function currentBicyclePosition(state){
+ const bike=state.mobility?.bicycle;
+ if(!bike)return null;
+ const a=state.timeline.activity;
+ return a?.id==='travel'&&a.route?.mode==='bike'?currentWalkingPosition(state):{...bike.position};
+}
+export function bicycleAvailable(state){
+ return !!state.mobility&&samePosition(currentBicyclePosition(state),currentWalkingPosition(state));
+}
+export function quotePhysicalTravel(state,destination,mode='walk'){
+ check(state.mobility!=null,'MOBILITY_DISABLED');
+ check(typeof mode==='string'&&Object.hasOwn(travelSpeeds,mode),'INVALID_TRAVEL_MODE');
+ if(mode==='bike')check(bicycleAvailable(state),'BICYCLE_UNAVAILABLE');
+ return planTravel(currentWalkingPosition(state),destination,mode);
+}
 export function validateWalkingState(state){
  const m=state.mobility,a=state.timeline.activity;
  check(m&&m.version===1,'INVALID_WALK_STATE');validateWalkingPosition(m.position);
+ if(m.bicycle!=null){
+  check(typeof m.bicycle==='object'&&Object.keys(m.bicycle).length===1&&Object.hasOwn(m.bicycle,'position'),'INVALID_BICYCLE');
+  validateWalkingPosition(m.bicycle.position);
+ }
  if(a?.id==='travel'){
   validateWalkingRoute(a.route);
   check(state.place===null&&a.route.destination===a.destination&&a.end-a.start===a.route.duration&&
-   (m.position.node!==undefined?m.position.node===a.route.origin.node:m.position.edge===a.route.origin.edge&&m.position.offset===a.route.origin.offset),'INVALID_WALK_STATE');
+   samePosition(m.position,a.route.origin),'INVALID_WALK_STATE');
+  if(a.route.mode==='bike')check(m.bicycle&&samePosition(m.bicycle.position,a.route.origin),'INVALID_BICYCLE_ROUTE');
  }else{
   check(state.place===(m.position.node??null),'INVALID_WALK_STATE');
   check(!a||!Object.hasOwn(a,'route'),'INVALID_WALK_STATE');

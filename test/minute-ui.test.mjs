@@ -395,3 +395,60 @@ test('old saved fixed-duration travel remains unchanged until explicitly enabled
   assert.equal(x.state().timeline.minute,30);assert.equal(x.get('walk-overlay').style.display,'');
  }finally{x.dispose();}
 });
+
+test('manual bicycle purchase and travel update the map, wallet and availability',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,place:'work'})});
+ try{
+  assert.equal(x.get('travel-mode').disabled,true);
+  assert.equal(x.get('bicycle-marker').hidden,true);
+  x.click('tab-economy');assert.match(x.get('bicycle-info').textContent,/120,00 €/);
+  x.click('bicycle-buy');assert.equal(x.state().timeline.activity.id,'bicycle.buy');
+  assert.equal(x.state().moneyCents,'45000');assert.equal(x.get('bicycle-marker').hidden,true);
+  x.click('finish');x.drain();assert.equal(x.state().moneyCents,'33000');
+  assert.equal(x.get('bicycle-marker').hidden,false);assert.equal(x.get('bicycle-buy').disabled,true);
+  x.click('tab-world');x.click('place-gym');
+  x.get('travel-mode').value='bike';x.get('travel-mode').onchange();
+  assert.match(x.get('travel-quote').textContent,/880 m · 4 min en bicicleta/);
+  x.click('travel');assert.equal(x.get('bicycle-marker').hidden,true);
+  assert.equal(x.get('travel-mode').disabled,true);
+  assert.match(x.get('remaining').textContent,/880 m en bicicleta/);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,14);assert.equal(x.state().place,'gym');
+  assert.equal(x.get('bicycle-marker').hidden,false);
+  assert.equal(x.get('bicycle-marker').style.left,'72%');
+  assert.match(x.get('summary').textContent,/Bicicleta: 0,88 km/);
+  x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+  x.click('place-home');x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.state().place,'home');
+  assert.match(x.get('bicycle-status').textContent,/Bicicleta aparcada: Dojo/);
+  assert.equal(x.get('travel-mode').disabled,true);
+  assert.equal(x.get('travel-mode').value,'walk');
+  assert.equal(x.get('bicycle-marker').style.left,'72%');
+  x.click('place-gym');x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.get('travel-mode').disabled,false);
+  assert.equal(x.state().timeline.minute,46);
+ }finally{x.dispose();}
+});
+test('bicycle position and in-progress mode survive reload and cancellation',()=>{
+ const start=createMinuteGame({profile:'basic',walking:true,place:'work'});
+ const x=session({state:start});
+ x.click('bicycle-buy');x.click('finish');x.drain();
+ x.click('place-gym');x.get('travel-mode').value='bike';x.get('travel-mode').onchange();
+ x.click('travel');x.click('plus1');x.drain();
+ const before=x.state();x.dispose();
+ const y=session({data:x.data});
+ try{
+  assert.deepEqual(y.state(),before);
+  assert.equal(y.get('travel-mode').value,'bike');
+  assert.equal(y.get('bicycle-marker').hidden,true);
+  assert.match(y.get('remaining').textContent,/640 m en bicicleta/);
+  y.click('cancel');
+  assert.equal(y.state().place,null);
+  assert.deepEqual(y.state().mobility.bicycle.position,{edge:'work:gym',offset:240});
+  assert.equal(y.get('bicycle-marker').hidden,false);
+  assert.equal(y.get('bicycle-marker').style.left,'72%');
+  assert.equal(y.get('bicycle-marker').style.top,y.get('walker').style.top);
+  assert.equal(y.get('travel-mode').disabled,false);
+  assert.match(y.get('bicycle-status').textContent,/Bicicleta disponible/);
+ }finally{y.dispose();}
+});
