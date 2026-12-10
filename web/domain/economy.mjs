@@ -110,7 +110,7 @@ export function settleMinuteEnd(balance,id,activity,minuteAfter,completed){
  const cost=activity.costCents??'0';
  requireMoney(validCost(cost),'INVALID_MONEY');
  const movements=[];
- if(completed&&cost!=='0')movements.push({reason:id==='domestic.buy'?'inventory.purchase':id==='bicycle.buy'?'vehicle.purchase':'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
+ if(completed&&cost!=='0')movements.push({reason:id==='domestic.buy'?'inventory.purchase':(id==='bicycle.buy'||id==='car.buy')?'vehicle.purchase':id==='car.refuel'?'vehicle.fuel':'activity.cost',target:id,deltaCents:(-BigInt(cost)).toString(),requiresFunds:true});
  if(minuteAfter%1440===0)movements.push({reason:'daily.housing',target:'housing',deltaCents:(-BigInt(economyRules.dailyHousing)).toString(),requiresFunds:false});
  return settle(balance,movements);
 }
