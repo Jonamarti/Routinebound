@@ -7,7 +7,8 @@ import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
 import {planFoodProvision} from '../domain/minute-food-plan.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {preparedPortionsAt} from '../domain/minute-food.mjs';
-import {populationIds,npcActor} from './minute-population.mjs';
+import {activePopulationIds,npcActor} from './minute-population.mjs';
+import {playerKnowledge} from '../domain/npc-identities.mjs';
 import {encounterAvailability,secondaryEncounterAvailability} from './minute-encounters.mjs';
 export const initiativeRules=Object.freeze({
  interval:15,cooldown:MINUTES_PER_DAY,globalCooldown:60,minimumCloseness:2500,
@@ -61,7 +62,7 @@ function offerWindow(state,id,catalog,durations){
 }
 function motivation(state,id){
  const edge=state.relationships?.edges[relationshipKey(id,'p')],now=state.timeline.minute;
- if(!edge||projectRelationship(edge,now).closeness<initiativeRules.minimumCloseness)return null;
+ if(!playerKnowledge(state,id)||!edge||projectRelationship(edge,now).closeness<initiativeRules.minimumCloseness)return null;
  const last=state.encounters?.history[id]?.lastMinute;
  const gap=edge.kind==='family'?initiativeRules.familyContactGap:initiativeRules.friendContactGap;
  if(last!==undefined&&now-last<gap)return null;
@@ -74,7 +75,7 @@ export function proposeInvitation(state,catalog,durations){
  if(!p?.enabled||p.pending||now<=p.startedAt||now%initiativeRules.interval!==0)return null;
  if(Object.values(p.lastOffered).some(last=>now-last<initiativeRules.globalCooldown))return null;
  const candidates=[];
- for(const id of populationIds){
+ for(const id of activePopulationIds(state.population)){
   const last=p.lastOffered[id];
   if(last!==undefined&&now-last<initiativeRules.cooldown)continue;
   const priority=motivation(state,id);
@@ -97,11 +98,11 @@ export function validateInitiative(state,catalog,durations){
   validMinute(p.startedAt)&&p.startedAt<=now&&p.startedAt>=state.relationships.startedAt&&p.lastOffered&&
   typeof p.lastOffered==='object'&&!Array.isArray(p.lastOffered)&&Object.hasOwn(p,'pending'),'INVALID_INITIATIVE');
  for(const [id,m] of Object.entries(p.lastOffered)){
-  check(populationIds.includes(id)&&validMinute(m)&&m>p.startedAt&&m<=now&&m%initiativeRules.interval===0,'INVALID_INITIATIVE');
+  check(activePopulationIds(state.population).includes(id)&&validMinute(m)&&m>p.startedAt&&m<=now&&m%initiativeRules.interval===0,'INVALID_INITIATIVE');
  }
  if(p.pending!==null){
   const a=p.pending;
-  check(p.enabled&&a&&Object.keys(a).length===(a.mode==='secondary'?5:4)&&(!Object.hasOwn(a,'mode')||a.mode==='secondary')&&populationIds.includes(a.npcId)&&a.minute===now&&
+  check(p.enabled&&a&&Object.keys(a).length===(a.mode==='secondary'?5:4)&&(!Object.hasOwn(a,'mode')||a.mode==='secondary')&&activePopulationIds(state.population).includes(a.npcId)&&a.minute===now&&
    p.lastOffered[a.npcId]===now&&a.place===state.place&&a.place!==null&&
    (a.duration===5||a.duration===10)&&!state.event&&!state.encounters?.active,'INVALID_INVITATION');
   const offer=offerWindow(state,a.npcId,catalog,durations);
