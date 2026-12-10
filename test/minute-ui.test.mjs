@@ -1235,3 +1235,54 @@ test('unidentified local details disappear on departure, while discovered contac
   }finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+test('multiple nearby NPC conversations are visible without revealing unidentified participants',()=>{
+ const s=neighborhoodUiState();
+ for(const id of ['m','f','n1','n2']){
+  const n=s.population.actors[id];n.place='park';n.mobility.position={node:'park'};
+  n.week=Array.from({length:7},()=>Array(24).fill('social'));n.activity=null;
+ }
+ const x=session({state:s});
+ try{
+  x.click('npc-social-toggle');x.click('plus5');x.drain();x.click('plus5');x.drain();x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,1215);assert.equal(x.state().npcSocial.version,2);
+  assert.equal(Object.keys(x.state().npcSocial.active).length,2);
+  assert.equal((x.get('nearby-npcs').textContent.match(/están conversando/g)??[]).length,2);
+  assert.match(x.get('nearby-npcs').textContent,/Persona con chaqueta azul/);
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Iker|Nora/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Iker|Nora/);
+  assert.equal(x.get('invitation').hidden,true);
+  x.click('nearby-n1');assert.equal(x.get('talk-start').disabled,true);
+  const saved=x.state();x.dispose();
+  const y=session({data:x.data});
+  try{
+   assert.deepEqual(y.state(),saved);
+   assert.equal((y.get('nearby-npcs').textContent.match(/están conversando/g)??[]).length,2);
+   y.click('plus5');y.drain();y.click('plus5');y.drain();
+   assert.equal(Object.keys(y.state().npcSocial.history).length,2);
+   assert.doesNotMatch(y.get('nearby-npcs').textContent,/están conversando|Iker|Nora/);
+   assert.doesNotMatch(y.get('contacts').textContent,/Iker|Nora/);
+  }finally{y.dispose();}
+ }finally{x.dispose();}
+});
+test('remote simultaneous meetings never expose names, private scores or meeting history',()=>{
+ const s=neighborhoodUiState();s.place='work';s.mobility.position={node:'work'};
+ s.week=Array.from({length:7},()=>Array(24).fill('work'));
+ for(const id of ['m','f','n1','n2']){
+  const n=s.population.actors[id];n.place='park';n.mobility.position={node:'park'};
+  n.week=Array.from({length:7},()=>Array(24).fill('social'));n.activity=null;
+ }
+ const x=session({state:s});
+ try{
+  x.click('npc-social-toggle');x.click('hour');x.drain();
+  assert.equal(x.state().timeline.minute,1260);assert.equal(x.state().moneyCents,'45900');
+  assert.equal(Object.keys(x.state().npcSocial.history).length,2);
+  assert.equal(x.get('invitation').hidden,true);
+  x.click('place-park');
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Elena|Sara|Iker|Nora|chaqueta azul|mochila verde|conversando/);
+  assert.doesNotMatch(x.get('contacts').textContent,/Iker|Nora/);
+  x.click('tab-contacts');x.click('contact-m');
+  assert.match(x.get('contact-info').textContent,/No sabes dónde está ahora/);
+  assert.match(x.get('contact-info').textContent,/Aún no habéis conversado/);
+ }finally{x.dispose();}
+});
