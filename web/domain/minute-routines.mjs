@@ -3,7 +3,7 @@
 import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
-import {travelEstimate} from './walking.mjs';
+import {automaticTravelLeg} from './transport-policy.mjs';
 
 const discrete=new Set(['eat','water','hygiene']);
 export function minutePlannedAt(week,minute){
@@ -22,7 +22,10 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const left=60-p.minute,served=s.servedSlot===p.legacyHour;
  const needs=readMinuteNeeds(s.needs);
  const select=(id,duration,reason,extra={})=>({id,duration,planned,reason,...extra});
- const travel=(destination,reason='required_place')=>select('travel',travelEstimate(s,destination,s.place,durations.travel),reason,{destination});
+ const travel=(destination,reason='required_place')=>{
+  const leg=automaticTravelLeg(s,destination,{maxMinutes:planned==='work'||planned==='sleep'?0:left,legacyDuration:durations.travel});
+  return select('travel',leg.duration,reason,{destination,mode:leg.mode,transportReason:leg.reason});
+ };
  const idle=reason=>select('rest',left,reason);
  // Ordinary care never replaces a scheduled work or sleep block in this
  // first cut. Compatible secondary actions during those blocks come later.
