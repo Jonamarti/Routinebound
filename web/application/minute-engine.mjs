@@ -21,9 +21,10 @@ import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomati
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
 import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor} from './minute-population.mjs';
-import {conversationActivity,conversationDurations,quoteEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
+import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
+import {attachSecondary,validateSecondary,minuteAttention} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -60,7 +61,7 @@ export function createMinuteGame({profile='full',place='home',minute=0,week=defa
 }
 function validateMinuteActor(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
- validateTimeline(s.timeline);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
+ validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
  check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
@@ -121,6 +122,7 @@ function executeMinuteActor(state,command){
   validateMinuteActor(state);check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
+  const secondaryMinutes={};let secondaryPractice=0;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
   function begin(cmd,routine=false){
     check(!s.event,'EVENT_PENDING');
@@ -201,8 +203,8 @@ function executeMinuteActor(state,command){
       active.transitFarePaid=true;note(s,'Billete de autobús '+active.route.line+': '+active.route.fareCents+' céntimos.');
      }
      // Deterministic effective practice; time and pay are independent.
-     const practising=Math.floor((offset+1)*active.practicePercent/100)>Math.floor(offset*active.practicePercent/100);
-     const actualSkill=practising?(a.skill??null):null;
+     const attention=minuteAttention(active,s.timeline.minute),practising=attention.primary;
+     const actualSkill=attention.social?'social':practising?(a.skill??null):null;
      const r=advanceActivity(s.timeline,until,{maxStep:1});
      let nextFood=s.food,foodResult=null;
      if(s.food!=null){
@@ -214,7 +216,13 @@ function executeMinuteActor(state,command){
       }
      }
      const quality=learningQuality(readMinuteNeeds(s.needs));
-     s.needs=advanceMinuteNeeds(s.needs,r.slice,a);
+     const secondary=active.secondary,secondaryDone=secondary?.end===r.slice.to;
+     s.needs=advanceMinuteNeeds(s.needs,r.slice,a,secondaryDone&&secondary.id==='water'?{id:'water',activity:activities.water}:null);
+     if(secondary){
+      secondaryMinutes[secondary.id]=(secondaryMinutes[secondary.id]??0)+1;
+      if(attention.social)secondaryPractice++;
+      if(secondaryDone&&r.timeline.activity)delete r.timeline.activity.secondary;
+     }
      if(s.modules.learning)Object.assign(s,advanceLearningMinute(s,actualSkill,quality));
      const p=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
       practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
@@ -292,6 +300,14 @@ function executeMinuteActor(state,command){
     check(!s.event,'EVENT_PENDING');check(!s.timeline.activity,'ACTIVITY_BUSY');check(s.food!=null,'FOOD_DISABLED');
     s.food=configureMinuteFood(s.food,command,s.timeline.minute);break;
    }
+   case 'secondary.start':{
+    check(!s.event,'EVENT_PENDING');
+    s.timeline.activity=attachSecondary(s,command.id,command.duration??1);break;
+   }
+   case 'secondary.cancel':{
+    check(!s.event,'EVENT_PENDING');check(s.timeline.activity?.secondary,'NO_SECONDARY');
+    delete s.timeline.activity.secondary;break;
+   }
    case 'activity.start':begin(command);break;
    case 'activity.cancel':
     check(!s.event,'EVENT_PENDING');
@@ -356,7 +372,8 @@ function executeMinuteActor(state,command){
   const purchased=BigInt(s.mobility?.car?.purchasedMicrolitres??0)-BigInt(state.mobility?.car?.purchasedMicrolitres??0);
   check(fuelDebits*1000000n===purchased*BigInt(carRules.priceCentsPerLitre),'FUEL_PURCHASE_CONSERVATION');
   check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes};
+  check(Object.values(secondaryMinutes).reduce((a,b)=>a+b,0)<=elapsed&&practice+secondaryPractice<=elapsed,'ATTENTION_CONSERVATION');
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -386,12 +403,18 @@ function executeMinuteWorld(state,command){
   }
   // Conversation is a world-only action. A direct actor command must
   // never create one without a willing, co-located second participant.
-  check(!(command?.type==='activity.start'&&command.id==='conversation'),'ENCOUNTER_REQUIRED');
+  check(!(['activity.start','secondary.start'].includes(command?.type)&&command.id==='conversation'),'ENCOUNTER_REQUIRED');
   if(command?.type==='encounter.start'){
-   const session=quoteEncounter(state,command.npcId,command.duration,activities,minuteDurations);
+   check(command.mode===undefined||command.mode==='secondary','INVALID_ENCOUNTER_MODE');
+   const secondary=command.mode==='secondary';
+   const session=secondary?quoteSecondaryEncounter(state,command.npcId,command.duration):quoteEncounter(state,command.npcId,command.duration,activities,minuteDurations);
    const {population,encounters,relationships,...player}=state;
    const prepare=actor=>{
     let next=actor;
+    if(secondary){
+     const result=executeMinuteActor(next,{type:'secondary.start',id:'conversation',duration:command.duration});
+     check(result.ok,result.code);return result.state;
+    }
     if(next.timeline.activity){
      const cancel=executeMinuteActor(next,{type:'activity.cancel'});
      check(cancel.ok,cancel.code);next=cancel.state;
@@ -404,10 +427,13 @@ function executeMinuteWorld(state,command){
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:null};
   }
-  if(command?.type==='encounter.cancel'||(command?.type==='activity.cancel'&&state.encounters?.active)){
+  if(command?.type==='encounter.cancel'||(command?.type==='activity.cancel'&&state.encounters?.active)||
+   (command?.type==='secondary.cancel'&&state.encounters?.active?.mode==='secondary')){
    const active=state.encounters?.active;check(active,'NO_ENCOUNTER');
    const {population,encounters,relationships,...player}=state;
-   const alex=executeMinuteActor(player,{type:'activity.cancel'}),npc=executeMinuteActor(npcActor(state,active.npcId),{type:'activity.cancel'});
+   const secondary=active.mode==='secondary';
+   const alex=executeMinuteActor(player,{type:secondary&&command.type!=='activity.cancel'?'secondary.cancel':'activity.cancel'}),
+    npc=executeMinuteActor(npcActor(state,active.npcId),{type:secondary?'secondary.cancel':'activity.cancel'});
    check(alex.ok,alex.code);check(npc.ok,npc.code);
    const next={...alex.state,population:replaceNpcActor(population,active.npcId,npc.state),
     encounters:closeEncounter(encounters,state.timeline.minute),...(relationships?{relationships:applyWorldContact(relationships,active,state.timeline.minute)}:{})};
@@ -431,7 +457,9 @@ function executeMinuteWorld(state,command){
    }
    if(active&&r.elapsed){
     const shared=Math.min(active.end,r.state.timeline.minute)-state.timeline.minute;
-    check(r.activityMinutes.conversation===shared&&advanced.reports[active.npcId].activityMinutes.conversation===shared,'ENCOUNTER_TIME_CONSERVATION');
+    const playerMinutes=active.mode==='secondary'?r.secondaryMinutes:r.activityMinutes;
+    const npcMinutes=active.mode==='secondary'?advanced.reports[active.npcId].secondaryMinutes:advanced.reports[active.npcId].activityMinutes;
+    check(playerMinutes?.conversation===shared&&npcMinutes?.conversation===shared,'ENCOUNTER_TIME_CONSERVATION');
    }
   }
   validateMinuteGame(next);
@@ -455,6 +483,14 @@ function mergeAdvance(total,r){
   for(const k of ['elapsed','paid','practice','walkedMeters'])p[k]+=part[k];
   p.receipts.push(...part.receipts);p.decisions.push(...part.decisions);
   for(const [activity,n] of Object.entries(part.activityMinutes))p.activityMinutes[activity]=(p.activityMinutes[activity]??0)+n;
+ }
+ if(r.secondaryMinutes){
+  total.secondaryMinutes??={};total.secondaryPractice=(total.secondaryPractice??0)+r.secondaryPractice;
+  for(const [id,n] of Object.entries(r.secondaryMinutes))total.secondaryMinutes[id]=(total.secondaryMinutes[id]??0)+n;
+ }
+ for(const [id,part] of Object.entries(r.npcReports??{}))if(part.secondaryMinutes){
+  const p=total.npcReports[id];p.secondaryMinutes??={};p.secondaryPractice=(p.secondaryPractice??0)+part.secondaryPractice;
+  for(const [activity,n] of Object.entries(part.secondaryMinutes))p.secondaryMinutes[activity]=(p.secondaryMinutes[activity]??0)+n;
  }
  if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
 }
