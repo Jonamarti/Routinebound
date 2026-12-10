@@ -5,7 +5,7 @@ import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
 import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {localNpcContacts} from './npc-perception.mjs';
-import {populationIds,npcActor} from './minute-population.mjs';
+import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {secondaryAvailable} from '../domain/secondary-actions.mjs';
 export const conversationDurations=Object.freeze([5,10,15]);
 export const conversationActivity=Object.freeze({label:'Conversar',place:null,energy:-2,stress:-5,skill:'social'});
@@ -42,7 +42,7 @@ export function autonomousLeisureWindow(actor,catalog,durations){
 export function encounterAvailability(s,npcId,catalog,durations){
  const denied=code=>({availableMinutes:0,code});
  if(!s.population)return denied('POPULATION_DISABLED');
- if(!populationIds.includes(npcId))return denied('UNKNOWN_NPC');
+ if(!activePopulationIds(s.population).includes(npcId))return denied('UNKNOWN_NPC');
  if(s.event)return denied('EVENT_PENDING');
  if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
  const local=localNpcContacts(s).find(n=>n.id===npcId);
@@ -74,7 +74,7 @@ export function quoteEncounter(s,npcId,duration,catalog,durations){
 export function secondaryEncounterAvailability(s,npcId){
  const denied=code=>({availableMinutes:0,code});
  if(!s.population)return denied('POPULATION_DISABLED');
- if(!populationIds.includes(npcId))return denied('UNKNOWN_NPC');
+ if(!activePopulationIds(s.population).includes(npcId))return denied('UNKNOWN_NPC');
  if(s.event)return denied('EVENT_PENDING');
  if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
  const local=localNpcContacts(s).find(n=>n.id===npcId);
@@ -113,7 +113,7 @@ export function validateEncounters(s){
   typeof e.history==='object'&&!Array.isArray(e.history),'INVALID_ENCOUNTER');
  if(Object.hasOwn(s,'encounters'))check(s.population&&s.encounters&&typeof s.encounters==='object'&&(a===null||typeof a==='object'),'INVALID_ENCOUNTER');
  for(const [id,h] of Object.entries(e.history)){
-  check(populationIds.includes(id)&&h&&Object.keys(h).length===3&&
+  check(activePopulationIds(s.population).includes(id)&&h&&Object.keys(h).length===3&&
    Number.isSafeInteger(h.sessions)&&h.sessions>0&&Number.isSafeInteger(h.minutes)&&h.minutes>=h.sessions&&
    validMinute(h.lastMinute)&&h.lastMinute>=h.minutes&&h.lastMinute<=minute,'INVALID_ENCOUNTER_HISTORY');
  }
@@ -123,13 +123,13 @@ export function validateEncounters(s){
  const conversational=s.timeline.activity?.id==='conversation'||s.timeline.activity?.secondary?.id==='conversation';
  check(conversational===!!a,'INVALID_ENCOUNTER');
  if(a){
-  check(Object.keys(a).length===(secondary?5:4)&&(!Object.hasOwn(a,'mode')||secondary)&&populationIds.includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
+  check(Object.keys(a).length===(secondary?5:4)&&(!Object.hasOwn(a,'mode')||secondary)&&activePopulationIds(s.population).includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
    conversationDurations.includes(a.end-a.start)&&a.start<=minute&&minute<a.end&&a.place!==null&&
    s.place===a.place&&(secondary||!s.event)&&playerConversation?.id==='conversation'&&playerConversation.start===a.start&&playerConversation.end===a.end&&
    Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
   check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
  }
- for(const id of populationIds){
+ for(const id of activePopulationIds(s.population)){
   const npc=npcActor(s,id),activity=npc?.timeline.activity;
   const playerParticipating=!!a&&a.npcId===id;
   const npcSession=s.npcSocial?.active;
