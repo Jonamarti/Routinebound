@@ -79,7 +79,7 @@ test('last-minute commute drives to preserve a complete paid hour, without anoth
  assert.equal(s.timeline.minute,57);assert.equal(s.moneyCents,'60000');
  const r=auto(s,63);
  assert.deepEqual(r.activityMinutes,{travel:3,work:60});assert.equal(r.paid,60);
- assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:960});
+ assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:960,bus:0});
  assert.equal(r.state.timeline.minute,120);assert.equal(r.state.moneyCents,'60900');
  assert.equal(r.state.mobility.car.fuelMicrolitres,4856000);
  assert.deepEqual(currentCarPosition(r.state),{node:'work'});
@@ -105,7 +105,7 @@ test('automatic food errand uses both projected car legs and returns just before
  assert.equal(s.timeline.minute,34);
  const r=auto(s,26);
  assert.deepEqual(r.activityMinutes,{travel:6,'domestic.buy':20});
- assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:1920});
+ assert.deepEqual(r.travelMeters,{walk:0,bike:0,car:1920,bus:0});
  assert.equal(r.state.place,'home');assert.equal(r.state.timeline.minute,60);
  assert.equal(r.state.moneyCents,'56920');assert.equal(foodQuantity(r.state.food,'bag'),28);
  assert.equal(r.state.mobility.car.fuelMicrolitres,4784000);
@@ -153,7 +153,7 @@ test('four-week combined car preference, meals and routine simulation conserves 
 });
 test('weekly automatic multimodal advance is identical to daily chunks and reloads',()=>{
  const s=prefer(owned({profile:'learning',food:true}),'prefer_car'),whole=auto(s,10080);
- let current=s,meters={walk:0,bike:0,car:0},receipts=[],moves=[],decisions=[];
+ let current=s,meters={walk:0,bike:0,car:0,bus:0},receipts=[],moves=[],decisions=[];
  for(let i=0;i<7;i++){
   const r=auto(current,1440);current=loadMinuteGame(JSON.stringify(r.state));
   for(const k of Object.keys(meters))meters[k]+=r.travelMeters[k];
