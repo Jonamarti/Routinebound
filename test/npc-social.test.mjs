@@ -164,7 +164,11 @@ test('same pair has a full 24-hour cooldown after completion and develops its ow
  const s=meeting(),r=advance(s,10);
  const t=auto(r.state,1440);
  assert.equal(t.state.timeline.minute,2005);assert.equal(t.state.npcSocial.history.sessions,1);
- const next=auto(t.state,5);
+ // Isolate the cooldown from fatigue accumulated in the synthetic
+ // all-day-social fixture; put both actors in a valid rested snapshot.
+ const rested=structuredClone(t.state),fresh=game();
+ for(const id of pair){const n=rested.population.actors[id];n.needs=structuredClone(fresh.population.actors[id].needs);n.activity=null;}
+ const next=auto(rested,5);
  assert.equal(next.state.timeline.minute,2010);assert.ok(active(next.state));
  assert.equal(active(next.state).start,2010);
  const done=auto(next.state,10);
