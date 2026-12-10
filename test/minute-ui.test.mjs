@@ -1047,3 +1047,50 @@ test('contact can choose compatible conversation during paid work, reload and en
   assert.equal(y.state().timeline.minute,551);assert.equal(y.state().moneyCents,'45165');
  }finally{y.dispose();}
 });
+
+test('optional automatic hydration applies in one actual paid minute and survives settings reload',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});s.needs.hydration=20*6000;
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.match(x.get('hydration-status').textContent,/solo manual/);
+  x.click('hydration-toggle');assert.equal(x.state().automaticHydration,true);
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().needs.hydration,20*6000);
+  assert.match(x.get('hydration-status').textContent,/activo para Alex y los NPC/);
+  x.get('action').value='work';x.get('action').onchange();x.click('start');x.click('plus1');x.drain();
+  assert.equal(x.state().timeline.minute,1);assert.equal(x.state().timeline.activity.end,480);
+  assert.equal(x.state().moneyCents,'45015');assert.equal(x.state().needs.hydration,70*6000-250);
+  assert.match(x.get('summary').textContent,/Agua automática: 1 min/);
+ }finally{x.dispose();}
+ const y=session({data:x.data});
+ try{
+  assert.equal(y.state().automaticHydration,true);y.click('hydration-toggle');
+  assert.equal(y.state().automaticHydration,false);assert.equal(y.state().timeline.minute,1);
+ }finally{y.dispose();}
+});
+test('separate opt-in enables background invitation with explicit consent and preserves paid primary activity',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('work'));
+ const s=createMinuteGame({profile:'learning',walking:true,population:true,place:'work',minute:540,week});
+ const m=s.population.actors.m;m.place='work';m.mobility.position={node:'work'};m.week=structuredClone(week);
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');assert.equal(x.get('initiative-secondary-toggle').disabled,true);
+  x.click('initiative-toggle');assert.equal(x.get('initiative-secondary-toggle').disabled,false);
+  x.click('initiative-secondary-toggle');assert.equal(x.state().initiative.duringActivities,true);
+  assert.match(x.get('initiative-secondary-status').textContent,/sin parar una actividad compatible/);
+  x.get('action').value='work';x.get('action').onchange();x.click('start');x.click('hour');x.drain();
+  assert.equal(x.state().timeline.minute,555);assert.equal(x.state().initiative.pending.mode,'secondary');
+  assert.match(x.get('invitation-text').textContent,/Elena.*10 min sin detener vuestra actividad/);
+  assert.equal(x.get('hydration-toggle').disabled,true);assert.equal(x.get('resume').disabled,true);
+  const before=x.state();x.click('invitation-accept');
+  assert.equal(x.state().timeline.minute,555);assert.equal(x.state().timeline.activity.id,'work');
+  assert.equal(x.state().timeline.activity.end,1020);
+  assert.deepEqual(x.state().relationships,before.relationships);
+  assert.match(x.get('secondary-status').textContent,/Conversando con Elena/);
+  x.click('resume');x.drain();assert.equal(x.state().timeline.minute,600);
+  assert.equal(x.state().moneyCents,'45900');assert.equal(x.state().encounters.history.m.minutes,10);
+  assert.match(x.get('summary').textContent,/1 h 0 min remunerados/);
+  assert.match(x.get('summary').textContent,/Conversación simultánea: 10 min/);
+  assert.match(x.get('summary').textContent,/Práctica social adicional: 5 min/);
+ }finally{x.dispose();}
+});
