@@ -16,9 +16,13 @@ export function studentShift(identity){
   {workplace:'work',startHour:18,endHour:22};
 }
 export function sameWeek(a,b){
- return Array.isArray(a)&&Array.isArray(b)&&a.length===7&&b.length===7&&
-  a.every((day,d)=>Array.isArray(day)&&Array.isArray(b[d])&&day.length===24&&b[d].length===24&&
-   Array.from(day).every((id,h)=>id===b[d][h]));
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==7||b.length!==7)return false;
+ for(let d=0;d<7;d++){
+  const day=a[d],other=b[d];
+  if(!Array.isArray(day)||!Array.isArray(other)||day.length!==24||other.length!==24)return false;
+  for(let h=0;h<24;h++)if(typeof day[h]!=='string'||day[h]!==other[h])return false;
+ }
+ return true;
 }
 export function studentEmploymentWeek(base,identity){
  const shift=studentShift(identity);

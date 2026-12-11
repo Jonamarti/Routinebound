@@ -33,6 +33,19 @@ export function npcWeek(id){
  }
  return Array.from({length:7},(_,d)=>[...(id==='m'?(d<5?elenaWork:elenaFree):id==='f'?(d<5?saraStudy:saraFree):id==='n1'?(d<5?ikerWork:elenaFree):(d<5?noraStudy:saraFree))]);
 }
+// Cache only a canonical reference built from a frozen generated/stranger
+// identity, never from a saved actor or its mutable week. Legacy world.npcs
+// are mutable definitions, so deliberately recompute their templates.
+const employedTemplates=new Map();
+function expectedEmployedWeek(id,identity){
+ if(!Object.isFrozen(identity))return studentEmploymentWeek(npcWeek(id),identity);
+ let week=employedTemplates.get(id);
+ if(!week){
+  week=Object.freeze(studentEmploymentWeek(npcWeek(id),identity).map(day=>Object.freeze(day)));
+  employedTemplates.set(id,week);
+ }
+ return week;
+}
 function pack(actor){const {timeline,...state}=actor;return {...state,activity:timeline.activity};}
 export function unpackNpc(record,minute){
  const {activity,...state}=record;
@@ -124,9 +137,8 @@ export function validatePopulation(population,minute,validateActor){
   (!employed||district&&validMinute(population.studentEmploymentSince)&&population.studentEmploymentSince>=population.districtSince&&population.studentEmploymentSince<=minute)&&
   (city?employed&&district&&validMinute(population.citySince)&&population.citySince>=population.studentEmploymentSince&&population.citySince<=minute:!Object.hasOwn(population,'citySince'))&&
   Object.keys(population.actors).length===expectedIds.length&&expectedIds.every(id=>Object.hasOwn(population.actors,id))&&
-  populationIds.every(id=>Object.hasOwn(population.actors,id))&&
-  Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
- const ids=activePopulationIds(population);
+  populationIds.every(id=>Object.hasOwn(population.actors,id)),'INVALID_POPULATION');
+ const ids=expectedIds;
  validateDistrictRoster([npcIdentity('p'),...ids.map(npcIdentity)]);
  for(const id of ids){
   const record=population.actors[id];
@@ -138,7 +150,7 @@ export function validatePopulation(population,minute,validateActor){
   check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace,'INVALID_NPC_SITES');
   validateActor(actor);
   if(shift){
-   check(sameWeek(actor.week,studentEmploymentWeek(npcWeek(id),identity)),'INVALID_STUDENT_SHIFT');
+   check(sameWeek(actor.week,expectedEmployedWeek(id,identity)),'INVALID_STUDENT_SHIFT');
    const a=actor.timeline.activity;
    if(a?.id==='work'){
     const p=clockParts(a.start);
