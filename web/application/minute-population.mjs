@@ -90,7 +90,7 @@ export function enableStudentEmployment(population,minute){
   const record=actors[id],base=npcWeek(id);
   check(sameWeek(record.week,base),'STUDENT_ROUTINE_CUSTOM');
   check(record.activity?.id!=='work','STUDENT_EMPLOYMENT_BUSY');
-  actors[id]={...record,week:studentEmploymentWeek(base,identity),...(shift.workplace==='work2'?{workplace:'work2'}:{})};
+  actors[id]={...record,week:studentEmploymentWeek(base,identity),...(shift.workplace!=='work'?{workplace:shift.workplace}:{})};
  }
  validateScheduledWorkCapacity(actors);
  return {...population,actors,studentEmploymentSince:minute};
@@ -115,8 +115,8 @@ export function validatePopulation(population,minute,validateActor){
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
   const identity=npcIdentity(id),shift=employed?studentShift(identity):null;
-  const sites={...residentSiteOptions(identity),...(shift?.workplace==='work2'?{workplace:'work2'}:{})};
-  check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace,'INVALID_NPC_SITES');
+  const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};
+  check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace,'INVALID_NPC_SITES');
   validateActor(actor);
   if(shift){
    check(sameWeek(actor.week,studentEmploymentWeek(npcWeek(id),identity)),'INVALID_STUDENT_SHIFT');

@@ -1453,3 +1453,23 @@ test('student employment pilot is explicit, persistent and does not change playe
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+
+test('expanded granular map exposes third block, two workplaces and second study site',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true})});
+ try{
+  x.click('place-home3');
+  assert.equal(x.get('destination').value,'home3');assert.match(x.get('selected-name').textContent,/bloque 03/i);
+  assert.match(x.get('selected-facts').textContent,/20 viviendas/);
+  assert.match(x.get('travel-quote').textContent,/1200 m · 15 min a pie/);
+  x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().place,'home3');assert.equal(x.state().timeline.minute,15);
+  assert.equal(x.get('place-home3').getAttribute('aria-current'),'location');
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Elena|Sara/);
+  for(const id of ['work3','work4','school2']){
+   x.click('place-'+id);assert.equal(x.get('destination').value,id);
+   assert.match(x.get('selected-facts').textContent,id==='school2'?/16/:/10/);
+  }
+  assert.match(x.get('travel-quote').textContent,/1200 m · 15 min a pie/);
+ }finally{x.dispose();}
+});

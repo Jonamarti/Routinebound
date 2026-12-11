@@ -1,7 +1,7 @@
 // #32 C3: explicit minute-native application laboratory. This is a separate
 // save format, not a second clock attached to a live hourly save.
 import {activities} from '../engine.mjs';
-import {districtPlace,requiredActivityPlace,actorHomePlace,residenceForUnit,workplaceCapacity} from '../domain/district.mjs';
+import {districtPlace,requiredActivityPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity} from '../domain/district.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
@@ -52,23 +52,23 @@ const validPlace=id=>!!districtPlace(id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
-export function createMinuteGame({profile='full',residenceUnit,workplace,place=actorHomePlace({residenceUnit}),minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
+export function createMinuteGame({profile='full',residenceUnit,workplace,studyPlace,place=actorHomePlace({residenceUnit}),minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
  const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
  const s={version:'minute-lab-2',timeline:createTimeline(minute),place,
   week:structuredClone(week),servedSlot:null,food:food?createMinuteFood(minute):null,
   mobility:walking?createWalkingState(place):null,
   needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
   skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
-  event:null,seen:[],log:[],...(residenceUnit===undefined?{}:{residenceUnit}),...(workplace===undefined?{}:{workplace})};
+  event:null,seen:[],log:[],...(residenceUnit===undefined?{}:{residenceUnit}),...(workplace===undefined?{}:{workplace}),...(studyPlace===undefined?{}:{studyPlace})};
  if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);s.relationships=createWorldRelationships(minute);}
  validateMinuteGame(s);return s;
 }
 function validateMinuteActor(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
- if(Object.hasOwn(s,'residenceUnit')||Object.hasOwn(s,'workplace')){
+ if(Object.hasOwn(s,'residenceUnit')||Object.hasOwn(s,'workplace')||Object.hasOwn(s,'studyPlace')){
   // Assigned sites are currently for individual pedestrian NPCs; the
   // domestic inventory and fuel planners retain Alex's original sites.
-  check(s.mobility!=null&&s.food===null&&!s.population&&(!Object.hasOwn(s,'residenceUnit')||!!residenceForUnit(s.residenceUnit))&&(!Object.hasOwn(s,'workplace')||workplaceCapacity(s.workplace)>0),'INVALID_ACTOR_SITES');
+  check(s.mobility!=null&&s.food===null&&!s.population&&(!Object.hasOwn(s,'residenceUnit')||!!residenceForUnit(s.residenceUnit))&&(!Object.hasOwn(s,'workplace')||workplaceCapacity(s.workplace)>0)&&(!Object.hasOwn(s,'studyPlace')||studyPlaceCapacity(s.studyPlace)>0),'INVALID_ACTOR_SITES');
  }
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
