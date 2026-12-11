@@ -4,7 +4,7 @@ import {activities} from '../engine.mjs';
 import {world} from '../world.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
-import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
+import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
@@ -26,7 +26,9 @@ import {createWorldRelationships,validateWorldRelationships,applyWorldContact,ap
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
 import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
 import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
-import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity,secondaryAvailable,automaticHydrationThreshold} from '../domain/secondary-actions.mjs';
+import {npcDetailPlan} from './npc-detail.mjs';
+import {exactActorHorizon} from './actor-event-horizon.mjs';
+import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -123,7 +125,7 @@ export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s
 // command, including elapsed minutes, income and one-time effects.
 // Private entry: callers hold a validated world/actor snapshot. Retain the
 // full independent draft and output validation; never trust external saves.
-function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true){
+function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true,remote=false){
  try{
   check(command&&typeof command.type==='string','COMMAND_INVALID');
   let s=structuredClone(state),code='OK';
@@ -193,40 +195,49 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
    }
    s.timeline=cancelActivity(s.timeline).timeline;
   }
+  function finishTravel(active){
+   s.place=active.destination;
+   if(s.mobility!=null){
+    const position=nodePosition(active.destination);
+    s.mobility={...s.mobility,position,...(active.route.mode==='bike'?{bicycle:{position:{...position}}}:active.route.mode==='car'?{car:{...s.mobility.car,position:{...position}}}:{})};
+   }
+  }
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
      const primary=s.timeline.activity,a=actionFor(s,primary.id);
-     // Exact idle spans only: no skill, pay, travel or resource-consuming
-     // completion. The outer world owns social/decision boundaries.
-     // Inventory advances through the existing exact expiry/restock forecast.
-     // Automatic water is still selected on its actual start minute.
-     if((primary.id==='sleep'||primary.id==='rest')&&!primary.secondary&&
-       primary.practicePercent===0&&!a.skill&&!a.incomeCents&&(a.costCents??'0')==='0'){
-      const from=s.timeline.minute;
-      let to=Math.min(until,primary.end,(Math.floor(from/1440)+1)*1440);
-      if(automaticHydration&&secondaryAvailable(s,'water')){
-       const rate=minuteNeedEffects(primary.id,a).continuous.hydration;
-       if(s.needs.hydration<automaticHydrationThreshold)to=from;
-       else if(rate<0){
-        // The minute that crosses below the strict threshold may finish;
-        // the next minute must use the ordinary automatic-water path.
-        const safe=Math.floor((s.needs.hydration-automaticHydrationThreshold)/(-rate))+1;
-        to=Math.min(to,from+safe);
+     const horizon=exactActorHorizon(s,a,until,{automaticHydration,remote});
+     if(horizon){
+      const {from,to,kind}=horizon,span=to-from,done=to===primary.end;
+      const nextFood=s.food!=null?forecastMinuteFood(s.food,from,to):s.food;
+      s.needs=advanceMinuteNeeds(s.needs,{id:primary.id,from,to,elapsed:span,completed:done},a);
+      if(s.modules.learning)Object.assign(s,advanceIdleLearningMinutes(s,span));
+      if(kind==='paid'){
+       // Preserve one receipt per actual paid minute, including fractional
+       // carry and intermediate overflow before the midnight debit.
+       const offset=from-primary.start,p=primary.practicePercent;
+       practice+=Math.floor((offset+span)*p/100)-Math.floor(offset*p/100);
+       for(let i=0;i<span;i++){
+        const pay=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:1,practiceMinutes:0,
+         hourlyRateCents:a.incomeCents,remainder:s.payrollRemainder});
+        s.moneyCents=pay.balance;s.payrollRemainder=pay.remainder;receipts.push(...pay.entries);
        }
+       paid+=span;
       }
-      if(to-from>1){
-       const span=to-from,done=to===primary.end;
-       const nextFood=s.food!=null?forecastMinuteFood(s.food,from,to):s.food;
-       s.needs=advanceMinuteNeeds(s.needs,{id:primary.id,from,to,elapsed:span,completed:done},a);
-       if(s.modules.learning)Object.assign(s,advanceIdleLearningMinutes(s,span));
-       const e=settleMinuteEnd(s.moneyCents,primary.id,a,to,done);
-       s.moneyCents=e.balance;receipts.push(...e.entries);
-       if(s.food!=null)s.food=nextFood;
-       s.timeline.minute=to;
-       elapsed+=span;activityMinutes[primary.id]=(activityMinutes[primary.id]??0)+span;
-       if(done){s.timeline.activity=null;completed=true;}
-       continue;
+      const e=settleMinuteEnd(s.moneyCents,primary.id,a,to,done);
+      s.moneyCents=e.balance;receipts.push(...e.entries);
+      if(s.food!=null)s.food=nextFood;
+      if(kind==='walk'){
+       const speed=travelSpeeds.walk;
+       travelMeters.walk+=Math.min(primary.route.meters,(to-primary.start)*speed)-Math.min(primary.route.meters,(from-primary.start)*speed);
       }
+      s.timeline.minute=to;
+      elapsed+=span;activityMinutes[primary.id]=(activityMinutes[primary.id]??0)+span;
+      if(done){
+       s.timeline.activity=null;completed=true;
+       if(kind==='walk')finishTravel(primary);
+       if(Object.hasOwn(primary,'routineSlot'))s.servedSlot=primary.routineSlot;
+      }
+      continue;
      }
      // An automatic drink is selected for this minute only. The temporary
      // descriptor is not persisted or counted if the primary cannot advance.
@@ -296,13 +307,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
      if(slice.completed){
       completed=true;
-      if(active.id==='travel'){
-       s.place=active.destination;
-       if(s.mobility!=null){
-        const position=nodePosition(active.destination);
-        s.mobility={...s.mobility,position,...(active.route.mode==='bike'?{bicycle:{position:{...position}}}:active.route.mode==='car'?{car:{...s.mobility.car,position:{...position}}}:{})};
-       }
-      }
+      if(active.id==='travel')finishTravel(active);
       if(active.id==='bicycle.buy')s.mobility={...s.mobility,bicycle:{position:nodePosition(s.place)}};
       if(active.id==='car.buy')s.mobility={...s.mobility,car:createCar(nodePosition(s.place))};
       if(active.id==='car.refuel'){
@@ -510,7 +515,12 @@ function executeMinuteWorld(state,command){
   const {population,encounters,relationships,npcSocial,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
-  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd)=>executeMinuteActor(npc,cmd,state.automaticHydration===true));
+  // Classify once at the committed start of this world slice. Exact
+  // horizons remain safe even if an actor becomes visible during it:
+  // every public command/consent boundary has a fully reconciled state.
+  const remote=r.elapsed>1?new Set(npcDetailPlan(state).lod1):null;
+  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd,id)=>
+   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true));
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
