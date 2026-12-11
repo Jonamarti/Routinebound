@@ -4,7 +4,7 @@ import {clockParts,validMinute,MAX_MINUTE} from '../domain/clock.mjs';
 import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
 import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
-import {localNpcContacts} from './npc-perception.mjs';
+import {localNpcContact} from './npc-perception.mjs';
 import {isStranger} from '../domain/npc-identities.mjs';
 import {npcSocialSessions} from '../domain/npc-social-state.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -47,7 +47,7 @@ export function encounterAvailability(s,npcId,catalog,durations){
  if(!activePopulationIds(s.population).includes(npcId))return denied('UNKNOWN_NPC');
  if(s.event)return denied('EVENT_PENDING');
  if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
- const local=localNpcContacts(s).find(n=>n.id===npcId);
+ const local=localNpcContact(s,npcId);
  if(!local)return denied('NPC_NOT_NEARBY');
  // This cut cannot stop somebody in motion or converse from inside a vehicle.
  if(local.context!=='place'||s.place===null)return denied('NPC_IN_TRANSIT');
@@ -79,7 +79,7 @@ export function secondaryEncounterAvailability(s,npcId){
  if(!activePopulationIds(s.population).includes(npcId))return denied('UNKNOWN_NPC');
  if(s.event)return denied('EVENT_PENDING');
  if(encounterState(s).active)return denied('ENCOUNTER_BUSY');
- const local=localNpcContacts(s).find(n=>n.id===npcId);
+ const local=localNpcContact(s,npcId);
  if(!local)return denied('NPC_NOT_NEARBY');
  if(local.context!=='place'||s.place===null)return denied('NPC_IN_TRANSIT');
  const npc=npcActor(s,npcId);
@@ -131,7 +131,7 @@ export function validateEncounters(s){
    (!isStranger(a.npcId)||a.start>=s.population.neighborhoodSince)&&
    s.place===a.place&&(secondary||!s.event)&&playerConversation?.id==='conversation'&&playerConversation.start===a.start&&playerConversation.end===a.end&&
    Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
-  check(localNpcContacts(s).some(n=>n.id===a.npcId&&n.context==='place'),'INVALID_ENCOUNTER_LOCATION');
+  check(localNpcContact(s,a.npcId)?.context==='place','INVALID_ENCOUNTER_LOCATION');
  }
  const npcOwners=new Map();
  for(const session of npcSocialSessions(s.npcSocial))for(const id of session.participants){

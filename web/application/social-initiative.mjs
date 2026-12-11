@@ -8,6 +8,7 @@ import {planFoodProvision} from '../domain/minute-food-plan.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {preparedPortionsAt} from '../domain/minute-food.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
+import {npcDetailPlan} from './npc-detail.mjs';
 import {playerKnowledge} from '../domain/npc-identities.mjs';
 import {encounterAvailability,secondaryEncounterAvailability} from './minute-encounters.mjs';
 export const initiativeRules=Object.freeze({
@@ -74,8 +75,13 @@ export function proposeInvitation(state,catalog,durations){
  const p=state.initiative,now=state.timeline.minute;
  if(!p?.enabled||p.pending||now<=p.startedAt||now%initiativeRules.interval!==0)return null;
  if(Object.values(p.lastOffered).some(last=>now-last<initiativeRules.globalCooldown))return null;
+ // Player-facing proposals require stationary local perception. Remote
+ // actors still advance and may meet each other; they are not candidates
+ // for a conversation with Alex at this boundary.
+ if(state.place===null)return null;
  const candidates=[];
- for(const id of activePopulationIds(state.population)){
+ for(const {id,context} of npcDetailPlan(state).local){
+  if(context!=='place')continue;
   const last=p.lastOffered[id];
   if(last!==undefined&&now-last<initiativeRules.cooldown)continue;
   const priority=motivation(state,id);
