@@ -8,7 +8,8 @@
     "start": "node server.mjs",
     "gate": "node scripts/gate.mjs",
     "benchmark:minute": "node scripts/benchmark-minute.mjs",
-    "profile:minute": "node scripts/profile-minute.mjs"
+    "profile:minute": "node scripts/profile-minute.mjs",
+    "soak:minute": "node scripts/soak-minute.mjs"
   },
   "engines": {
     "node": ">=22 <23"

@@ -25,6 +25,8 @@ jobs:
         run: npm run benchmark:minute
       - name: Measure isolated process memory and CPU attribution
         run: npm run profile:minute -- --repeats=3 --independent=16,32,64,128 --cpu
+      - name: Verify 28-day integrated district replay and resource growth
+        run: npm run soak:minute -- --days=28 --npcs=25 --social=both
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
