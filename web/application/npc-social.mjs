@@ -1,5 +1,5 @@
 // #38 F / #39 F: independent local encounters between available NPCs.
-import {world} from '../world.mjs';
+import {districtPlace,isResidentialPlace,residenceForUnit} from '../domain/district.mjs';
 import {validMinute,MINUTES_PER_DAY} from '../domain/clock.mjs';
 import {minutePlannedAt} from '../domain/minute-routines.mjs';
 import {npcIdentity} from '../domain/npc-identities.mjs';
@@ -12,8 +12,10 @@ export const npcSocialRules=Object.freeze({interval:initiativeRules.interval,coo
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const validDuration=n=>n===npcSocialRules.minimumDuration||n===npcSocialRules.preferredDuration;
 function location(id,place){
- if(place===null||!world.places.some(p=>p.id===place))return null;
- return place==='home'?'home:'+npcIdentity(id).home:place;
+ if(!districtPlace(place))return null;
+ if(!isResidentialPlace(place))return place;
+ const home=npcIdentity(id)?.home;
+ return residenceForUnit(home)?.place===place?'home:'+home:null;
 }
 function validPair(ids,allowed){
  return Array.isArray(ids)&&ids.length===2&&allowed.indexOf(ids[0])>=0&&allowed.indexOf(ids[0])<allowed.indexOf(ids[1]);

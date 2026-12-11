@@ -1,6 +1,7 @@
 // #38 A: conservative local perception, independent of camera or map selection.
 // A place node is not a warrant to see into another private dwelling.
 import {world} from '../world.mjs';
+import {isResidentialPlace,residenceForUnit} from '../domain/district.mjs';
 import {currentWalkingPosition,walkingGraph} from '../domain/walking.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
@@ -24,7 +25,7 @@ function contactFor(state,id,origin,playerHome){
  // Public locations are coarse shared spaces in this prototype; home
  // is a building containing distinct private apartments.
  const inside=state.place!==null&&actor.place===state.place&&
-  (state.place!=='home'||playerHome===n.home);
+  (!isResidentialPlace(state.place)||(playerHome===n.home&&residenceForUnit(n.home)?.place===state.place));
  if(inside)return {id,name:perceivedNpcName(state,id),position:currentWalkingPosition(actor),context:'place'};
  if(state.place!==null||actor.place!==null||!pedestrian(state)||!pedestrian(actor))return null;
  const position=currentWalkingPosition(actor);

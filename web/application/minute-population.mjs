@@ -3,6 +3,7 @@
 // components, never a second current timestamp. Rendering does not advance it.
 import {npcIdentity,strangerIds,generatedIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
+import {validateDistrictRoster,residentSiteOptions} from '../domain/district.mjs';
 export const populationIds=Object.freeze(['m','f']);
 const expandedIds=Object.freeze([...populationIds,...strangerIds]);
 const allIds=Object.freeze([...expandedIds,...generatedIds]);
@@ -35,7 +36,7 @@ export function createPopulation(minute,createActor){
  check(validMinute(minute),'INVALID_MINUTE');
  const actors={};
  for(const id of populationIds){
-  const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
+  const actor=createActor({profile:'learning',minute,week:npcWeek(id),walking:true,...residentSiteOptions(npcIdentity(id))});
   // Individual provisional savings, not transfers out of Alex's wallet.
   // Housing in this cut represents each person's living-cost contribution.
   if(id==='f')actor.moneyCents='60000';
@@ -47,7 +48,7 @@ export function expandPopulation(population,minute,createActor){
  check(!neighborhoodEnabled(population),'NEIGHBORHOOD_ALREADY_ENABLED');
  const actors={...population.actors};
  for(const id of strangerIds){
-  const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
+  const actor=createActor({profile:'learning',minute,week:npcWeek(id),walking:true,...residentSiteOptions(npcIdentity(id))});
   actor.moneyCents=id==='n1'?'50000':'65000';actors[id]=pack(actor);
  }
  return {...population,actors,neighborhoodSince:minute};
@@ -57,7 +58,7 @@ export function expandGeneratedNeighborhood(population,minute,createActor){
  check(!generatedNeighborhoodEnabled(population),'GENERATED_NEIGHBORHOOD_ALREADY_ENABLED');
  const actors={...population.actors};
  for(const [i,id] of generatedIds.entries()){
-  const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
+  const actor=createActor({profile:'learning',minute,week:npcWeek(id),walking:true,...residentSiteOptions(npcIdentity(id))});
   // Initial individual savings, not historical wages or transfers.
   actor.moneyCents=String(45000+2500*((i*7+3)%9));actors[id]=pack(actor);
  }
@@ -72,11 +73,15 @@ export function validatePopulation(population,minute,validateActor){
   Object.keys(population.actors).length===(generated?allIds.length:expanded?expandedIds.length:populationIds.length)&&
   populationIds.every(id=>Object.hasOwn(population.actors,id))&&
   Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
- for(const id of activePopulationIds(population)){
+ const ids=activePopulationIds(population);
+ validateDistrictRoster([npcIdentity('p'),...ids.map(npcIdentity)]);
+ for(const id of ids){
   const record=population.actors[id];
   check(npcIdentity(id)&&record&&Object.hasOwn(record,'activity')&&
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
+  const sites=residentSiteOptions(npcIdentity(id));
+  check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace,'INVALID_NPC_SITES');
   validateActor(actor);
   if(isGeneratedNpc(id)){
    const since=npcActivationMinute(population,id);
