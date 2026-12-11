@@ -26,8 +26,24 @@ const generatedV1=Object.freeze(generatedIds.map((id,i)=>{
   interest:interestsV1[generatedValue(i,1)%interestsV1.length],
   appearance:appearancesV1[i],response:['reserved','steady','warm'][generatedValue(i,2)%3]});
 }));
-const identityMap=new Map([...world.npcs,...strangers,...generatedV1].map(n=>[n.id,n]));
-export const isGeneratedNpc=id=>generatedIds.includes(id);
+// Second immutable cohort. Keep V1 IDs, seed and catalogue unchanged.
+// Workers are assigned to existing job slots, not fabricated employers.
+export const districtResidentIds=Object.freeze(Array.from({length:15},(_,i)=>'g2-'+(i+1)));
+const namesV2=Object.freeze(['Lucía','Hugo','Ainhoa','Adrián','Miren','Aritz','Nerea','Gaizka','Amaia','Eneko','Uxue','Iñigo','Saioa','Julen','Elene']);
+const garmentsV2=Object.freeze(['abrigo','camisa','chaleco']);
+const coloursV2=Object.freeze(['azul marino','ocre','blanco','violeta','negro']);
+const generatedV2=Object.freeze(districtResidentIds.map((id,i)=>{
+ const student=i%2===1;
+ return Object.freeze({id,name:namesV2[i],age:student?19+generatedValue(i+6,0)%9:24+generatedValue(i+6,0)%35,
+  home:i<5?'b01-'+(11+i):'b02-'+(i-4),
+  job:student?'Estudiante':'Dependiente',
+  ...(!student?{workplace:i<5?'work':'work2'}:{}),
+  interest:interestsV1[generatedValue(i+6,1)%interestsV1.length],
+  appearance:'Persona con '+garmentsV2[Math.floor(i/5)]+' '+coloursV2[i%5],
+  response:['reserved','steady','warm'][generatedValue(i+6,2)%3]});
+}));
+const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2].map(n=>[n.id,n]));
+export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id);
 export const identityDiscoveryMinutes=Object.freeze({name:5,job:15,interest:30});
 export const isStranger=id=>strangerIds.includes(id)||isGeneratedNpc(id);
 export function npcIdentity(id){return identityMap.get(id)??null;}
