@@ -17,19 +17,33 @@ function streetDistance(a,b){
  if(!e)return Infinity;
  return node===e.a?point.offset:node===e.b?e.meters-point.offset:Infinity;
 }
+// One contact can be checked directly, without scanning the population.
+function contactFor(state,id,origin,playerHome){
+ const n=npcIdentity(id),actor=npcActor(state,id);
+ if(!n||!actor)return null;
+ // Public locations are coarse shared spaces in this prototype; home
+ // is a building containing distinct private apartments.
+ const inside=state.place!==null&&actor.place===state.place&&
+  (state.place!=='home'||playerHome===n.home);
+ if(inside)return {id,name:perceivedNpcName(state,id),position:currentWalkingPosition(actor),context:'place'};
+ if(state.place!==null||actor.place!==null||!pedestrian(state)||!pedestrian(actor))return null;
+ const position=currentWalkingPosition(actor);
+ return streetDistance(origin,position)<=npcPerceptionMeters?
+  {id,name:perceivedNpcName(state,id),position,context:'street'}:null;
+}
+export function localNpcContact(state,id){
+ if(!state.population||!state.mobility||!Object.hasOwn(state.population.actors,id))return null;
+ const playerHome=world.npcs.find(n=>n.id==='p').home;
+ return contactFor(state,id,state.place===null?currentWalkingPosition(state):null,playerHome);
+}
 export function localNpcContacts(state){
  if(!state.population||!state.mobility)return [];
- const player=world.npcs.find(n=>n.id==='p'),origin=currentWalkingPosition(state);
+ const playerHome=world.npcs.find(n=>n.id==='p').home;
+ const origin=state.place===null?currentWalkingPosition(state):null;
  const result=[];
  for(const id of activePopulationIds(state.population)){
-  const n=npcIdentity(id),actor=npcActor(state,id),position=currentWalkingPosition(actor);
-  // Public locations are coarse shared spaces in this prototype; home
-  // is a building containing distinct private apartments.
-  const inside=state.place!==null&&actor.place===state.place&&
-   (state.place!=='home'||player.home===n.home);
-  const street=state.place===null&&actor.place===null&&pedestrian(state)&&pedestrian(actor)&&
-   streetDistance(origin,position)<=npcPerceptionMeters;
-  if(inside||street)result.push({id,name:perceivedNpcName(state,id),position,context:street?'street':'place'});
+  const contact=contactFor(state,id,origin,playerHome);
+  if(contact)result.push(contact);
  }
  return result;
 }
