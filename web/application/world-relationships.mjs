@@ -1,7 +1,7 @@
 // #39 B: initial relationships come from existing world identities, not
 // fabricated encounters. Four existing edges; other bonds appear on actual contact.
 import {npcIdentity,isStranger,playerKnowledge} from '../domain/npc-identities.mjs';
-import {activePopulationIds} from './minute-population.mjs';
+import {activePopulationIds,npcActivationMinute} from './minute-population.mjs';
 import {npcSocialHistories,npcPairKey} from '../domain/npc-social-state.mjs';
 import {relationshipKey,createRelationshipStore,validateRelationshipStore,recordRelationshipContact,relationshipView} from '../domain/relationships.mjs';
 const definitions=Object.freeze([
@@ -45,7 +45,7 @@ export function validateWorldRelationships(state){
     edge.anchorMinute>history.firstMinute&&[5,10].includes(edge.creditedMinutes)&&edge.creditedMinutes<=history.minutes,
     'INVALID_RELATIONSHIP_CONTACT');
   }else if(isStranger(npcId)){
-   check(history&&edge.contactDay!==null&&edge.anchorMinute>=state.population.neighborhoodSince+1&&edge.anchorMinute<=history.lastMinute&&edge.creditedMinutes<=history.minutes,'INVALID_RELATIONSHIP_CONTACT');
+   check(history&&edge.contactDay!==null&&edge.anchorMinute>=npcActivationMinute(state.population,npcId)+1&&edge.anchorMinute<=history.lastMinute&&edge.creditedMinutes<=history.minutes,'INVALID_RELATIONSHIP_CONTACT');
   }else if(edge.contactDay===null)check(edge.closeness===d.closeness&&edge.trust===d.trust,'INVALID_RELATIONSHIP_SCORE');
   else check(history&&edge.anchorMinute<=history.lastMinute&&edge.creditedMinutes<=history.minutes,'INVALID_RELATIONSHIP_CONTACT');
  }

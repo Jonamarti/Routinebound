@@ -4,7 +4,8 @@ import {world} from '../world.mjs';
 import {localNpcContacts} from '../application/npc-perception.mjs';
 import {playerRelationship} from '../application/world-relationships.mjs';
 import {npcSocialSessions} from '../domain/npc-social-state.mjs';
-import {playerKnowledge,strangerIds,isStranger} from '../domain/npc-identities.mjs';
+import {playerKnowledge,isStranger} from '../domain/npc-identities.mjs';
+import {activePopulationIds} from '../application/minute-population.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
 import {busRules} from '../domain/bus-service.mjs';
 import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
@@ -24,7 +25,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
  const relation=n=>player.parents.includes(n.id)?'Familia':player.friends.includes(n.id)?'Amistad':'Conocido';
- const knownContacts=state=>[...contacts.map(n=>playerKnowledge(state,n.id)),...strangerIds.map(id=>playerKnowledge(state,id)).filter(Boolean)];
+ const knownContacts=state=>[...contacts.map(n=>playerKnowledge(state,n.id)),...activePopulationIds(state.population).filter(isStranger).map(id=>playerKnowledge(state,id)).filter(Boolean)];
  const npcMarkers=new Map();
  function ensureNpcMarker(id){
   if(npcMarkers.has(id))return;

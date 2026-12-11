@@ -2,9 +2,9 @@
 import {world} from '../world.mjs';
 import {validMinute,MINUTES_PER_DAY} from '../domain/clock.mjs';
 import {minutePlannedAt} from '../domain/minute-routines.mjs';
-import {npcIdentity,isStranger} from '../domain/npc-identities.mjs';
+import {npcIdentity} from '../domain/npc-identities.mjs';
 import {autonomousLeisureWindow} from './minute-encounters.mjs';
-import {npcActor,activePopulationIds,neighborhoodEnabled,replaceNpcActor} from './minute-population.mjs';
+import {npcActor,activePopulationIds,neighborhoodEnabled,replaceNpcActor,npcActivationMinute} from './minute-population.mjs';
 import {initiativeRules} from './social-initiative.mjs';
 import {legacyNpcPair,npcPairKey,npcSocialSessions,npcSocialHistories,upgradeNpcSocial,npcHistoryMap,npcLastContactMap} from '../domain/npc-social-state.mjs';
 import {localMatchingRules,matchLocalNpcCandidates} from '../domain/local-npc-matching.mjs';
@@ -18,7 +18,7 @@ function location(id,place){
 function validPair(ids,allowed){
  return Array.isArray(ids)&&ids.length===2&&allowed.indexOf(ids[0])>=0&&allowed.indexOf(ids[0])<allowed.indexOf(ids[1]);
 }
-const pairSince=(state,ids)=>ids.some(isStranger)?state.population.neighborhoodSince:0;
+const pairSince=(state,ids)=>Math.max(0,...ids.map(id=>npcActivationMinute(state.population,id)));
 export function configureNpcSocial(state,enabled){
  check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
  check(typeof enabled==='boolean','INVALID_NPC_SOCIAL');

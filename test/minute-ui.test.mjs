@@ -1362,3 +1362,27 @@ test('finish remains bounded for an all-sleep weekly template',()=>{
   assert.equal(x.app.isRunning(),false);
  }finally{x.dispose();}
 });
+
+
+test('generated neighborhood is opt-in, persists ten NPCs and does not reveal their names on activation',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,population:true,minute:617});
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('generated-enable').disabled,true);
+  x.click('neighborhood-enable');
+  assert.equal(x.get('generated-enable').disabled,false);
+  const old=x.state();x.click('generated-enable');
+  const next=x.state();
+  assert.equal(next.timeline.minute,617);assert.equal(next.population.version,2);
+  assert.equal(Object.keys(next.population.actors).length,10);assert.equal(next.population.generatedSince,617);
+  assert.equal(next.moneyCents,old.moneyCents);assert.deepEqual(next.relationships,old.relationships);
+  assert.equal(x.get('generated-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/10 personajes/);
+  assert.equal(x.get('contact-g1-1'),undefined);
+  assert.equal(x.get('nearby-g1-1'),undefined);
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),next);assert.equal(y.get('generated-enable').hidden,true);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});
