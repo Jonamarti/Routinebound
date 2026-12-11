@@ -26,9 +26,10 @@ const sorted=x=>Array.isArray(x)?x.map(sorted):x&&typeof x==='object'?
 const fingerprint=x=>createHash('sha256').update(JSON.stringify(sorted(x))).digest('hex');
 const isCheckpoint=day=>day===1||day%7===0;
 function optionsValid({npcs,social,studentJobs=false,days,chunkDays}){
- assert([10,25].includes(npcs),'NPC count must be 10 or 25');
+ assert([10,25,50].includes(npcs),'NPC count must be 10, 25 or 50');
  assert.equal(typeof social,'boolean');
- assert.equal(typeof studentJobs,'boolean');assert(!studentJobs||npcs===25,'Student employment requires 25 NPCs');
+ assert.equal(typeof studentJobs,'boolean');assert(!studentJobs||npcs>=25,'Student employment requires at least 25 NPCs');
+ assert(npcs!==50||studentJobs,'The 50-NPC fixture requires student employment');
  assert(Number.isSafeInteger(days)&&days>=1&&days<=28,'Days must be 1..28');
  assert([1,7].includes(chunkDays),'Chunk days must be 1 or 7');
 }
@@ -235,8 +236,12 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
     // not to every possible starting balance or individual history.
     assert.equal(last.negativeStudents,0,'Default student employment fixture ends in debt');
     assert.equal(last.zeroHealth,0,'Default student employment fixture has zero-health actors');
-    assert(last.studentPaidMinutes>=12*4*18*60,'Student wage hours below fixture floor');
-    console.log('SOAK_EMPLOYMENT_ACCEPTANCE '+JSON.stringify({social,studentPaidMinutes:last.studentPaidMinutes,studentStudyMinutes:last.studentStudyMinutes,studentIncomeCents:last.studentIncomeCents,negativeStudents:last.negativeStudents,minHealth:last.minHealth}));
+    const students=o.npcs===50?24:12,minimum=students*4*18*60;
+    assert(last.studentPaidMinutes>=minimum,'Student wage hours below fixture floor');
+    assert(last.studentStudyMinutes>=minimum,'Student study hours below fixture floor');
+    assert.equal(BigInt(last.studentIncomeCents),BigInt(last.studentPaidMinutes)*15n,'Student wage ledger mismatch');
+    if(o.npcs===50)assert.equal(last.actorsWithCriticalNeed,0,'Critical needs in the healthy 50-NPC reference fixture');
+    console.log('SOAK_EMPLOYMENT_ACCEPTANCE '+JSON.stringify({npcs:o.npcs,social,studentPaidMinutes:last.studentPaidMinutes,studentStudyMinutes:last.studentStudyMinutes,studentIncomeCents:last.studentIncomeCents,negativeStudents:last.negativeStudents,minHealth:last.minHealth}));
    }
    for(const c of daily.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,chunkDays:1,...c}));
    for(const c of weekly.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,chunkDays:7,...c}));

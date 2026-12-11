@@ -42,8 +42,24 @@ const generatedV2=Object.freeze(districtResidentIds.map((id,i)=>{
   appearance:'Persona con '+garmentsV2[Math.floor(i/5)]+' '+coloursV2[i%5],
   response:['reserved','steady','warm'][generatedValue(i+6,2)%3]});
 }));
-const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2].map(n=>[n.id,n]));
-export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id);
+// Third immutable cohort: use the feasible L4a roster without changing
+// any previous identity or claiming a pre-activation history.
+export const cityResidentIds=Object.freeze(Array.from({length:25},(_,i)=>'g3-'+(i+1)));
+const namesV3=Object.freeze(['Alaia','Beñat','Izaro','Oier','Laida','Xabier','Olatz','Gilen','Irune','Ekaitz','Naiara','Andoni','Lide','Urko','Zuriñe','Eder','Maddi','Xuban','Ainara','Kepa','Estibaliz','Ibon','Haizea','Markel','Naroa']);
+const garmentsV3=Object.freeze(['parka','gabardina','chaqueta vaquera','cazadora','forro polar']);
+const coloursV3=Object.freeze(['verde oliva','azul claro','gris oscuro','rojo','marrón']);
+const generatedV3=Object.freeze(cityResidentIds.map((id,i)=>{
+ const student=i%2===1,site=Math.floor(i/2)%2===0?'work3':'work4';
+ return Object.freeze({id,name:namesV3[i],age:student?19+generatedValue(i+21,0)%9:24+generatedValue(i+21,0)%35,
+  home:i<10?'b02-'+(11+i):'b03-'+(i-9),
+  job:student?'Estudiante':'Dependiente',
+  ...(student?{studyPlace:'school2',partTimeWorkplace:site}:{workplace:site}),
+  interest:interestsV1[generatedValue(i+21,1)%interestsV1.length],
+  appearance:'Persona con '+garmentsV3[Math.floor(i/5)]+' '+coloursV3[i%5],
+  response:['reserved','steady','warm'][generatedValue(i+21,2)%3]});
+}));
+const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2,...generatedV3].map(n=>[n.id,n]));
+export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id)||cityResidentIds.includes(id);
 export const identityDiscoveryMinutes=Object.freeze({name:5,job:15,interest:30});
 export const isStranger=id=>strangerIds.includes(id)||isGeneratedNpc(id);
 export function npcIdentity(id){return identityMap.get(id)??null;}

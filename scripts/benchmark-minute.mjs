@@ -18,12 +18,13 @@ const run=(state,command)=>{
  return r;
 };
 export function benchmarkWorld({npcs=0,social=false,studentJobs=false}={}){
- check([0,2,4,10,25].includes(npcs)&&(!social||npcs>0)&&typeof studentJobs==='boolean'&&(!studentJobs||npcs===25),'Invalid world fixture');
+ check([0,2,4,10,25,50].includes(npcs)&&(!social||npcs>0)&&typeof studentJobs==='boolean'&&(!studentJobs||npcs>=25)&&(npcs!==50||studentJobs),'Invalid world fixture');
  let s=createMinuteGame({profile:'learning',walking:true,food:true,population:npcs>0});
  if(npcs>=4)s=run(s,{type:'neighborhood.enable'}).state;
  if(npcs>=10)s=run(s,{type:'neighborhood.generate'}).state;
- if(npcs===25)s=run(s,{type:'neighborhood.expandDistrict'}).state;
+ if(npcs>=25)s=run(s,{type:'neighborhood.expandDistrict'}).state;
  if(studentJobs)s=run(s,{type:'studentEmployment.enable'}).state;
+ if(npcs===50)s=run(s,{type:'neighborhood.expandCity'}).state;
  s=run(s,{type:'hydration.configure',enabled:true}).state;
  if(social)s=run(s,{type:'npcSocial.configure',enabled:true}).state;
  return s;
@@ -52,8 +53,8 @@ function measure(fn,repeats,iterations=1){
  }
  return {medianMs:round(median(samples)),minMs:round(Math.min(...samples)),maxMs:round(Math.max(...samples))};
 }
-export function benchmarkIntegrated({npcs=0,social=false,minutes=1440,repeats=3,componentIterations=50}={}){
- const initial=benchmarkWorld({npcs,social});
+export function benchmarkIntegrated({npcs=0,social=false,studentJobs=false,minutes=1440,repeats=3,componentIterations=50}={}){
+ const initial=benchmarkWorld({npcs,social,studentJobs});
  // Warm the same engine and validate exact deterministic state + reports,
  // including all receipts, practice, routes, food and social reservations.
  const expected=benchmarkAdvance(initial,minutes),fingerprint=digest(expected),initialHash=digest(initial);
@@ -69,7 +70,7 @@ export function benchmarkIntegrated({npcs=0,social=false,minutes=1440,repeats=3,
  assert.deepEqual(loadMinuteGame(raw),state);
  assert.deepEqual(structuredClone(state),state);
  const elapsedMs=median(times),actorMinutes=(npcs+1)*minutes;
- return {scenario:'integrated',npcs,actors:npcs+1,social,minutes,actorMinutes,
+ return {scenario:'integrated',npcs,actors:npcs+1,social,...(studentJobs?{studentJobs:true}:{}),minutes,actorMinutes,
   advanceMs:round(elapsedMs),advanceMinMs:round(Math.min(...times)),advanceMaxMs:round(Math.max(...times)),
   actorMinutesPerSecond:Math.round(actorMinutes/(elapsedMs/1000)),
   validation:measure(()=>validateMinuteGame(state),repeats,componentIterations),
@@ -121,7 +122,7 @@ function options(argv){
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const o=options(process.argv.slice(2)),minutes=o.days*1440;
  console.log('BENCHMARK_ENV '+JSON.stringify({node:process.version,platform:process.platform,arch:process.arch,days:o.days,repeats:o.repeats,independent:o.independent}));
- for(const fixture of [{npcs:0},{npcs:2},{npcs:4},{npcs:4,social:true},{npcs:10},{npcs:10,social:true},{npcs:25},{npcs:25,social:true}]){
+ for(const fixture of [{npcs:0},{npcs:2},{npcs:4},{npcs:4,social:true},{npcs:10},{npcs:10,social:true},{npcs:25},{npcs:25,social:true},{npcs:25,studentJobs:true},{npcs:25,studentJobs:true,social:true},{npcs:50,studentJobs:true},{npcs:50,studentJobs:true,social:true}]){
   console.log('BENCHMARK '+JSON.stringify(benchmarkIntegrated({...fixture,minutes,repeats:o.repeats})));
  }
  console.log('BENCHMARK '+JSON.stringify(benchmarkIndependent({count:o.independent,minutes,repeats:o.repeats})));

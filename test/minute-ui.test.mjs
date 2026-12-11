@@ -1473,3 +1473,29 @@ test('expanded granular map exposes third block, two workplaces and second study
   assert.match(x.get('travel-quote').textContent,/1200 m · 15 min a pie/);
  }finally{x.dispose();}
 });
+
+
+test('50-NPC expansion requires employment and persists without disclosing undiscovered inhabitants',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,population:true,minute:617});
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('city-enable').disabled,true);
+  x.click('neighborhood-enable');x.click('generated-enable');x.click('district-enable');
+  assert.equal(x.get('city-enable').disabled,true);
+  x.click('student-employment-enable');
+  assert.equal(x.get('city-enable').disabled,false);
+  const old=x.state();x.click('city-enable');
+  const next=x.state();
+  assert.equal(next.timeline.minute,617);assert.equal(next.population.citySince,617);
+  assert.equal(next.population.version,4);assert.equal(Object.keys(next.population.actors).length,50);
+  assert.equal(next.moneyCents,old.moneyCents);assert.deepEqual(next.relationships,old.relationships);
+  for(const [id,a] of Object.entries(old.population.actors))assert.deepEqual(next.population.actors[id],a);
+  assert.equal(x.get('city-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/50 personajes/);
+  assert.equal(x.get('contact-g3-12'),undefined);assert.equal(x.get('nearby-g3-12'),undefined);
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),next);assert.equal(y.get('city-enable').hidden,true);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});

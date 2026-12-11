@@ -13,9 +13,9 @@ const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('h
 const round=n=>Math.round(n*1000)/1000;
 const median=values=>{const a=[...values].sort((x,y)=>x-y),i=Math.floor(a.length/2);return a.length%2?a[i]:(a[i-1]+a[i])/2;};
 const integer=(s,min,max)=>{assert.match(String(s),/^\d+$/);const n=Number(s);assert(Number.isSafeInteger(n)&&n>=min&&n<=max,'Invalid benchmark limit');return n;};
-const integrated=['integrated:0','integrated:2','integrated:4','integrated:4:social','integrated:10','integrated:10:social','integrated:25','integrated:25:social'];
+const integrated=['integrated:0','integrated:2','integrated:4','integrated:4:social','integrated:10','integrated:10:social','integrated:25','integrated:25:social','integrated:25:jobs','integrated:25:jobs:social','integrated:50:jobs','integrated:50:jobs:social'];
 function fixtureSpec(id){
- if(integrated.includes(id))return {kind:'integrated',npcs:Number(id.split(':')[1]),social:id.endsWith(':social')};
+ if(integrated.includes(id))return {kind:'integrated',npcs:Number(id.split(':')[1]),social:id.endsWith(':social'),...(id.includes(':jobs')?{studentJobs:true}:{})};
  const m=/^independent:(\d+)$/.exec(id);
  assert(m,'Invalid scenario: '+id);
  return {kind:'independent',count:integer(m[1],1,256)};
