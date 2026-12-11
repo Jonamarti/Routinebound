@@ -1337,7 +1337,9 @@ test('Auto finish stops at learning decisions and does not permit a second jump 
  start.skills.coding=4.99;start.memory.coding=4.99;
  const x=session({state:start});
  try{
-  x.get('speed').value='1';x.click('auto');x.step();
+  x.get('action').value='study';x.get('action').onchange();x.click('start');
+  assert.equal(x.state().timeline.activity.id,'study');
+  x.click('auto');
   assert.equal(x.state().event,null);
   assert.equal(x.get('finish').disabled,false);
   x.click('finish');x.drain();
