@@ -20,7 +20,7 @@ import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mj
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
-import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,neighborhoodEnabled} from './minute-population.mjs';
+import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
@@ -449,6 +449,12 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // world slice/reservation below validates its output before reuse.
 function executeMinuteWorld(state,command){
  try{
+  if(command?.type==='studentEmployment.enable'){
+   check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
+   check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
+   const next={...structuredClone(state),population:enableStudentEmployment(state.population,state.timeline.minute)};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
   if(command?.type==='neighborhood.expandDistrict'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
