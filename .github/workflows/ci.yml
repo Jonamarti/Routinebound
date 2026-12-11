@@ -29,6 +29,8 @@ jobs:
         run: npm run soak:minute -- --days=28 --npcs=25 --social=both
       - name: Verify 28-day student employment sustainability and replay
         run: npm run soak:minute -- --days=28 --npcs=25 --social=both --student-jobs=on
+      - name: Verify 28-day 50-NPC employed district replay and sustainability
+        run: npm run soak:minute -- --days=28 --npcs=50 --social=both --student-jobs=on
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

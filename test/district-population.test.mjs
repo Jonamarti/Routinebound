@@ -31,7 +31,7 @@ test('second generated cohort is stable and has feasible housing, workplaces and
   assert.deepEqual(a.week,npcWeek(id));assert.ok(a.week[0].includes(n.job==='Estudiante'?'study':'work'));
   assert.equal(playerKnowledge(s,id),null);
  }
- assert.equal(npcIdentity('g2-16'),null);assert.equal(npcIdentity('g3-1'),null);
+ assert.equal(npcIdentity('g2-16'),null);assert.equal(npcIdentity('g3-26'),null);
 });
 test('district activation is explicit, does not alter previous actors and has a distinct activation floor',()=>{
  reject(game(),{type:'neighborhood.expandDistrict'},'GENERATED_NEIGHBORHOOD_REQUIRED');
