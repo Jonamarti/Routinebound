@@ -6,6 +6,12 @@ export function studentShift(identity){
  if(identity?.id==='p'||identity?.job!=='Estudiante')return null;
  const residence=residenceForUnit(identity.home);
  check(residence,'UNKNOWN_DISTRICT_RESIDENCE');
+ // Future cohorts may have an explicit part-time site independently of
+ // their residential block. Existing assignments retain their shifts.
+ if(Object.hasOwn(identity,'partTimeWorkplace')){
+  check(workplaceCapacity(identity.partTimeWorkplace)>0,'UNKNOWN_DISTRICT_WORKPLACE');
+  return {workplace:identity.partTimeWorkplace,startHour:18,endHour:22};
+ }
  return residence.place==='home2'?{workplace:'work2',startHour:16,endHour:20}:
   {workplace:'work',startHour:18,endHour:22};
 }
@@ -24,7 +30,7 @@ export function studentEmploymentWeek(base,identity){
  };
  for(let d=0;d<5;d++){
   const day=week[d];
-  if(shift.workplace==='work'){
+  if(shift.startHour===18){
    change(day,17,'travel');
   }else{
    change(day,20,'travel');change(day,21,'rest');
@@ -42,11 +48,11 @@ export function validateScheduledWorkCapacity(actors){
  for(const actor of Object.values(actors)){
   const workplace=actor.workplace??'work',limit=workplaceCapacity(workplace);
   check(limit>0,'UNKNOWN_DISTRICT_WORKPLACE');
-  const hours=slots[workplace];
+  const hours=slots[workplace]??=(Array(168).fill(0));
   for(let d=0;d<7;d++)for(let h=0;h<24;h++)if(actor.week[d][h]==='work'){
    const i=d*24+h;hours[i]++;
    check(hours[i]<=limit,'DISTRICT_SHIFT_CAPACITY');
   }
  }
- return {work:Math.max(...slots.work),work2:Math.max(...slots.work2)};
+ return Object.fromEntries(Object.entries(slots).map(([id,hours])=>[id,Math.max(...hours)]));
 }

@@ -16,9 +16,9 @@ const actor=(options={})=>createMinuteGame({profile:'learning',walking:true,resi
 
 test('granular district adds a physical block and workplace without rewriting the hourly world',()=>{
  assert.equal(world.places.length,5);assert.equal(world.building.units.length,20);
- assert.equal(districtPlaces.length,7);
- assert.deepEqual(districtBuildings.map(b=>[b.id,b.place,b.units.length]),[['b01','home',20],['b02','home2',20]]);
- assert.equal(new Set(districtBuildings.flatMap(b=>b.units.map(u=>u.id))).size,40);
+ assert.equal(districtPlaces.length,11);
+ assert.deepEqual(districtBuildings.map(b=>[b.id,b.place,b.units.length]),[['b01','home',20],['b02','home2',20],['b03','home3',20]]);
+ assert.equal(new Set(districtBuildings.flatMap(b=>b.units.map(u=>u.id))).size,60);
  assert.deepEqual(residenceForUnit('b02-1'),{unit:'b02-1',building:'b02',place:'home2',capacity:2});
  assert.equal(residenceForUnit('b02-21'),null);
  assert.deepEqual(residentSiteOptions(npcIdentity('m')),{});
@@ -37,7 +37,7 @@ test('district assignments accommodate a prospective roster of 25 NPCs plus Alex
  assert.throws(()=>validateDistrictRoster(group(11,'Dependiente')),{code:'DISTRICT_WORK_CAPACITY'});
  assert.throws(()=>validateDistrictRoster(group(17,'Estudiante')),{code:'DISTRICT_STUDY_CAPACITY'});
  assert.throws(()=>validateDistrictRoster([old[0],old[0]]),{code:'DUPLICATE_DISTRICT_IDENTITY'});
- assert.throws(()=>validateDistrictRoster([{id:'x',home:'b03-1',job:'Estudiante'}]),{code:'UNKNOWN_DISTRICT_RESIDENCE'});
+ assert.throws(()=>validateDistrictRoster([{id:'x',home:'b04-1',job:'Estudiante'}]),{code:'UNKNOWN_DISTRICT_RESIDENCE'});
 });
 test('new pedestrian routes use real edges, preserve old distances and survive a mid-route reload',()=>{
  assert.equal(planWalking(nodePosition('home'),'work').meters,960);
