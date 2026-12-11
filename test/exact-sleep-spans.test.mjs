@@ -6,6 +6,7 @@ import {advanceLearningMinute,advanceIdleLearningMinutes} from '../web/domain/le
 import {needKeys,initialNeeds} from '../web/domain/needs.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {maxMoneyCents} from '../web/domain/economy.mjs';
+import {createMinuteFood,planMinuteFood,forecastMinuteFood} from '../web/domain/minute-food.mjs';
 
 const clamp=n=>Math.max(0,Math.min(100*NEED_SCALE,n));
 // Frozen pre-span per-minute physiology loop. Includes discrete completion.
@@ -92,4 +93,77 @@ test('sleep midnight overflow rejects entire transaction rather than committing 
  const start=run(s,{type:'activity.start',id:'sleep',duration:60}).state;
  const r=executeMinuteCommand(start,{type:'advance',minutes:60});
  assert.equal(r.ok,false);assert.equal(r.code,'MONEY_OVERFLOW');assert.equal(r.state,start);
+});
+
+// Independent one-minute command oracle: never enters the multi-minute span.
+function compareIdleSpan(start,minutes){
+ const original=structuredClone(start),bulk=run(start,{type:'advance',minutes});
+ let current=start,elapsed=0,receipts=[],water=0,secondaryWater=0;
+ for(let i=0;i<minutes;i++){
+  const r=run(current,{type:'advance',minutes:1});
+  current=r.state;elapsed+=r.elapsed;receipts.push(...r.receipts);
+  water+=r.automaticWaterMinutes??0;secondaryWater+=r.secondaryMinutes?.water??0;
+  if(i===17)current=loadMinuteGame(JSON.stringify(current));
+ }
+ assert.deepEqual(bulk.state,current);assert.deepEqual(bulk.receipts,receipts);
+ assert.equal(bulk.elapsed,elapsed);assert.equal(bulk.elapsed,minutes);
+ assert.deepEqual(bulk.activityMinutes,{[start.timeline.activity.id]:minutes});
+ assert.equal(bulk.automaticWaterMinutes??0,water);
+ assert.equal(bulk.secondaryMinutes?.water??0,secondaryWater);
+ assert.equal(bulk.paid,0);assert.equal(bulk.practice,0);
+ assert.equal(bulk.state.timeline.activity,null);
+ assert.equal(bulk.completed,true);assert.deepEqual(start,original);
+ return bulk;
+}
+test('idle sleep spans preserve food expiration, restock, weekly budget and housing',()=>{
+ // The refrigerated lot expires seven minutes after a midnight. A second
+ // fixture crosses the weekly budget reset with existing purchase history.
+ let food=createMinuteFood(7);
+ food=planMinuteFood(food,'domestic.buy',{quantities:{rice:14,vegetables:14}},7,'work','45000').food;
+ food=planMinuteFood(food,'domestic.store',{},7,'home','45000').food;
+ food=planMinuteFood(food,'domestic.cook',{quantity:14},7,'home','45000').food;
+ for(const minute of [5750,8630]){
+  let s=createMinuteGame({profile:'full',minute,food:true});
+  s.food=forecastMinuteFood(food,7,minute);s.moneyCents='41920';
+  s=run(s,{type:'hydration.configure',enabled:true}).state;
+  const start=run(s,{type:'activity.start',id:'sleep',duration:120}).state;
+  const bulk=compareIdleSpan(start,120);
+  assert.equal(bulk.state.food.homeWaste.meal,8);
+  assert.equal(bulk.state.food.cooked,14);
+  assert.equal(bulk.state.food.weekSpentCents,minute===8630?'0':'3080');
+  assert.equal(bulk.receipts.filter(r=>r.reason==='daily.housing').length,1);
+  assert.equal(bulk.automaticWaterMinutes??0,0);
+ }
+});
+test('rest spans stop exactly before automatic drinks at strict threshold boundaries',()=>{
+ for(const hydration of [30*NEED_SCALE-1,30*NEED_SCALE,30*NEED_SCALE+250,30*NEED_SCALE+251]){
+  let s=createMinuteGame({profile:'full',minute:1430,food:true});
+  s.needs.hydration=hydration;
+  s.skills={coding:75,judo:1,social:18};s.memory={coding:80,judo:50,social:70};
+  s=run(s,{type:'hydration.configure',enabled:true}).state;
+  const start=run(s,{type:'activity.start',id:'rest',duration:1500}).state;
+  const bulk=compareIdleSpan(start,1500);
+  assert.ok(bulk.automaticWaterMinutes>=2);
+  assert.equal(bulk.secondaryMinutes.water,bulk.automaticWaterMinutes);
+ }
+});
+test('rest without automatic hydration and a reserved manual drink preserve exact effects',()=>{
+ for(const manual of [false,true]){
+  const s=createMinuteGame({profile:'learning',minute:1430});
+  s.needs.hydration=10*NEED_SCALE;
+  let start=run(s,{type:'activity.start',id:'rest',duration:480}).state;
+  if(manual)start=run(start,{type:'secondary.start',id:'water'}).state;
+  const bulk=compareIdleSpan(start,480);
+  assert.equal(bulk.automaticWaterMinutes??0,0);
+  assert.equal(bulk.secondaryMinutes?.water??0,manual?1:0);
+ }
+});
+test('idle food spans remain atomic on a midnight settlement overflow',()=>{
+ const s=createMinuteGame({profile:'full',minute:1430,food:true});
+ s.moneyCents='-'+maxMoneyCents;
+ const start=run(s,{type:'activity.start',id:'sleep',duration:60}).state;
+ const original=structuredClone(start);
+ const r=executeMinuteCommand(start,{type:'advance',minutes:60});
+ assert.equal(r.ok,false);assert.equal(r.code,'MONEY_OVERFLOW');assert.equal(r.state,start);
+ assert.deepEqual(start,original);
 });

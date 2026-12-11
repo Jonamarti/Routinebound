@@ -4,7 +4,7 @@ import {activities} from '../engine.mjs';
 import {world} from '../world.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
-import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
+import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
@@ -12,7 +12,7 @@ import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
-import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion} from '../domain/minute-food.mjs';
+import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable,walkingProgress,canCancelTravel} from '../domain/walking.mjs';
 import {validTransportPreference} from '../domain/transport-policy.mjs';
@@ -26,7 +26,7 @@ import {createWorldRelationships,validateWorldRelationships,applyWorldContact,ap
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
 import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
 import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
-import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
+import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity,secondaryAvailable,automaticHydrationThreshold} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
@@ -196,19 +196,32 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
      const primary=s.timeline.activity,a=actionFor(s,primary.id);
-     // Exact first event-span cut: uninterrupted sleep without a domestic
-     // inventory. No compatible secondary, practice, payment, travel or
-     // discovery can happen during sleep. Stop at activity/command/social
-     // boundary (until), and at midnight to post housing exactly once.
-     if(primary.id==='sleep'&&s.food===null&&!primary.secondary&&
+     // Exact idle spans only: no skill, pay, travel or resource-consuming
+     // completion. The outer world owns social/decision boundaries.
+     // Inventory advances through the existing exact expiry/restock forecast.
+     // Automatic water is still selected on its actual start minute.
+     if((primary.id==='sleep'||primary.id==='rest')&&!primary.secondary&&
        primary.practicePercent===0&&!a.skill&&!a.incomeCents&&(a.costCents??'0')==='0'){
-      const from=s.timeline.minute,to=Math.min(until,primary.end,(Math.floor(from/1440)+1)*1440);
+      const from=s.timeline.minute;
+      let to=Math.min(until,primary.end,(Math.floor(from/1440)+1)*1440);
+      if(automaticHydration&&secondaryAvailable(s,'water')){
+       const rate=minuteNeedEffects(primary.id,a).continuous.hydration;
+       if(s.needs.hydration<automaticHydrationThreshold)to=from;
+       else if(rate<0){
+        // The minute that crosses below the strict threshold may finish;
+        // the next minute must use the ordinary automatic-water path.
+        const safe=Math.floor((s.needs.hydration-automaticHydrationThreshold)/(-rate))+1;
+        to=Math.min(to,from+safe);
+       }
+      }
       if(to-from>1){
        const span=to-from,done=to===primary.end;
+       const nextFood=s.food!=null?forecastMinuteFood(s.food,from,to):s.food;
        s.needs=advanceMinuteNeeds(s.needs,{id:primary.id,from,to,elapsed:span,completed:done},a);
        if(s.modules.learning)Object.assign(s,advanceIdleLearningMinutes(s,span));
        const e=settleMinuteEnd(s.moneyCents,primary.id,a,to,done);
        s.moneyCents=e.balance;receipts.push(...e.entries);
+       if(s.food!=null)s.food=nextFood;
        s.timeline.minute=to;
        elapsed+=span;activityMinutes[primary.id]=(activityMinutes[primary.id]??0)+span;
        if(done){s.timeline.activity=null;completed=true;}
