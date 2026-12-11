@@ -1405,3 +1405,29 @@ test('expanded granular district exposes two physical destinations without revea
   assert.match(x.get('travel-quote').textContent,/800 m · 10 min a pie/);
  }finally{x.dispose();}
 });
+
+
+test('district expansion is opt-in and persists 25 autonomous NPCs without identifying strangers',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,population:true,minute:617});
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('district-enable').disabled,true);
+  x.click('neighborhood-enable');
+  x.click('generated-enable');
+  assert.equal(x.get('district-enable').disabled,false);
+  const old=x.state();x.click('district-enable');
+  const next=x.state();
+  assert.equal(next.timeline.minute,617);assert.equal(next.population.version,3);
+  assert.equal(Object.keys(next.population.actors).length,25);
+  assert.equal(next.population.districtSince,617);
+  assert.deepEqual(next.relationships,old.relationships);assert.equal(next.moneyCents,old.moneyCents);
+  assert.equal(x.get('district-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/25 personajes/);
+  assert.equal(x.get('contact-g2-7'),undefined);
+  assert.equal(x.get('nearby-g2-7'),undefined);
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),next);assert.equal(y.get('district-enable').hidden,true);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});

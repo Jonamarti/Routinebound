@@ -18,10 +18,11 @@ const run=(state,command)=>{
  return r;
 };
 export function benchmarkWorld({npcs=0,social=false}={}){
- check([0,2,4,10].includes(npcs)&&(!social||npcs>0),'Invalid world fixture');
+ check([0,2,4,10,25].includes(npcs)&&(!social||npcs>0),'Invalid world fixture');
  let s=createMinuteGame({profile:'learning',walking:true,food:true,population:npcs>0});
  if(npcs>=4)s=run(s,{type:'neighborhood.enable'}).state;
- if(npcs===10)s=run(s,{type:'neighborhood.generate'}).state;
+ if(npcs>=10)s=run(s,{type:'neighborhood.generate'}).state;
+ if(npcs===25)s=run(s,{type:'neighborhood.expandDistrict'}).state;
  s=run(s,{type:'hydration.configure',enabled:true}).state;
  if(social)s=run(s,{type:'npcSocial.configure',enabled:true}).state;
  return s;
@@ -119,7 +120,7 @@ function options(argv){
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const o=options(process.argv.slice(2)),minutes=o.days*1440;
  console.log('BENCHMARK_ENV '+JSON.stringify({node:process.version,platform:process.platform,arch:process.arch,days:o.days,repeats:o.repeats,independent:o.independent}));
- for(const fixture of [{npcs:0},{npcs:2},{npcs:4},{npcs:4,social:true},{npcs:10},{npcs:10,social:true}]){
+ for(const fixture of [{npcs:0},{npcs:2},{npcs:4},{npcs:4,social:true},{npcs:10},{npcs:10,social:true},{npcs:25},{npcs:25,social:true}]){
   console.log('BENCHMARK '+JSON.stringify(benchmarkIntegrated({...fixture,minutes,repeats:o.repeats})));
  }
  console.log('BENCHMARK '+JSON.stringify(benchmarkIndependent({count:o.independent,minutes,repeats:o.repeats})));

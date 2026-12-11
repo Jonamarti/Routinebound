@@ -22,7 +22,7 @@ test('versioned procedural identities have unique existing dwellings, real occup
  const ids=['m','f','n1','n2',...generatedIds],people=ids.map(npcIdentity);
  assert.equal(people.length,10);assert.equal(new Set(people.map(n=>n.name)).size,10);
  assert.equal(new Set(people.map(n=>n.home)).size,10);
- assert.equal(npcIdentity('g1-7'),null);assert.equal(npcIdentity('g2-1'),null);
+ assert.equal(npcIdentity('g1-7'),null);assert.equal(npcIdentity('g2-16'),null);
  for(const id of generatedIds){
   const n=npcIdentity(id);assert.ok(world.building.units.some(u=>u.id===n.home));
   assert.equal(Object.isFrozen(n),true);assert.ok(n.age>=18);assert.ok(n.appearance);assert.ok(n.interest);

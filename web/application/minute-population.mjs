@@ -1,16 +1,18 @@
 // #38 A: two persistent actors, using the same actor engine as Alex.
 // The world clock is authoritative. A record stores an activity and actor
 // components, never a second current timestamp. Rendering does not advance it.
-import {npcIdentity,strangerIds,generatedIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
+import {npcIdentity,strangerIds,generatedIds,districtResidentIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {validateDistrictRoster,residentSiteOptions} from '../domain/district.mjs';
 export const populationIds=Object.freeze(['m','f']);
 const expandedIds=Object.freeze([...populationIds,...strangerIds]);
-const allIds=Object.freeze([...expandedIds,...generatedIds]);
+const generatedCohortIds=Object.freeze([...expandedIds,...generatedIds]);
+const allIds=Object.freeze([...generatedCohortIds,...districtResidentIds]);
 export const activePopulationIds=population=>population?.actors?allIds.filter(id=>Object.hasOwn(population.actors,id)):[];
 export const neighborhoodEnabled=population=>strangerIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const generatedNeighborhoodEnabled=population=>generatedIds.every(id=>Object.hasOwn(population?.actors??{},id));
-export const npcActivationMinute=(population,id)=>isGeneratedNpc(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
+export const districtPopulationEnabled=population=>districtResidentIds.every(id=>Object.hasOwn(population?.actors??{},id));
+export const npcActivationMinute=(population,id)=>districtResidentIds.includes(id)?population.districtSince:generatedIds.includes(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const elenaWork=['sleep','sleep','sleep','sleep','sleep','sleep','hygiene','eat','travel','work','work','work','work','work','work','work','work','travel','eat','rest','social','travel','eat','sleep'];
 const elenaFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','travel','eat','rest','rest','rest','travel','social','travel','eat','rest','sleep'];
@@ -21,7 +23,7 @@ const noraStudy=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','
 export function npcWeek(id){
  check(allIds.includes(id),'UNKNOWN_NPC');
  if(isGeneratedNpc(id)){
-  const i=generatedIds.indexOf(id),student=npcIdentity(id).job==='Estudiante';
+  const i=generatedIds.includes(id)?generatedIds.indexOf(id):generatedIds.length+districtResidentIds.indexOf(id),student=npcIdentity(id).job==='Estudiante';
   const weekday=student?(i%4===1?saraStudy:noraStudy):(i%4===0?elenaWork:ikerWork);
   return Array.from({length:7},(_,d)=>[...(d<5?weekday:(d+i)%2===0?elenaFree:saraFree)]);
  }
@@ -64,13 +66,25 @@ export function expandGeneratedNeighborhood(population,minute,createActor){
  }
  return {...population,version:2,actors,generatedSince:minute};
 }
+export function expandDistrictPopulation(population,minute,createActor){
+ check(generatedNeighborhoodEnabled(population),'GENERATED_NEIGHBORHOOD_REQUIRED');
+ check(!districtPopulationEnabled(population),'DISTRICT_POPULATION_ALREADY_ENABLED');
+ const actors={...population.actors};
+ for(const [i,id] of districtResidentIds.entries()){
+  const actor=createActor({profile:'learning',minute,week:npcWeek(id),walking:true,...residentSiteOptions(npcIdentity(id))});
+  actor.moneyCents=String(45000+2500*((i*5+4)%11));actors[id]=pack(actor);
+ }
+ return {...population,version:3,actors,districtSince:minute};
+}
 export function validatePopulation(population,minute,validateActor){
- const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population);
- check(population&&population.version===(generated?2:1)&&Object.keys(population).length===(generated?4:expanded?3:2)&&
+ const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population);
+ const expectedIds=district?allIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
+ check(population&&population.version===(district?3:generated?2:1)&&Object.keys(population).length===(district?5:generated?4:expanded?3:2)&&
   population.actors&&typeof population.actors==='object'&&!Array.isArray(population.actors)&&
   (expanded?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
   (generated?expanded&&validMinute(population.generatedSince)&&population.generatedSince>=population.neighborhoodSince&&population.generatedSince<=minute:!Object.hasOwn(population,'generatedSince'))&&
-  Object.keys(population.actors).length===(generated?allIds.length:expanded?expandedIds.length:populationIds.length)&&
+  (district?generated&&validMinute(population.districtSince)&&population.districtSince>=population.generatedSince&&population.districtSince<=minute:!Object.hasOwn(population,'districtSince'))&&
+  Object.keys(population.actors).length===expectedIds.length&&expectedIds.every(id=>Object.hasOwn(population.actors,id))&&
   populationIds.every(id=>Object.hasOwn(population.actors,id))&&
   Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
  const ids=activePopulationIds(population);
