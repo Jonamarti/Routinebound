@@ -2,7 +2,8 @@
 // The world clock is authoritative. A record stores an activity and actor
 // components, never a second current timestamp. Rendering does not advance it.
 import {npcIdentity,strangerIds,generatedIds,districtResidentIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
-import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
+import {validMinute,MINUTES_PER_WEEK,clockParts} from '../domain/clock.mjs';
+import {studentShift,studentEmploymentWeek,sameWeek,validateScheduledWorkCapacity} from '../domain/student-employment.mjs';
 import {validateDistrictRoster,residentSiteOptions} from '../domain/district.mjs';
 export const populationIds=Object.freeze(['m','f']);
 const expandedIds=Object.freeze([...populationIds,...strangerIds]);
@@ -12,6 +13,7 @@ export const activePopulationIds=population=>population?.actors?allIds.filter(id
 export const neighborhoodEnabled=population=>strangerIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const generatedNeighborhoodEnabled=population=>generatedIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const districtPopulationEnabled=population=>districtResidentIds.every(id=>Object.hasOwn(population?.actors??{},id));
+export const studentEmploymentEnabled=population=>!!population&&Object.hasOwn(population,'studentEmploymentSince');
 export const npcActivationMinute=(population,id)=>districtResidentIds.includes(id)?population.districtSince:generatedIds.includes(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const elenaWork=['sleep','sleep','sleep','sleep','sleep','sleep','hygiene','eat','travel','work','work','work','work','work','work','work','work','travel','eat','rest','social','travel','eat','sleep'];
@@ -76,14 +78,32 @@ export function expandDistrictPopulation(population,minute,createActor){
  }
  return {...population,version:3,actors,districtSince:minute};
 }
+// Opt-in from a committed boundary. Existing money, identity, activity,
+ // needs and relationship history are never rewritten by the new contract.
+export function enableStudentEmployment(population,minute){
+ check(districtPopulationEnabled(population),'DISTRICT_POPULATION_REQUIRED');
+ check(!studentEmploymentEnabled(population),'STUDENT_EMPLOYMENT_ALREADY_ENABLED');
+ const actors={...population.actors};
+ for(const id of activePopulationIds(population)){
+  const identity=npcIdentity(id),shift=studentShift(identity);
+  if(!shift)continue;
+  const record=actors[id],base=npcWeek(id);
+  check(sameWeek(record.week,base),'STUDENT_ROUTINE_CUSTOM');
+  check(record.activity?.id!=='work','STUDENT_EMPLOYMENT_BUSY');
+  actors[id]={...record,week:studentEmploymentWeek(base,identity),...(shift.workplace==='work2'?{workplace:'work2'}:{})};
+ }
+ validateScheduledWorkCapacity(actors);
+ return {...population,actors,studentEmploymentSince:minute};
+}
 export function validatePopulation(population,minute,validateActor){
- const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population);
+ const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population),employed=studentEmploymentEnabled(population);
  const expectedIds=district?allIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
- check(population&&population.version===(district?3:generated?2:1)&&Object.keys(population).length===(district?5:generated?4:expanded?3:2)&&
+ check(population&&population.version===(district?3:generated?2:1)&&Object.keys(population).length===(district?5:generated?4:expanded?3:2)+(employed?1:0)&&
   population.actors&&typeof population.actors==='object'&&!Array.isArray(population.actors)&&
   (expanded?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
   (generated?expanded&&validMinute(population.generatedSince)&&population.generatedSince>=population.neighborhoodSince&&population.generatedSince<=minute:!Object.hasOwn(population,'generatedSince'))&&
   (district?generated&&validMinute(population.districtSince)&&population.districtSince>=population.generatedSince&&population.districtSince<=minute:!Object.hasOwn(population,'districtSince'))&&
+  (!employed||district&&validMinute(population.studentEmploymentSince)&&population.studentEmploymentSince>=population.districtSince&&population.studentEmploymentSince<=minute)&&
   Object.keys(population.actors).length===expectedIds.length&&expectedIds.every(id=>Object.hasOwn(population.actors,id))&&
   populationIds.every(id=>Object.hasOwn(population.actors,id))&&
   Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
@@ -94,9 +114,18 @@ export function validatePopulation(population,minute,validateActor){
   check(npcIdentity(id)&&record&&Object.hasOwn(record,'activity')&&
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
-  const sites=residentSiteOptions(npcIdentity(id));
+  const identity=npcIdentity(id),shift=employed?studentShift(identity):null;
+  const sites={...residentSiteOptions(identity),...(shift?.workplace==='work2'?{workplace:'work2'}:{})};
   check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace,'INVALID_NPC_SITES');
   validateActor(actor);
+  if(shift){
+   check(sameWeek(actor.week,studentEmploymentWeek(npcWeek(id),identity)),'INVALID_STUDENT_SHIFT');
+   const a=actor.timeline.activity;
+   if(a?.id==='work'){
+    const p=clockParts(a.start);
+    check(a.start>=population.studentEmploymentSince&&p.dayIndex<5&&p.hour>=shift.startHour&&p.hour<shift.endHour&&a.end<=60*(p.legacyHour+1),'INVALID_STUDENT_SHIFT');
+   }
+  }
   if(isGeneratedNpc(id)){
    const since=npcActivationMinute(population,id);
    check((!actor.timeline.activity||actor.timeline.activity.start>=since)&&
@@ -106,6 +135,7 @@ export function validatePopulation(population,minute,validateActor){
    actor.mobility&&Object.keys(actor.mobility).length===2&&
    (!actor.timeline.activity?.route||actor.timeline.activity.route.mode==='walk'),'INVALID_NPC_PROFILE');
  }
+ if(employed)validateScheduledWorkCapacity(population.actors);
  return true;
 }
 export function npcActor(state,id){

@@ -25,9 +25,10 @@ const sorted=x=>Array.isArray(x)?x.map(sorted):x&&typeof x==='object'?
  Object.fromEntries(Object.keys(x).sort().map(k=>[k,sorted(x[k])])):x;
 const fingerprint=x=>createHash('sha256').update(JSON.stringify(sorted(x))).digest('hex');
 const isCheckpoint=day=>day===1||day%7===0;
-function optionsValid({npcs,social,days,chunkDays}){
+function optionsValid({npcs,social,studentJobs=false,days,chunkDays}){
  assert([10,25].includes(npcs),'NPC count must be 10 or 25');
  assert.equal(typeof social,'boolean');
+ assert.equal(typeof studentJobs,'boolean');assert(!studentJobs||npcs===25,'Student employment requires 25 NPCs');
  assert(Number.isSafeInteger(days)&&days>=1&&days<=28,'Days must be 1..28');
  assert([1,7].includes(chunkDays),'Chunk days must be 1 or 7');
 }
@@ -113,6 +114,7 @@ function checkpoint(state,stats,pairs,day,{advanceMs,reloadMs,validationMs,cpuUs
  const min=values=>values.reduce((a,b)=>a<b?a:b);
  const negative=entries.filter(([,a])=>BigInt(a.moneyCents)<0n);
  const lowNeeds=entries.filter(([,a])=>['energy','satiety','hydration','hygiene'].some(k=>a.needs[k]<15*NEED_SCALE));
+ const students=entries.filter(([id])=>id!=='p'&&npcIdentity(id)?.job==='Estudiante');
  const raw=JSON.stringify(state);
  return {day,minute:state.timeline.minute,actors,actorMinutes:actors*state.timeline.minute,
   stateFingerprint:fingerprint(state),traceFingerprint:fingerprint({actors:actorTraces,pairs:Object.fromEntries(pairs)}),
@@ -121,6 +123,10 @@ function checkpoint(state,stats,pairs,day,{advanceMs,reloadMs,validationMs,cpuUs
   completedSessions:sum(histories.map(h=>h.sessions)),completedMinutes:sum(histories.map(h=>h.minutes)),
   distinctPairs:histories.length,relationshipEdges:edges,activeSessions:active.length,
   paidMinutes:sum([...stats.values()].map(a=>a.paid)),receipts:sum([...stats.values()].map(a=>a.receipts)),
+  studentPaidMinutes:sum(students.map(([id])=>stats.get(id).paid)),
+  studentStudyMinutes:sum(students.map(([id])=>stats.get(id).activities.study??0)),
+  studentIncomeCents:students.reduce((n,[id])=>n+stats.get(id).income,0n).toString(),
+  studentMinBalanceCents:min(students.map(([,a])=>BigInt(a.moneyCents))).toString(),
   totalBalanceCents:amounts.reduce((a,b)=>a+b,0n).toString(),
   minBalanceCents:min(amounts).toString(),lowestObservedBalanceCents:min([...stats.values()].map(a=>a.minimum)).toString(),
   negativeBalances:negative.length,negativeStudents:negative.filter(([id])=>npcIdentity(id)?.job==='Estudiante').length,
@@ -131,9 +137,9 @@ function checkpoint(state,stats,pairs,day,{advanceMs,reloadMs,validationMs,cpuUs
   memory:memory(sampleMemory)};
 }
 
-export function runMinuteSoak({npcs=25,social=true,days=28,chunkDays=1,sampleMemory=false}={}){
- optionsValid({npcs,social,days,chunkDays});
- let state=benchmarkWorld({npcs,social});
+export function runMinuteSoak({npcs=25,social=true,studentJobs=false,days=28,chunkDays=1,sampleMemory=false}={}){
+ optionsValid({npcs,social,studentJobs,days,chunkDays});
+ let state=benchmarkWorld({npcs,social,studentJobs});
  const ids=activePopulationIds(state.population);
  assert.equal(ids.length,npcs);
  const stats=new Map([['p',newActor(state)],...ids.map(id=>[id,newActor(npcActor(state,id))])]);
@@ -171,10 +177,10 @@ export function runMinuteSoak({npcs=25,social=true,days=28,chunkDays=1,sampleMem
    start=end;
   }catch(e){throw new Error('Soak '+npcs+' NPC, social='+social+', days '+start+'..'+end+': '+e.message,{cause:e});}
  }
- return {npcs,actors:npcs+1,social,days,chunkDays,initialMemory,checkpoints,dailyObservations};
+ return {npcs,actors:npcs+1,social,studentJobs,days,chunkDays,initialMemory,checkpoints,dailyObservations};
 }
 export function verifySoakParity(daily,weekly){
- assert.equal(daily.npcs,weekly.npcs);assert.equal(daily.social,weekly.social);assert.equal(daily.days,weekly.days);
+ assert.equal(daily.npcs,weekly.npcs);assert.equal(daily.social,weekly.social);assert.equal(daily.studentJobs,weekly.studentJobs);assert.equal(daily.days,weekly.days);
  assert.equal(daily.chunkDays,1);assert.equal(weekly.chunkDays,7);
  const days=[];
  for(const a of weekly.checkpoints){
@@ -182,6 +188,7 @@ export function verifySoakParity(daily,weekly){
   assert(b,'Missing daily checkpoint '+a.day);
   for(const key of ['stateFingerprint','traceFingerprint','actorMinutes','saveBytes','historyBytes','relationshipBytes',
    'completedSessions','completedMinutes','distinctPairs','relationshipEdges','paidMinutes','receipts','totalBalanceCents',
+   'studentPaidMinutes','studentStudyMinutes','studentIncomeCents','studentMinBalanceCents',
    'minBalanceCents','lowestObservedBalanceCents','negativeBalances','negativeStudents','minHealth','zeroHealth','actorsWithCriticalNeed'])
    assert.equal(a[key],b[key],'Replay mismatch at day '+a.day+': '+key);
   days.push(a.day);
@@ -190,23 +197,24 @@ export function verifySoakParity(daily,weekly){
  return days;
 }
 function cliOptions(argv){
- const o={days:28,npcs:25,social:'both',worker:false,chunkDays:1};
+ const o={days:28,npcs:25,social:'both',studentJobs:false,worker:false,chunkDays:1};
  const seen=new Set();
  for(const a of argv){
   if(a==='--worker'){assert(!o.worker,'Duplicate worker');o.worker=true;continue;}
-  const m=/^--(days|npcs|social|chunk-days)=(.+)$/.exec(a);
+  const m=/^--(days|npcs|social|student-jobs|chunk-days)=(.+)$/.exec(a);
   assert(m,'Invalid soak argument: '+a);
   const [,key,value]=m;assert(!seen.has(key),'Duplicate argument: '+key);seen.add(key);
   if(key==='social'){assert(['on','off','both'].includes(value),'Invalid social policy');o.social=value;}
+  else if(key==='student-jobs'){assert(['on','off'].includes(value),'Invalid employment policy');o.studentJobs=value==='on';}
   else{assert(/^\d+$/.test(value),'Invalid integer');o[key==='chunk-days'?'chunkDays':key]=Number(value);}
  }
  assert(o.worker?o.social!=='both':!seen.has('chunk-days'),'Invalid worker/parent options');
  optionsValid({...o,social:o.social==='on'});
  return o;
 }
-function child({npcs,social,days,chunkDays}){
+function child({npcs,social,studentJobs,days,chunkDays}){
  const r=spawnSync(process.execPath,['--expose-gc',script,'--worker','--npcs='+npcs,'--social='+(social?'on':'off'),
-  '--days='+days,'--chunk-days='+chunkDays],{encoding:'utf8',timeout:120_000,maxBuffer:4*1024*1024});
+  '--days='+days,'--chunk-days='+chunkDays,'--student-jobs='+(studentJobs?'on':'off')],{encoding:'utf8',timeout:120_000,maxBuffer:4*1024*1024});
  if(r.error)throw r.error;
  assert.equal(r.status,0,r.stderr||r.stdout);
  return JSON.parse(r.stdout);
@@ -216,15 +224,24 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
  if(o.worker)console.log(JSON.stringify(runMinuteSoak({...o,social:o.social==='on',sampleMemory:true})));
  else{
   console.log('SOAK_ENV '+JSON.stringify({node:process.version,platform:process.platform,arch:process.arch,
-   cpuModel:cpus()[0]?.model,days:o.days,npcs:o.npcs,policies:o.social,
+   cpuModel:cpus()[0]?.model,days:o.days,npcs:o.npcs,policies:o.social,studentJobs:o.studentJobs,
    units:{memory:'bytes except peakRssKiB',timings:'cumulative per-worker command/validation/reload phases'}}));
   for(const social of o.social==='both'?[false,true]:[o.social==='on']){
    const daily=child({...o,social,chunkDays:1}),weekly=child({...o,social,chunkDays:7});
    const verifiedDays=verifySoakParity(daily,weekly);
-   for(const c of daily.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,chunkDays:1,...c}));
-   for(const c of weekly.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,chunkDays:7,...c}));
-   console.log('SOAK_DAILY_OBSERVATIONS '+JSON.stringify({npcs:o.npcs,social,observations:daily.dailyObservations}));
-   console.log('SOAK_PARITY '+JSON.stringify({npcs:o.npcs,social,verifiedDays,stateFingerprint:daily.checkpoints.at(-1).stateFingerprint,traceFingerprint:daily.checkpoints.at(-1).traceFingerprint}));
+   if(o.studentJobs&&o.days===28){
+    const last=daily.checkpoints.at(-1);
+    // Acceptance applies only to this healthy, funded default fixture,
+    // not to every possible starting balance or individual history.
+    assert.equal(last.negativeStudents,0,'Default student employment fixture ends in debt');
+    assert.equal(last.zeroHealth,0,'Default student employment fixture has zero-health actors');
+    assert(last.studentPaidMinutes>=12*4*18*60,'Student wage hours below fixture floor');
+    console.log('SOAK_EMPLOYMENT_ACCEPTANCE '+JSON.stringify({social,studentPaidMinutes:last.studentPaidMinutes,studentStudyMinutes:last.studentStudyMinutes,studentIncomeCents:last.studentIncomeCents,negativeStudents:last.negativeStudents,minHealth:last.minHealth}));
+   }
+   for(const c of daily.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,chunkDays:1,...c}));
+   for(const c of weekly.checkpoints)console.log('SOAK_CHECKPOINT '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,chunkDays:7,...c}));
+   console.log('SOAK_DAILY_OBSERVATIONS '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,observations:daily.dailyObservations}));
+   console.log('SOAK_PARITY '+JSON.stringify({npcs:o.npcs,social,studentJobs:o.studentJobs,verifiedDays,stateFingerprint:daily.checkpoints.at(-1).stateFingerprint,traceFingerprint:daily.checkpoints.at(-1).traceFingerprint}));
   }
  }
 }

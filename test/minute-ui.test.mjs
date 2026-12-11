@@ -1431,3 +1431,25 @@ test('district expansion is opt-in and persists 25 autonomous NPCs without ident
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+
+test('student employment pilot is explicit, persistent and does not change player money or reveal new contacts',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,population:true,minute:617});
+ const x=session({state:s});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('student-employment-enable').disabled,true);
+  x.click('neighborhood-enable');x.click('generated-enable');x.click('district-enable');
+  assert.equal(x.get('student-employment-enable').disabled,false);
+  const old=x.state();x.click('student-employment-enable');
+  const next=x.state();
+  assert.equal(next.timeline.minute,617);assert.equal(next.population.studentEmploymentSince,617);
+  assert.equal(next.moneyCents,old.moneyCents);assert.deepEqual(next.relationships,old.relationships);
+  assert.equal(x.get('student-employment-enable').hidden,true);
+  assert.equal(x.get('contact-g2-6'),undefined);
+  assert.match(x.get('student-employment-status').textContent,/20 h/);
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),next);assert.equal(y.get('student-employment-enable').hidden,true);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});

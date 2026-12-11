@@ -1,0 +1,52 @@
+// #4 / #38 L3b: provisional part-time roster, not a labour market.
+// Occupation/identity is unchanged. Shifts share finite scheduled posts.
+import {residenceForUnit,workplaceCapacity} from './district.mjs';
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+export function studentShift(identity){
+ if(identity?.id==='p'||identity?.job!=='Estudiante')return null;
+ const residence=residenceForUnit(identity.home);
+ check(residence,'UNKNOWN_DISTRICT_RESIDENCE');
+ return residence.place==='home2'?{workplace:'work2',startHour:16,endHour:20}:
+  {workplace:'work',startHour:18,endHour:22};
+}
+export function sameWeek(a,b){
+ return Array.isArray(a)&&Array.isArray(b)&&a.length===7&&b.length===7&&
+  a.every((day,d)=>Array.isArray(day)&&Array.isArray(b[d])&&day.length===24&&b[d].length===24&&
+   Array.from(day).every((id,h)=>id===b[d][h]));
+}
+export function studentEmploymentWeek(base,identity){
+ const shift=studentShift(identity);
+ check(shift,'NOT_STUDENT_EMPLOYMENT');
+ const week=base.map(day=>[...day]);
+ const flexible=new Set(['rest','travel','train','social']);
+ const change=(day,h,id)=>{
+  check(flexible.has(day[h]),'STUDENT_ROUTINE_CUSTOM');day[h]=id;
+ };
+ for(let d=0;d<5;d++){
+  const day=week[d];
+  if(shift.workplace==='work'){
+   change(day,17,'travel');
+  }else{
+   change(day,20,'travel');change(day,21,'rest');
+  }
+  for(let h=shift.startHour;h<shift.endHour;h++)change(day,h,'work');
+ }
+ return week;
+}
+// Conservative scheduled capacity: reserve one original commerce slot
+// for Alex at every hour, independently of his mutable personal agenda.
+// All other residents count only during scheduled paid work. This does
+// not claim a shop's actual demand, cash reserves or real-time admission.
+export function validateScheduledWorkCapacity(actors){
+ const slots={work:Array(168).fill(1),work2:Array(168).fill(0)};
+ for(const actor of Object.values(actors)){
+  const workplace=actor.workplace??'work',limit=workplaceCapacity(workplace);
+  check(limit>0,'UNKNOWN_DISTRICT_WORKPLACE');
+  const hours=slots[workplace];
+  for(let d=0;d<7;d++)for(let h=0;h<24;h++)if(actor.week[d][h]==='work'){
+   const i=d*24+h;hours[i]++;
+   check(hours[i]<=limit,'DISTRICT_SHIFT_CAPACITY');
+  }
+ }
+ return {work:Math.max(...slots.work),work2:Math.max(...slots.work2)};
+}
