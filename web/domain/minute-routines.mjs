@@ -4,6 +4,7 @@ import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
 import {automaticTravelLeg,transportResources,resourcesAfterLeg} from './transport-policy.mjs';
+import {requiredActivityPlace,actorHomePlace} from './district.mjs';
 
 const discrete=new Set(['eat','water','hygiene']);
 export function minutePlannedAt(week,minute){
@@ -13,9 +14,9 @@ function nextPlace(s,catalog){
  const slot=clockParts(s.timeline.minute).legacyHour;
  for(let h=1;h<=168&&(slot+h)*60<=MAX_MINUTE;h++){
   const id=minutePlannedAt(s.week,(slot+h)*60);
-  if(catalog[id].place)return catalog[id].place;
+  const place=requiredActivityPlace(s,id,catalog[id]);if(place)return place;
  }
- return s.place??'home';
+ return s.place??actorHomePlace(s);
 }
 export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.moneyCents,catalog.eat.costCents??'0')}={}){
  const p=clockParts(s.timeline.minute),planned=s.week[p.dayIndex][p.hour];
@@ -25,7 +26,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  const protectedNow=planned==='work'||planned==='sleep';
  const nextMinute=(p.legacyHour+1)*60;
  const next=s.mobility&&!protectedNow&&nextMinute<=MAX_MINUTE?minutePlannedAt(s.week,nextMinute):null;
- const obligation=next==='work'||next==='sleep'?catalog[next].place:null;
+ const obligation=next==='work'||next==='sleep'?requiredActivityPlace(s,next,catalog[next]):null;
  const vehicles=transportResources(s);
  const legTo=(destination,from=s.place,resources=vehicles,maxMinutes=left,urgent=false,carDeadline=true,departureMinute=s.timeline.minute)=>
   automaticTravelLeg(s,destination,{from,...resources,maxMinutes,urgent,carDeadline,departureMinute,legacyDuration:durations.travel});
@@ -46,7 +47,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  // Never take paid time or sleep to travel early. Flexible blocks reserve
  // an actual departure instead of merely forecasting an imaginary return.
  if(protectedNow){
-  const place=catalog[planned].place;
+  const place=requiredActivityPlace(s,planned,catalog[planned]);
   return s.place!==place?travel(place):select(planned,left,'scheduled');
  }
  if(departure?.duration>0&&(spare<=0||departure.duration>left))return decision(departure,'upcoming_obligation');
@@ -54,7 +55,8 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  // its whole duration fits. A failed or unfinished action is not marked done.
  if(discrete.has(planned)&&!served){
   const a=catalog[planned],duration=durations[planned];
-  if(a.place&&s.place!==a.place)return travel(a.place,'required_place',duration);
+  const place=requiredActivityPlace(s,planned,a);
+  if(place&&s.place!==place)return travel(place,'required_place',duration);
   if(planned==='eat'&&!canEat()){
    if(needs.hydration<30)return select('water',durations.water,'urgent_care');
    return idle(s.food?'no_prepared_meal':'unaffordable');
@@ -66,7 +68,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
  // Flexible slots also accommodate ordinary care without interrupting an
  // already-running activity. All actions use the same transaction boundary.
  if(needs.hydration<30)return select('water',durations.water,'urgent_care');
- if(s.place==='home'){
+ if(s.place===actorHomePlace(s)){
   if(planned!=='eat'&&needs.satiety<25&&durations.eat<=spare&&canEat())
    return select('eat',durations.eat,'urgent_care');
   if(planned!=='hygiene'&&needs.hygiene<20&&durations.hygiene<=spare)
@@ -79,6 +81,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
   return destination===s.place?idle('already_at_destination'):travel(destination,'scheduled');
  }
  const a=catalog[planned];
- if(a.place&&s.place!==a.place)return travel(a.place);
+ const place=requiredActivityPlace(s,planned,a);
+ if(place&&s.place!==place)return travel(place);
  return select(planned,spare,'scheduled');
 }

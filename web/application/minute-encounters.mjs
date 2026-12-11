@@ -2,6 +2,7 @@
 // Authorization is read-only. The world transaction commits both actors.
 import {clockParts,validMinute,MAX_MINUTE} from '../domain/clock.mjs';
 import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
+import {requiredActivityPlace} from '../domain/district.mjs';
 import {planWalking,currentWalkingPosition} from '../domain/walking.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {localNpcContact} from './npc-perception.mjs';
@@ -25,7 +26,7 @@ function timeWindow(actor,catalog){
  // next scheduled duty by reserving the physical walking time.
  if(nextMinute<=MAX_MINUTE){
   const next=minutePlannedAt(actor.week,nextMinute);
-  const place=protectedSlot(next)?catalog[next].place:null;
+  const place=protectedSlot(next)?requiredActivityPlace(actor,next,catalog[next]):null;
   if(place&&actor.place!==place)window=Math.min(window,left-planWalking(currentWalkingPosition(actor),place).duration);
  }
  return Math.max(0,window);

@@ -1386,3 +1386,22 @@ test('generated neighborhood is opt-in, persists ten NPCs and does not reveal th
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+
+test('expanded granular district exposes two physical destinations without revealing private residents',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true})});
+ try{
+  x.click('place-home2');
+  assert.equal(x.get('destination').value,'home2');
+  assert.match(x.get('selected-name').textContent,/bloque 02/i);
+  assert.match(x.get('selected-facts').textContent,/20 viviendas/);
+  assert.match(x.get('travel-quote').textContent,/1120 m · 14 min a pie/);
+  x.click('travel');x.click('finish');x.drain();
+  assert.equal(x.state().place,'home2');assert.equal(x.state().timeline.minute,14);
+  assert.equal(x.get('place-home2').getAttribute('aria-current'),'location');
+  assert.doesNotMatch(x.get('nearby-npcs').textContent,/Elena|Sara/);
+  x.click('place-work2');
+  assert.match(x.get('selected-facts').textContent,/10/);
+  assert.match(x.get('travel-quote').textContent,/800 m · 10 min a pie/);
+ }finally{x.dispose();}
+});

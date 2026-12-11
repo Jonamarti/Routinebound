@@ -1,6 +1,6 @@
 // #33 A: explicit pedestrian graph for the fictitious district. Metres are
 // provisional world-scale values, not distances inferred from screen pixels.
-import {world} from '../world.mjs';
+import {districtPlaces,districtWalkingEdges} from './district.mjs';
 import {carRules,carFuelRequired,validateCarFuel} from './car.mjs';
 import {busRules,nextBusService} from './bus-service.mjs';
 import {validMinute,addMinutes,MINUTES_PER_DAY} from './clock.mjs';
@@ -9,10 +9,11 @@ export const walkingMetersPerMinute=80;
 export const bicycleMetersPerMinute=240;
 export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute,car:carRules.metersPerMinute});
 export const bicycleRules=Object.freeze({costCents:'12000',purchaseMinutes:10,shop:'work'});
-const nodes=Object.freeze(Object.fromEntries(world.places.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
+const nodes=Object.freeze(Object.fromEntries(districtPlaces.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
 const edges=Object.freeze([
  ['home','work',960],['home','park',880],['work','gym',880],['park','gym',960],
- ['home','school',640],['work','school',640],['park','school',640],['gym','school',640]
+ ['home','school',640],['work','school',640],['park','school',640],['gym','school',640],
+ ...districtWalkingEdges
 ].map(([a,b,meters])=>Object.freeze({id:a+':'+b,a,b,meters})));
 export const walkingGraph=Object.freeze({nodes,edges});
 const edgeById=id=>edges.find(e=>e.id===id);
