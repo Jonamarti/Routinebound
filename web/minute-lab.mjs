@@ -125,10 +125,25 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   status=mode==='fast'?'Avanzando por bloques…':'Simulación automática en marcha.';
   render();queue(mode==='fast'?0:1000);
  }
- function fast(minutes){
-  if(locked||state.event||state.initiative?.pending||mode)return;
+ function finishMinutes(){
+  const p=activityProgress(state.timeline);
+  if(!p)return null;
+  const a=state.timeline.activity;
+  const boundary=(Math.floor(a.start/60)+1)*60;
+  if(a.id==='sleep'&&a.end===boundary&&minutePlannedAt(state.week,a.start)==='sleep'){
+   let end=a.end;
+   for(let h=0;h<168&&end<MAX_MINUTE;h++){
+    if(minutePlannedAt(state.week,end)!=='sleep')return end-state.timeline.minute;
+    end+=60;
+   }
+  }
+  return p.remaining;
+ }
+ function fast(minutes,{fromAuto=false}={}){
+  if(locked||state.event||state.initiative?.pending||(mode!==null&&!(fromAuto&&mode==='auto')))return;
   try{target=addMinutes(state.timeline.minute,minutes);}
   catch{status=labels.CLOCK_HORIZON;render();return;}
+  if(mode==='auto')stop(); // invalidate the scheduled automatic tick
   newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);
  }
  function manual(command,{clearTarget=false}={}){
@@ -159,7 +174,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
   for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
-  $('pause').disabled=mode===null;$('finish').disabled=busy||!a;
+  $('pause').disabled=mode===null;
+  $('finish').disabled=locked||pending||!!offer||mode==='fast'||!a;
+  $('finish').textContent=a?.id==='sleep'?'Hasta despertar':'Hasta terminar actividad';
   $('resume').disabled=busy||target===null;$('cancel').disabled=busy||!a||!canCancelTravel(state);
   const secondary=a?.secondary;
   $('secondary-water').disabled=busy||!secondaryAvailable(state,'water');
@@ -293,7 +310,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('talk-duration').onchange=$('talk-mode').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
  for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
- $('finish').onclick=()=>{const p=activityProgress(state.timeline);if(p)fast(p.remaining);};
+ $('finish').onclick=()=>{const minutes=finishMinutes();if(minutes!==null)fast(minutes,{fromAuto:true});};
  $('auto').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
  $('resume').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
