@@ -6,9 +6,31 @@ const strangers=Object.freeze([
  Object.freeze({id:'n1',name:'Iker',age:28,home:'b01-3',job:'Dependiente',interest:'Senderismo',appearance:'Persona con chaqueta azul',response:'steady'}),
  Object.freeze({id:'n2',name:'Nora',age:23,home:'b01-4',job:'Estudiante',interest:'Judo',appearance:'Persona con mochila verde',response:'reserved'})
 ]);
+// Versioned generated IDs encode an immutable generator contract.
+export const generatedIds=Object.freeze(Array.from({length:6},(_,i)=>'g1-'+(i+1)));
+const seedV1=2030;
+const namesV1=Object.freeze(['Ane','Unai','Leire','Asier','Maialen','Jon','June','Mikel','Irati','Aitor','Oihane','Gorka','Nahia','Ibai','Garazi','Ander']);
+const interestsV1=Object.freeze(['Lectura','Senderismo','Judo','Música','Cocina','Fotografía']);
+const appearancesV1=Object.freeze(['Persona con abrigo gris','Persona con mochila negra','Persona con sudadera granate','Persona con chaqueta beige','Persona con bolso marrón','Persona con jersey verde']);
+function generatedValue(index,salt){
+ let n=(seedV1+Math.imul(index+1,0x9e3779b1)+Math.imul(salt+1,0x85ebca6b))>>>0;
+ n=Math.imul(n^(n>>>16),0x7feb352d)>>>0;
+ n=Math.imul(n^(n>>>15),0x846ca68b)>>>0;
+ return (n^(n>>>16))>>>0;
+}
+const generatedV1=Object.freeze(generatedIds.map((id,i)=>{
+ const student=i%2===1;
+ return Object.freeze({id,name:namesV1[(seedV1+i*5)%namesV1.length],
+  age:student?19+generatedValue(i,0)%7:25+generatedValue(i,0)%31,
+  home:'b01-'+(5+i),job:student?'Estudiante':'Dependiente',
+  interest:interestsV1[generatedValue(i,1)%interestsV1.length],
+  appearance:appearancesV1[i],response:['reserved','steady','warm'][generatedValue(i,2)%3]});
+}));
+const identityMap=new Map([...world.npcs,...strangers,...generatedV1].map(n=>[n.id,n]));
+export const isGeneratedNpc=id=>generatedIds.includes(id);
 export const identityDiscoveryMinutes=Object.freeze({name:5,job:15,interest:30});
-export const isStranger=id=>strangerIds.includes(id);
-export function npcIdentity(id){return world.npcs.find(n=>n.id===id)??strangers.find(n=>n.id===id)??null;}
+export const isStranger=id=>strangerIds.includes(id)||isGeneratedNpc(id);
+export function npcIdentity(id){return identityMap.get(id)??null;}
 export function playerKnowledge(state,id){
  const n=npcIdentity(id);
  if(!n||id==='p')return null;

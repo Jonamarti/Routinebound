@@ -1,12 +1,15 @@
 // #38 A: two persistent actors, using the same actor engine as Alex.
 // The world clock is authoritative. A record stores an activity and actor
 // components, never a second current timestamp. Rendering does not advance it.
-import {npcIdentity,strangerIds} from '../domain/npc-identities.mjs';
+import {npcIdentity,strangerIds,generatedIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 export const populationIds=Object.freeze(['m','f']);
 const expandedIds=Object.freeze([...populationIds,...strangerIds]);
-export const activePopulationIds=population=>population?.actors?expandedIds.filter(id=>Object.hasOwn(population.actors,id)):[];
+const allIds=Object.freeze([...expandedIds,...generatedIds]);
+export const activePopulationIds=population=>population?.actors?allIds.filter(id=>Object.hasOwn(population.actors,id)):[];
 export const neighborhoodEnabled=population=>strangerIds.every(id=>Object.hasOwn(population?.actors??{},id));
+export const generatedNeighborhoodEnabled=population=>generatedIds.every(id=>Object.hasOwn(population?.actors??{},id));
+export const npcActivationMinute=(population,id)=>isGeneratedNpc(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const elenaWork=['sleep','sleep','sleep','sleep','sleep','sleep','hygiene','eat','travel','work','work','work','work','work','work','work','work','travel','eat','rest','social','travel','eat','sleep'];
 const elenaFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','travel','eat','rest','rest','rest','travel','social','travel','eat','rest','sleep'];
@@ -15,7 +18,12 @@ const saraFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep',
 const ikerWork=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','work','work','work','work','work','work','work','work','travel','eat','travel','social','travel','sleep'];
 const noraStudy=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','study','study','study','study','travel','eat','rest','travel','train','travel','social','travel','eat','sleep'];
 export function npcWeek(id){
- check(expandedIds.includes(id),'UNKNOWN_NPC');
+ check(allIds.includes(id),'UNKNOWN_NPC');
+ if(isGeneratedNpc(id)){
+  const i=generatedIds.indexOf(id),student=npcIdentity(id).job==='Estudiante';
+  const weekday=student?(i%4===1?saraStudy:noraStudy):(i%4===0?elenaWork:ikerWork);
+  return Array.from({length:7},(_,d)=>[...(d<5?weekday:(d+i)%2===0?elenaFree:saraFree)]);
+ }
  return Array.from({length:7},(_,d)=>[...(id==='m'?(d<5?elenaWork:elenaFree):id==='f'?(d<5?saraStudy:saraFree):id==='n1'?(d<5?ikerWork:elenaFree):(d<5?noraStudy:saraFree))]);
 }
 function pack(actor){const {timeline,...state}=actor;return {...state,activity:timeline.activity};}
@@ -44,10 +52,24 @@ export function expandPopulation(population,minute,createActor){
  }
  return {...population,actors,neighborhoodSince:minute};
 }
+export function expandGeneratedNeighborhood(population,minute,createActor){
+ check(neighborhoodEnabled(population),'NEIGHBORHOOD_REQUIRED');
+ check(!generatedNeighborhoodEnabled(population),'GENERATED_NEIGHBORHOOD_ALREADY_ENABLED');
+ const actors={...population.actors};
+ for(const [i,id] of generatedIds.entries()){
+  const actor=createActor({profile:'learning',place:'home',minute,week:npcWeek(id),walking:true});
+  // Initial individual savings, not historical wages or transfers.
+  actor.moneyCents=String(45000+2500*((i*7+3)%9));actors[id]=pack(actor);
+ }
+ return {...population,version:2,actors,generatedSince:minute};
+}
 export function validatePopulation(population,minute,validateActor){
- check(population&&population.version===1&&Object.keys(population).length===(neighborhoodEnabled(population)?3:2)&&population.actors&&
-  (neighborhoodEnabled(population)?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
-  (Object.keys(population.actors).length===populationIds.length||Object.keys(population.actors).length===expandedIds.length)&&
+ const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population);
+ check(population&&population.version===(generated?2:1)&&Object.keys(population).length===(generated?4:expanded?3:2)&&
+  population.actors&&typeof population.actors==='object'&&!Array.isArray(population.actors)&&
+  (expanded?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
+  (generated?expanded&&validMinute(population.generatedSince)&&population.generatedSince>=population.neighborhoodSince&&population.generatedSince<=minute:!Object.hasOwn(population,'generatedSince'))&&
+  Object.keys(population.actors).length===(generated?allIds.length:expanded?expandedIds.length:populationIds.length)&&
   populationIds.every(id=>Object.hasOwn(population.actors,id))&&
   Object.keys(population.actors).length===activePopulationIds(population).length,'INVALID_POPULATION');
  for(const id of activePopulationIds(population)){
@@ -56,6 +78,11 @@ export function validatePopulation(population,minute,validateActor){
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
   validateActor(actor);
+  if(isGeneratedNpc(id)){
+   const since=npcActivationMinute(population,id);
+   check((!actor.timeline.activity||actor.timeline.activity.start>=since)&&
+    (actor.servedSlot===null||actor.servedSlot>=Math.floor(since/60)),'INVALID_NPC_ACTIVATION');
+  }
   check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&
    actor.mobility&&Object.keys(actor.mobility).length===2&&
    (!actor.timeline.activity?.route||actor.timeline.activity.route.mode==='walk'),'INVALID_NPC_PROFILE');
@@ -67,7 +94,7 @@ export function npcActor(state,id){
  return record?unpackNpc(record,state.timeline.minute):null;
 }
 export function replaceNpcActor(population,id,actor){
- check(expandedIds.includes(id)&&Object.hasOwn(population.actors,id),'UNKNOWN_NPC');
+ check(allIds.includes(id)&&Object.hasOwn(population.actors,id),'UNKNOWN_NPC');
  return {...population,actors:{...population.actors,[id]:pack(actor)}};
 }
 function mergeReport(report,r){

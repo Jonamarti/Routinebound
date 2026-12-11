@@ -7,7 +7,7 @@ import {planMinuteRoutine,minutePlannedAt} from '../domain/minute-routines.mjs';
 import {planFoodProvision} from '../domain/minute-food-plan.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {preparedPortionsAt} from '../domain/minute-food.mjs';
-import {activePopulationIds,npcActor} from './minute-population.mjs';
+import {activePopulationIds,npcActor,npcActivationMinute} from './minute-population.mjs';
 import {npcDetailPlan} from './npc-detail.mjs';
 import {playerKnowledge} from '../domain/npc-identities.mjs';
 import {encounterAvailability,secondaryEncounterAvailability} from './minute-encounters.mjs';
@@ -104,7 +104,7 @@ export function validateInitiative(state,catalog,durations){
   validMinute(p.startedAt)&&p.startedAt<=now&&p.startedAt>=state.relationships.startedAt&&p.lastOffered&&
   typeof p.lastOffered==='object'&&!Array.isArray(p.lastOffered)&&Object.hasOwn(p,'pending'),'INVALID_INITIATIVE');
  for(const [id,m] of Object.entries(p.lastOffered)){
-  check(activePopulationIds(state.population).includes(id)&&validMinute(m)&&m>p.startedAt&&m<=now&&m%initiativeRules.interval===0,'INVALID_INITIATIVE');
+  check(activePopulationIds(state.population).includes(id)&&validMinute(m)&&m>p.startedAt&&m>=npcActivationMinute(state.population,id)&&m<=now&&m%initiativeRules.interval===0,'INVALID_INITIATIVE');
  }
  if(p.pending!==null){
   const a=p.pending;

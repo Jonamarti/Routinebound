@@ -7,7 +7,7 @@ import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {localNpcContact} from './npc-perception.mjs';
 import {isStranger} from '../domain/npc-identities.mjs';
 import {npcSocialSessions} from '../domain/npc-social-state.mjs';
-import {activePopulationIds,npcActor} from './minute-population.mjs';
+import {activePopulationIds,npcActor,npcActivationMinute} from './minute-population.mjs';
 import {secondaryAvailable} from '../domain/secondary-actions.mjs';
 export const conversationDurations=Object.freeze([5,10,15]);
 export const conversationActivity=Object.freeze({label:'Conversar',place:null,energy:-2,stress:-5,skill:'social'});
@@ -118,7 +118,7 @@ export function validateEncounters(s){
   check(activePopulationIds(s.population).includes(id)&&h&&Object.keys(h).length===3&&
    Number.isSafeInteger(h.sessions)&&h.sessions>0&&Number.isSafeInteger(h.minutes)&&h.minutes>=h.sessions&&
    validMinute(h.lastMinute)&&h.lastMinute>=h.minutes&&h.lastMinute<=minute&&
-   (!isStranger(id)||h.lastMinute-h.minutes>=s.population.neighborhoodSince),'INVALID_ENCOUNTER_HISTORY');
+   (!isStranger(id)||h.lastMinute-h.minutes>=npcActivationMinute(s.population,id)),'INVALID_ENCOUNTER_HISTORY');
  }
  check(Object.values(e.history).reduce((n,h)=>n+h.minutes,0)<=minute,'INVALID_ENCOUNTER_HISTORY');
  const secondary=a?.mode==='secondary';
@@ -128,7 +128,7 @@ export function validateEncounters(s){
  if(a){
   check(Object.keys(a).length===(secondary?5:4)&&(!Object.hasOwn(a,'mode')||secondary)&&activePopulationIds(s.population).includes(a.npcId)&&validMinute(a.start)&&validMinute(a.end)&&
    conversationDurations.includes(a.end-a.start)&&a.start<=minute&&minute<a.end&&a.place!==null&&
-   (!isStranger(a.npcId)||a.start>=s.population.neighborhoodSince)&&
+   (!isStranger(a.npcId)||a.start>=npcActivationMinute(s.population,a.npcId))&&
    s.place===a.place&&(secondary||!s.event)&&playerConversation?.id==='conversation'&&playerConversation.start===a.start&&playerConversation.end===a.end&&
    Object.values(e.history).every(h=>h.lastMinute<=a.start),'INVALID_ENCOUNTER');
   check(localNpcContact(s,a.npcId)?.context==='place','INVALID_ENCOUNTER_LOCATION');
