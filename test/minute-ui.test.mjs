@@ -1286,3 +1286,79 @@ test('remote simultaneous meetings never expose names, private scores or meeting
   assert.match(x.get('contact-info').textContent,/Aún no habéis conversado/);
  }finally{x.dispose();}
 });
+
+
+test('Auto can jump through the entire scheduled overnight sleep with shared NPC clock',()=>{
+ const start=createMinuteGame({profile:'basic',food:true,walking:true,population:true,minute:23*60+30});
+ const x=session({state:start});
+ try{
+  x.click('auto');x.step();
+  assert.equal(x.state().timeline.activity.id,'sleep');
+  assert.equal(x.get('finish').disabled,false);
+  assert.equal(x.get('finish').textContent,'Hasta despertar');
+  const stale=[...x.queue.values()][0].fn;
+  const before=x.state();
+  x.click('finish');
+  assert.equal(x.queue.size,1);
+  assert.equal([...x.queue.values()][0].delay,0);
+  assert.equal(x.app.getTarget(),31*60);
+  stale();assert.deepEqual(x.state(),before);assert.equal(x.queue.size,1);
+  assert.equal(x.get('finish').disabled,true);
+  x.drain();
+  assert.equal(x.state().timeline.minute,31*60);
+  assert.equal(x.state().timeline.activity,null);
+  assert.equal(x.app.isRunning(),false);
+  assert.equal(x.app.getTarget(),null);
+  const expected=executeMinuteCommand(before,{type:'routine.advance',minutes:31*60-before.timeline.minute});
+  assert.ok(expected.ok);assert.deepEqual(x.state(),expected.state);
+ }finally{x.dispose();}
+});
+test('Auto finish respects explicit manual sleep and ordinary activity boundaries',()=>{
+ for(const id of ['sleep','rest']){
+  const start=createMinuteGame({profile:'basic'});
+  const x=session({state:start});
+  try{
+   x.get('action').value=id;x.get('action').onchange();x.click('start');
+   const end=x.state().timeline.activity.end;
+   x.click('auto');x.step();
+   assert.equal(x.get('finish').disabled,false);
+   const before=x.state();
+   x.click('finish');x.drain();
+   assert.equal(x.state().timeline.minute,end);
+   assert.equal(x.state().timeline.activity,null);
+   assert.equal(x.app.isRunning(),false);
+   const expected=executeMinuteCommand(before,{type:'routine.advance',minutes:end-before.timeline.minute});
+   assert.ok(expected.ok);assert.deepEqual(x.state(),expected.state);
+  }finally{x.dispose();}
+ }
+});
+test('Auto finish stops at learning decisions and does not permit a second jump while blocked',()=>{
+ const start=createMinuteGame({place:'school',week:Array.from({length:7},()=>Array(24).fill('study'))});
+ start.skills.coding=4.99;start.memory.coding=4.99;
+ const x=session({state:start});
+ try{
+  x.get('action').value='study';x.get('action').onchange();x.click('start');
+  assert.equal(x.state().timeline.activity.id,'study');
+  x.click('auto');
+  assert.equal(x.state().event,null);
+  assert.equal(x.get('finish').disabled,false);
+  x.click('finish');x.drain();
+  assert.equal(x.state().event,'project');
+  assert.equal(x.app.getTarget(),60);
+  assert.equal(x.get('finish').disabled,true);
+  assert.equal(x.app.isRunning(),false);
+  const before=x.state();x.get('finish').onclick();assert.deepEqual(x.state(),before);
+  x.click('reject');x.click('resume');x.drain();
+  assert.equal(x.state().timeline.minute,60);
+ }finally{x.dispose();}
+});
+test('finish remains bounded for an all-sleep weekly template',()=>{
+ const start=createMinuteGame({profile:'basic',week:Array.from({length:7},()=>Array(24).fill('sleep'))});
+ const x=session({state:start});
+ try{
+  assert.equal(x.get('finish').disabled,true);
+  x.click('auto');x.step();x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,60);
+  assert.equal(x.app.isRunning(),false);
+ }finally{x.dispose();}
+});
