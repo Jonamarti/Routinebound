@@ -91,7 +91,7 @@ export function advancePopulation(population,from,elapsed,executeActor){
   const initialMoney=actor.moneyCents;
   const report={elapsed:0,paid:0,practice:0,walkedMeters:0,receipts:[],decisions:[],activityMinutes:{}};
   const execute=command=>{
-   const r=executeActor(actor,command);
+   const r=executeActor(actor,command,id);
    check(r.ok,'NPC_ADVANCE_FAILED:'+id+':'+r.code);
    actor=r.state;mergeReport(report,r);return r;
   };
