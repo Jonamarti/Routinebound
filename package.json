@@ -10,7 +10,8 @@
     "benchmark:minute": "node scripts/benchmark-minute.mjs",
     "profile:minute": "node scripts/profile-minute.mjs",
     "soak:minute": "node scripts/soak-minute.mjs",
-    "compare:minute": "node scripts/compare-minute.mjs"
+    "compare:minute": "node scripts/compare-minute.mjs",
+    "occupancy:minute": "node scripts/occupancy-minute.mjs"
   },
   "engines": {
     "node": ">=22 <23"
