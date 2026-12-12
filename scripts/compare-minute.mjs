@@ -6,7 +6,7 @@ import {cpus} from 'node:os';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const script=fileURLToPath(import.meta.url),head=fileURLToPath(new URL('../',import.meta.url));
-export const pairedScenarios=Object.freeze(['solo','independent:32','25:jobs','25:jobs:social','50:jobs','50:jobs:social']);
+export const pairedScenarios=Object.freeze(['solo','independent:32','25:jobs','25:jobs:social','50:jobs','50:jobs:social','100:jobs','100:jobs:social']);
 const round=n=>Math.round(n*1000)/1000;
 const median=xs=>{const a=[...xs].sort((a,b)=>a-b),i=Math.floor(a.length/2);return a.length%2?a[i]:(a[i-1]+a[i])/2;};
 const validTime=n=>Number.isFinite(n)&&n>0;

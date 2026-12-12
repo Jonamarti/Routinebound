@@ -29,6 +29,7 @@ import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs
 import {npcDetailPlan} from './npc-detail.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
+import {createWorldBoundaryPlan} from './event-queue.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -662,17 +663,17 @@ export function executeMinuteCommand(state,command){
   // A fresh scope is local to this one synchronous public transaction.
   // Never reuse a week owned by a previous call or by its input snapshot.
   // Single-slice/standalone commands retain the original full-clone path.
-  const firstBoundary=nextInitiativeBoundary(state.timeline.minute);
-  const npcDraft=state.population&&firstBoundary!==null&&end>firstBoundary?createNpcDraftScope():null;
+  const boundaries=createWorldBoundaryPlan(state.timeline.minute,end,nextInitiativeBoundary);
+  const npcDraft=state.population&&boundaries.nextMinute<end?createNpcDraftScope():null;
   let current=worldState,nextPolicy=policy;
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
-   const from=current.timeline.minute,boundary=nextInitiativeBoundary(from),stop=Math.min(end,boundary??end);
+   const from=current.timeline.minute,stop=boundaries.nextMinute;
    const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
-   if(current.timeline.minute===boundary){
+   if(boundaries.reconcile(current.timeline.minute)){
     // A real player-facing question takes precedence at this boundary;
     // otherwise eligible NPCs may reserve their own meeting silently.
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {summarizePairs,compareScenario} from '../scripts/compare-minute.mjs';
+import {summarizePairs,compareScenario,pairedScenarios} from '../scripts/compare-minute.mjs';
 const result=(advanceMs,validationMs=1)=>({fingerprint:'a'.repeat(64),saveBytes:100,actors:51,minutes:1440,advanceMs,validation:{medianMs:validationMs}});
 test('paired comparison uses within-pair ratios and retains the alternating sample order',()=>{
  const s=summarizePairs([{base:result(100,2),head:result(80,1),order:'base-head'},
@@ -25,4 +25,8 @@ test('real same-checkout paired run returns stable exact results from fresh work
  assert.equal(s.pairs,2);assert.equal(s.actors,1);assert.equal(s.minutes,60);
  assert.match(s.fingerprint,/^[a-f0-9]{64}$/);assert(s.saveBytes>0);
  assert(s.advanceRatioMedian>0);assert.deepEqual(s.samples.map(x=>x.order),['base-head','head-base']);
+});
+
+test('paired benchmark retains controls and covers both integrated 100 NPC policies',()=>{
+ assert.deepEqual(pairedScenarios,['solo','independent:32','25:jobs','25:jobs:social','50:jobs','50:jobs:social','100:jobs','100:jobs:social']);
 });
