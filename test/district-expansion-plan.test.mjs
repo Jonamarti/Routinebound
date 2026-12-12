@@ -59,7 +59,8 @@ test('prospective 101-person roster preserves the 50 current identities and leav
  const s=benchmarkWorld({npcs:50,studentJobs:true}),old=['p',...activePopulationIds(s.population)].map(npcIdentity);
  const before=structuredClone(old),next=prospectiveDistrictResidents;
  assert.equal(next.length,50);assert.equal(new Set(next.map(n=>n.home)).size,50);
- assert(next.every(n=>Object.isFrozen(n)&&!npcIdentity(n.id)));
+ assert(next.every(n=>Object.isFrozen(n)&&!Object.hasOwn(s.population.actors,n.id)));
+ for(const row of next)for(const [key,value] of Object.entries(row))assert.equal(npcIdentity(row.id)[key],value);
  assert.deepEqual(validateDistrictRoster([...old,...next]),{residents:101,occupiedUnits:100,
   residential:{home:21,home2:20,home3:20,home4:14,home5:13,home6:13},
   workplaces:{work:8,work2:5,work3:7,work4:6,work5:7,work6:6,work7:6,work8:6},

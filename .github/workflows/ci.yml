@@ -31,8 +31,12 @@ jobs:
         run: npm run soak:minute -- --days=28 --npcs=25 --social=both --student-jobs=on
       - name: Verify 28-day 50-NPC employed district replay and sustainability
         run: npm run soak:minute -- --days=28 --npcs=50 --social=both --student-jobs=on
+      - name: Verify 28-day 100-NPC employed district replay and sustainability
+        run: npm run soak:minute -- --days=28 --npcs=100 --social=both --student-jobs=on
       - name: Audit observed weekly district occupancy before increasing population
         run: npm run occupancy:minute -- --npcs=50 --days=7 --interval=5 --social=both
+      - name: Audit 100-NPC observed weekly occupancy in both social modes
+        run: npm run occupancy:minute -- --npcs=100 --days=7 --interval=5 --social=both
       - name: Compare PR base and tested commit on the same runner
         if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/exact-validation-and-social-pruning' || startsWith(github.head_ref, 'perf/'))
         env:
