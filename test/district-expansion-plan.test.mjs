@@ -91,10 +91,10 @@ test('staggered prospective schedules preserve 40-hour work and 20-hour study pl
   if(shift){starts.study.add(n.studyStartHour);starts.partTime.add(shift.startHour);}
   else starts.work.add(n.workStartHour);
  }
- assert.deepEqual([...starts.work].sort(),[8,9,10]);
- assert.deepEqual([...starts.study].sort(),[9,10,11]);
- assert.deepEqual([...starts.partTime].sort(),[16,17,18]);
- assert.deepEqual([...starts.training].sort(),[10,11,12]);
+ assert.deepEqual([...starts.work].sort((a,b)=>a-b),[8,9,10]);
+ assert.deepEqual([...starts.study].sort((a,b)=>a-b),[9,10,11]);
+ assert.deepEqual([...starts.partTime].sort((a,b)=>a-b),[16,17,18]);
+ assert.deepEqual([...starts.training].sort((a,b)=>a-b),[10,11,12]);
  assert.deepEqual(validateScheduledWorkCapacity(actors),{work:9,work2:10,work3:7,work4:6,work5:7,work6:6,work7:6,work8:6});
  assert.throws(()=>studentShift({...prospectiveDistrictResidents[1],partTimeStartHour:19}),{code:'INVALID_STUDENT_SHIFT'});
 });
