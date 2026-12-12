@@ -17,8 +17,10 @@ function location(id,place){
  const home=npcIdentity(id)?.home;
  return residenceForUnit(home)?.place===place?'home:'+home:null;
 }
+const orderOf=ids=>new Map(ids.map((id,i)=>[id,i]));
+const legacyOrder=orderOf(legacyNpcPair);
 function validPair(ids,allowed){
- return Array.isArray(ids)&&ids.length===2&&allowed.indexOf(ids[0])>=0&&allowed.indexOf(ids[0])<allowed.indexOf(ids[1]);
+ return Array.isArray(ids)&&ids.length===2&&allowed.has(ids[0])&&allowed.has(ids[1])&&allowed.get(ids[0])<allowed.get(ids[1]);
 }
 const pairSince=(state,ids)=>Math.max(0,...ids.map(id=>npcActivationMinute(state.population,id)));
 export function configureNpcSocial(state,enabled){
@@ -33,19 +35,31 @@ export function proposeNpcEncounters(state,catalog,durations){
  if(!p?.enabled||state.event||state.initiative?.pending||now<=p.startedAt||now%npcSocialRules.interval!==0)return [];
  const busy=new Set(npcSocialSessions(p).flatMap(a=>a.participants));
  if(state.encounters?.active)busy.add(state.encounters.active.npcId);
- const candidates=[];
+ // Match only physically possible pairs. A singleton location (including
+ // an individual dwelling) can never produce a session; a cooling-down
+ // actor was already discarded by the matcher. Apply those exact filters
+ // before the more expensive leisure/route calculation.
+ const lastContacts=npcLastContactMap(p),groups=new Map(),candidates=[];
  for(const [order,id] of activePopulationIds(state.population).entries()){
-  if(busy.has(id))continue;
+  if(busy.has(id)||now-(lastContacts.get(id)??-Infinity)<npcSocialRules.actorCooldown)continue;
   const actor=npcActor(state,id),loc=location(id,actor.place);
   if(loc===null)continue;
-  const availableMinutes=autonomousLeisureWindow(actor,catalog,durations);
-  if(availableMinutes<npcSocialRules.minimumDuration)continue;
-  candidates.push({id,order,location:loc,place:actor.place,availableMinutes,
-   social:minutePlannedAt(actor.week,now)==='social'});
+  const group=groups.get(loc)??[];
+  group.push({id,order,actor});groups.set(loc,group);
  }
+ for(const [loc,group] of groups){
+  if(group.length<2)continue;
+  for(const {id,order,actor} of group){
+   const availableMinutes=autonomousLeisureWindow(actor,catalog,durations);
+   if(availableMinutes<npcSocialRules.minimumDuration)continue;
+   candidates.push({id,order,location:loc,place:actor.place,availableMinutes,
+    social:minutePlannedAt(actor.week,now)==='social'});
+  }
+ }
+ if(candidates.length<2)return [];
  return matchLocalNpcCandidates(candidates,{minute:now,interval:npcSocialRules.interval,pairCooldown:npcSocialRules.cooldown,
   preferredDuration:npcSocialRules.preferredDuration,minimumDuration:npcSocialRules.minimumDuration,
-  histories:npcHistoryMap(p),lastContacts:npcLastContactMap(p)}).sessions;
+  histories:npcHistoryMap(p),lastContacts}).sessions;
 }
 // Backwards-compatible query for existing focused two-actor tests/callers.
 export const proposeNpcEncounter=(...args)=>proposeNpcEncounters(...args)[0]??null;
@@ -76,7 +90,7 @@ export function completeNpcEncounter(policy,session){
 }
 export function validateNpcSocial(state){
  if(!Object.hasOwn(state,'npcSocial'))return true;
- const p=state.npcSocial,now=state.timeline.minute,allowed=activePopulationIds(state.population);
+ const p=state.npcSocial,now=state.timeline.minute,allowed=orderOf(activePopulationIds(state.population));
  check(state.population&&state.relationships&&p&&Object.keys(p).length===5&&[1,2].includes(p.version)&&typeof p.enabled==='boolean'&&
   validMinute(p.startedAt)&&p.startedAt>=state.relationships.startedAt&&p.startedAt<=now&&
   Object.hasOwn(p,'active')&&Object.hasOwn(p,'history'),'INVALID_NPC_SOCIAL');
@@ -86,10 +100,10 @@ export function validateNpcSocial(state){
   for(const [key,a] of Object.entries(p.active))check(a&&validPair(a.participants,allowed)&&key===npcPairKey(...a.participants),'INVALID_NPC_ENCOUNTER');
   for(const [key,h] of Object.entries(p.history))check(h&&validPair(h.participants,allowed)&&key===npcPairKey(...h.participants),'INVALID_NPC_SOCIAL_HISTORY');
  }else{
-  check(p.active===null||(p.active&&validPair(p.active.participants,legacyNpcPair)),'INVALID_NPC_ENCOUNTER');
+  check(p.active===null||(p.active&&validPair(p.active.participants,legacyOrder)),'INVALID_NPC_ENCOUNTER');
   check(p.history===null||(p.history&&Object.keys(p.history).length===4),'INVALID_NPC_SOCIAL_HISTORY');
  }
- const histories=npcSocialHistories(p),byPair=npcHistoryMap(p),last=npcLastContactMap(p),totals=new Map(),ends=new Map();
+ const histories=npcSocialHistories(p),byPair=new Map(),last=new Map(),totals=new Map(),ends=new Map();
  for(const h of histories){
   check(h&&Object.keys(h).length===5&&validPair(h.participants,allowed)&&Number.isSafeInteger(h.sessions)&&h.sessions>0&&Number.isSafeInteger(h.minutes)&&
    h.minutes>=h.sessions*npcSocialRules.minimumDuration&&h.minutes<=h.sessions*npcSocialRules.preferredDuration&&
@@ -97,7 +111,9 @@ export function validateNpcSocial(state){
    h.firstMinute>p.startedAt&&h.firstMinute>=pairSince(state,h.participants)&&h.firstMinute%npcSocialRules.interval===0&&h.lastMinute<=now&&
    validDuration(h.lastMinute%npcSocialRules.interval)&&
    h.lastMinute-h.firstMinute>=h.minutes+(h.sessions-1)*npcSocialRules.cooldown,'INVALID_NPC_SOCIAL_HISTORY');
+  byPair.set(npcPairKey(...h.participants),h);
   for(const id of h.participants){
+   last.set(id,Math.max(last.get(id)??-Infinity,h.lastMinute));
    totals.set(id,(totals.get(id)??0)+h.minutes);
    const times=ends.get(id)??[];times.push(h.lastMinute);ends.set(id,times);
   }

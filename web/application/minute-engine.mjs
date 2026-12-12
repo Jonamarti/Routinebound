@@ -10,7 +10,7 @@ import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearni
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
-import {defaultWeek,validWeek} from '../domain/routines.mjs';
+import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
@@ -73,7 +73,7 @@ function validateMinuteActor(s){
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
- check(validWeek(s.week,minuteDurations)&&Array.from(s.week).every(day=>Array.isArray(day)&&Array.from(day).every(known))&&(s.servedSlot===null||
+ check(validDenseWeek(s.week,minuteDurations)&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
  if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);validateBusPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');

@@ -8,6 +8,19 @@ const weekend=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','
 export function defaultWeek(){return Array.from({length:7},(_,d)=>[...(d<5?weekday:weekend)])}
 export function validRoutine(r,catalog){return Array.isArray(r)&&r.length===24&&r.every(a=>Object.hasOwn(catalog,a))}
 export function validWeek(w,catalog){return Array.isArray(w)&&w.length===7&&w.every(r=>validRoutine(r,catalog))}
+// The minute engine needs a dense, string-valued week. Check its shape
+// and catalogue in a single pass without allocating copies of every day.
+// Keep the original hourly helpers and their legacy contracts unchanged.
+export function validDenseWeek(week,catalog){
+ if(!Array.isArray(week)||week.length!==7)return false;
+ for(let d=0;d<7;d++){
+  const day=week[d];if(!Array.isArray(day)||day.length!==24)return false;
+  for(let h=0;h<24;h++){
+   const id=day[h];if(typeof id!=='string'||!Object.hasOwn(catalog,id))return false;
+  }
+ }
+ return true;
+}
 export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
 export function nextDestination(s,catalog){
  for(let h=1;h<=24;h++){
