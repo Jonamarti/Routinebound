@@ -1,0 +1,54 @@
+// #38 L5b: reuse only a detached read-only agenda within one private
+// multi-slice NPC transaction. No persistent cache and no cross-call sharing.
+// Other mutable data always gets the original structured clone.
+const readOnlyWeekCommands=new Set(['routine.advance','advance','activity.start','activity.cancel','secondary.start','secondary.cancel']);
+function ordinaryArray(a,length){
+ return Array.isArray(a)&&Object.getPrototypeOf(a)===Array.prototype&&a.length===length&&Object.keys(a).length===length;
+}
+// Inspect only the FIRST full clone. Native cloning has already detached
+// input data, normalized ordinary property descriptors and preserved aliases.
+// Exotic graphs, additional agenda properties, and repeated or cyclic
+// objects outside the week use the complete-clone fallback.
+function detachableWeek(actor){
+ const week=actor.week;
+ if(!ordinaryArray(week,7))return false;
+ const agenda=new Set([week]);
+ for(let d=0;d<7;d++){
+  if(!Object.hasOwn(week,d))return false;
+  const day=week[d];if(!ordinaryArray(day,24))return false;
+  for(let h=0;h<24;h++)if(!Object.hasOwn(day,h)||typeof day[h]!=='string')return false;
+  agenda.add(day);
+ }
+ const seen=new Set(),pending=[actor];
+ while(pending.length){
+  const node=pending.pop();
+  if(agenda.has(node)||seen.has(node))return false;
+  seen.add(node);
+  if(seen.size>256)return false;
+  const prototype=Object.getPrototypeOf(node);
+  if(prototype!==Object.prototype&&!(Array.isArray(node)&&prototype===Array.prototype))return false;
+  for(const key of Object.keys(node)){
+   if(node===actor&&key==='week')continue;
+   const child=node[key];if(child!==null&&typeof child==='object')pending.push(child);
+  }
+ }
+ return true;
+}
+// Internal helper; the caller must keep the scope private until the public
+// command commits or fails. Do not retain or expose any intermediate actor.
+// The engine never mutates a week under the allowlisted NPC commands.
+export function createNpcDraftScope(){
+ const ownedWeeks=new WeakSet();
+ return (actor,command)=>{
+  if(!readOnlyWeekCommands.has(command?.type))return structuredClone(actor);
+  if(ownedWeeks.has(actor.week)){
+   // Replace rather than remove/reinsert the property so the canonical
+   // serialized key order and exact full-result digests stay unchanged.
+   const draft=structuredClone({...actor,week:null});
+   draft.week=actor.week;return draft;
+  }
+  const draft=structuredClone(actor);
+  if(detachableWeek(draft))ownedWeeks.add(draft.week);
+  return draft;
+ };
+}
