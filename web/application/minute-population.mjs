@@ -147,7 +147,7 @@ export function validatePopulation(population,minute,validateActor){
   const actor=unpackNpc(record,minute);
   const identity=npcIdentity(id),shift=employed?studentShift(identity):null;
   const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};
-  check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace,'INVALID_NPC_SITES');
+  check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace&&actor.socialPlace===sites.socialPlace&&actor.trainingPlace===sites.trainingPlace,'INVALID_NPC_SITES');
   validateActor(actor);
   if(shift){
    check(sameWeek(actor.week,expectedEmployedWeek(id,identity)),'INVALID_STUDENT_SHIFT');

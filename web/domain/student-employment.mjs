@@ -10,7 +10,9 @@ export function studentShift(identity){
  // their residential block. Existing assignments retain their shifts.
  if(Object.hasOwn(identity,'partTimeWorkplace')){
   check(workplaceCapacity(identity.partTimeWorkplace)>0,'UNKNOWN_DISTRICT_WORKPLACE');
-  return {workplace:identity.partTimeWorkplace,startHour:18,endHour:22};
+  const startHour=identity.partTimeStartHour??18;
+  check([16,17,18].includes(startHour),'INVALID_STUDENT_SHIFT');
+  return {workplace:identity.partTimeWorkplace,startHour,endHour:startHour+4};
  }
  return residence.place==='home2'?{workplace:'work2',startHour:16,endHour:20}:
   {workplace:'work',startHour:18,endHour:22};
@@ -34,7 +36,11 @@ export function studentEmploymentWeek(base,identity){
  };
  for(let d=0;d<5;d++){
   const day=week[d];
-  if(shift.startHour===18){
+  if(Object.hasOwn(identity,'partTimeStartHour')){
+   // The prospective cohort supplies its own protected meal, travel and
+   // sleep template. Reserve the preceding flexible hour for the commute.
+   change(day,shift.startHour-1,'travel');
+  }else if(shift.startHour===18){
    change(day,17,'travel');
   }else{
    change(day,20,'travel');change(day,21,'rest');
