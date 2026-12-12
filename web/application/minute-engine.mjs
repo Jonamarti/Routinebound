@@ -28,6 +28,7 @@ import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEnco
 import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
 import {npcDetailPlan} from './npc-detail.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
+import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -128,12 +129,13 @@ export function validateMinuteGame(s){
 export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s);return s;}
 // The returned state and ledger are atomic: any failure rejects the entire
 // command, including elapsed minutes, income and one-time effects.
-// Private entry: callers hold a validated world/actor snapshot. Retain the
-// full independent draft and output validation; never trust external saves.
-function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true,remote=false){
+// Private entry: callers hold a validated world/actor snapshot. Retain
+// independent mutable drafts and output validation. Only a private NPC
+// scope may reuse a detached, read-only week across internal slices.
+function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true,remote=false,npcDraft=null){
  try{
   check(command&&typeof command.type==='string','COMMAND_INVALID');
-  let s=structuredClone(state),code='OK';
+  let s=npcDraft?npcDraft(state,command):structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
   const secondaryMinutes={};let secondaryPractice=0,automaticWaterMinutes=0;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
@@ -447,7 +449,7 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // Their independent receipts are deliberately not mixed with Alex's wallet.
 // executeMinuteCommand validates external input, and every committed
 // world slice/reservation below validates its output before reuse.
-function executeMinuteWorld(state,command){
+function executeMinuteWorld(state,command,npcDraft=null){
  try{
   if(command?.type==='neighborhood.expandCity'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
@@ -549,7 +551,7 @@ function executeMinuteWorld(state,command){
   // every public command/consent boundary has a fully reconciled state.
   const remote=r.elapsed>1?new Set(npcDetailPlan(state).lod1):null;
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd,id)=>
-   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true));
+   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft));
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
@@ -651,11 +653,16 @@ export function executeMinuteCommand(state,command){
   }
   check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
   const end=addMinutes(state.timeline.minute,command.minutes);
+  // A fresh scope is local to this one synchronous public transaction.
+  // Never reuse a week owned by a previous call or by its input snapshot.
+  // Single-slice/standalone commands retain the original full-clone path.
+  const firstBoundary=nextInitiativeBoundary(state.timeline.minute);
+  const npcDraft=state.population&&firstBoundary!==null&&end>firstBoundary?createNpcDraftScope():null;
   let current=worldState,nextPolicy=policy;
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
    const from=current.timeline.minute,boundary=nextInitiativeBoundary(from),stop=Math.min(end,boundary??end);
-   const r=executeMinuteWorld(current,{...command,minutes:stop-from});
+   const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
@@ -665,7 +672,7 @@ export function executeMinuteCommand(state,command){
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);
     if(offer){nextPolicy=recordInvitation(nextPolicy,offer);total.code='INVITATION_PENDING';break;}
     const sessions=proposeNpcEncounters(current,activities,minuteDurations);
-    for(const session of sessions)current=reserveNpcEncounter(current,session,executeMinuteActor);
+    for(const session of sessions)current=reserveNpcEncounter(current,session,(npc,cmd)=>executeMinuteActor(npc,cmd,undefined,false,npcDraft));
     if(sessions.length)validateMinuteGame(current);
    }
    if(!r.elapsed||(command.type==='advance'&&!current.timeline.activity))break;
