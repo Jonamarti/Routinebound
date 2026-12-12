@@ -23,8 +23,8 @@ const proposed=()=>Array.from({length:25},(_,i)=>{
   ...(i%2?{studyPlace:'school2',partTimeWorkplace:site}:{workplace:site})};
 });
 test('district adds 20 homes, 20 work posts and 16 study seats without changing the hourly map',()=>{
- assert.equal(world.places.length,5);assert.equal(districtPlaces.length,11);
- assert.equal(districtBuildings.reduce((n,b)=>n+b.units.length,0),60);
+ assert.equal(world.places.length,5);assert.equal(districtPlaces.length,22);
+ assert.equal(districtBuildings.reduce((n,b)=>n+b.units.length,0),120);
  assert.deepEqual(residenceForUnit('b03-20'),{unit:'b03-20',building:'b03',place:'home3',capacity:2});
  assert.equal(residenceForUnit('b03-21'),null);
  assert.equal(['work','work2','work3','work4'].reduce((n,id)=>n+workplaceCapacity(id),0),40);
@@ -106,7 +106,7 @@ test('assigned study site requires physical presence and the routine reaches it 
 });
 test('saved study site is validated and cannot be forged on a previously assigned NPC',()=>{
  const s=actor();assert.deepEqual(reload(s),s);
- for(const edit of [x=>x.studyPlace='work3',x=>x.studyPlace='school3',x=>x.studyPlace=null,x=>x.mobility=null]){
+ for(const edit of [x=>x.studyPlace='work3',x=>x.studyPlace='school5',x=>x.studyPlace=null,x=>x.mobility=null]){
   const copy=structuredClone(s);edit(copy);assert.throws(()=>reload(copy));
  }
  assert.throws(()=>actor({food:true}));

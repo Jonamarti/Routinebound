@@ -1,7 +1,7 @@
 // #32 C3: explicit minute-native application laboratory. This is a separate
 // save format, not a second clock attached to a live hourly save.
 import {activities} from '../engine.mjs';
-import {districtPlace,requiredActivityPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity} from '../domain/district.mjs';
+import {districtPlace,activityAllowedAtPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity,socialPlaceCapacity,trainingPlaceCapacity} from '../domain/district.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
@@ -53,23 +53,23 @@ const validPlace=id=>!!districtPlace(id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
-export function createMinuteGame({profile='full',residenceUnit,workplace,studyPlace,place=actorHomePlace({residenceUnit}),minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
+export function createMinuteGame({profile='full',residenceUnit,workplace,studyPlace,socialPlace,trainingPlace,place=actorHomePlace({residenceUnit}),minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
  const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
  const s={version:'minute-lab-2',timeline:createTimeline(minute),place,
   week:structuredClone(week),servedSlot:null,food:food?createMinuteFood(minute):null,
   mobility:walking?createWalkingState(place):null,
   needs:encodeMinuteNeeds(),moneyCents:economyRules.initialBalance,payrollRemainder:0,
   skills:zero(),memory:zero(),idle:zero(),modules:moduleConfig(profile),
-  event:null,seen:[],log:[],...(residenceUnit===undefined?{}:{residenceUnit}),...(workplace===undefined?{}:{workplace}),...(studyPlace===undefined?{}:{studyPlace})};
+  event:null,seen:[],log:[],...(residenceUnit===undefined?{}:{residenceUnit}),...(workplace===undefined?{}:{workplace}),...(studyPlace===undefined?{}:{studyPlace}),...(socialPlace===undefined?{}:{socialPlace}),...(trainingPlace===undefined?{}:{trainingPlace})};
  if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);s.relationships=createWorldRelationships(minute);}
  validateMinuteGame(s);return s;
 }
 function validateMinuteActor(s){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
- if(Object.hasOwn(s,'residenceUnit')||Object.hasOwn(s,'workplace')||Object.hasOwn(s,'studyPlace')){
+ if(Object.hasOwn(s,'residenceUnit')||Object.hasOwn(s,'workplace')||Object.hasOwn(s,'studyPlace')||Object.hasOwn(s,'socialPlace')||Object.hasOwn(s,'trainingPlace')){
   // Assigned sites are currently for individual pedestrian NPCs; the
   // domestic inventory and fuel planners retain Alex's original sites.
-  check(s.mobility!=null&&s.food===null&&!s.population&&(!Object.hasOwn(s,'residenceUnit')||!!residenceForUnit(s.residenceUnit))&&(!Object.hasOwn(s,'workplace')||workplaceCapacity(s.workplace)>0)&&(!Object.hasOwn(s,'studyPlace')||studyPlaceCapacity(s.studyPlace)>0),'INVALID_ACTOR_SITES');
+  check(s.mobility!=null&&s.food===null&&!s.population&&(!Object.hasOwn(s,'residenceUnit')||!!residenceForUnit(s.residenceUnit))&&(!Object.hasOwn(s,'workplace')||workplaceCapacity(s.workplace)>0)&&(!Object.hasOwn(s,'studyPlace')||studyPlaceCapacity(s.studyPlace)>0)&&(!Object.hasOwn(s,'socialPlace')||socialPlaceCapacity(s.socialPlace)>0)&&(!Object.hasOwn(s,'trainingPlace')||trainingPlaceCapacity(s.trainingPlace)>0),'INVALID_ACTOR_SITES');
  }
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
@@ -102,7 +102,7 @@ function validateMinuteActor(s){
   if(foodAction(s,a.id)){
    check(a.foodParams&&typeof a.foodParams==='object'&&a.end-a.start===foodDuration(a.id,a.foodParams),'MINUTE_FOOD_ACTIVITY');
   }else check(!Object.hasOwn(a,'foodParams'),'MINUTE_FOOD_ACTIVITY');
-  check(!requiredActivityPlace(s,a.id,minuteActivities[a.id])||requiredActivityPlace(s,a.id,minuteActivities[a.id])===s.place,'WRONG_LOCATION');
+  check(activityAllowedAtPlace(s,a.id,minuteActivities[a.id]),'WRONG_LOCATION');
   check(a.id==='travel'?validPlace(a.destination)&&a.destination!==s.place:!Object.hasOwn(a,'destination'),'MINUTE_DESTINATION');
   if(s.mobility==null)check(!Object.hasOwn(a,'route')&&!Object.hasOwn(a,'transitFarePaid'),'INVALID_WALK_ROUTE');
   if(Object.hasOwn(a,'automaticTransit')){
@@ -153,7 +153,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     const expected=route?route.duration:isFood?foodDuration(cmd.id,params):cmd.id==='bicycle.buy'?bicycleRules.purchaseMinutes:carAction(cmd.id)?carDuration(cmd.id):minuteDurations[cmd.id];
     const duration=cmd.duration??expected;
     if(cmd.id==='conversation')check(conversationDurations.includes(duration)&&s.place!==null,'INVALID_ENCOUNTER_DURATION');
-    check(!requiredActivityPlace(s,cmd.id,a)||requiredActivityPlace(s,cmd.id,a)===s.place,'WRONG_LOCATION');
+    check(activityAllowedAtPlace(s,cmd.id,a),'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
      (!(fixed.has(cmd.id)||isFood||cmd.id==='bicycle.buy'||carAction(cmd.id))||duration===expected),'INVALID_DURATION');
     if(isFood){

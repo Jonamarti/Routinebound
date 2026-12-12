@@ -15,7 +15,7 @@ import {perceivedNpcName} from './domain/npc-identities.mjs';
 import {activePopulationIds,neighborhoodEnabled,generatedNeighborhoodEnabled,districtPopulationEnabled,cityPopulationEnabled,studentEmploymentEnabled} from './application/minute-population.mjs';
 import {secondaryAvailable} from './domain/secondary-actions.mjs';
 import {conversationDurations,encounterAvailability,secondaryEncounterAvailability} from './application/minute-encounters.mjs';
-import {districtPlaces} from './domain/district.mjs';
+import {districtPlaces,activityAllowedAtPlace,requiredActivityPlace} from './domain/district.mjs';
 import {clockParts,MAX_MINUTE,addMinutes} from './domain/clock.mjs';
 import {dayNames} from './domain/routines.mjs';
 import {activityProgress} from './domain/timeline.mjs';
@@ -189,7 +189,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('invitation').hidden=!offer;
   $('invitation-text').textContent=offer?perceivedNpcName(state,offer.npcId)+' te propone conversar durante '+offer.duration+' min'+(offer.mode==='secondary'?' sin detener vuestra actividad. El salario no cambia; la atención se comparte.':'.')+' ¿Te apetece?':'';
   $('invitation-accept').disabled=$('invitation-decline').disabled=locked||!!mode||!offer;
-  const choice=activities[$('action').value],wrong=!!choice?.place&&choice.place!==state.place;
+  const choiceId=$('action').value,choice=activities[choiceId],wrong=!!choice&&!activityAllowedAtPlace(state,choiceId,choice);
   const prepared=state.food!=null&&$('action').value==='eat';
   const affordable=choice&&(prepared?preparedPortionsAt(state.food,state.timeline.minute+minuteDurations.eat)>0:canAfford(state.moneyCents,choice.costCents??'0'));
   $('start').disabled=busy||!!a||!choice||wrong||!affordable;
@@ -274,7 +274,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    (preference==='prefer_car'?'Se preferirá el coche cuando ahorre tiempo y su consumo lo justifique.':'Se usará la bicicleta cuando ahorre tiempo; el coche se reserva para llegar a tiempo o trayectos largos.')+
    ' '+bikeAvailability+' '+carAvailability+' No se conducirán rutas sin acceso o sin combustible para regresar a repostar.'+(busPolicy.enabled?' Se compara también el horario y coste del autobús.':'');
   $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
-  $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(choice.place):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
+  $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(requiredActivityPlace(state,choiceId,choice)):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
   const needs=readMinuteNeeds(state.needs);
   bars('needs',needs,needLabels);bars('world-needs',needs,needLabels);bars('skills',state.skills,skillLabels);

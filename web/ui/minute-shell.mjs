@@ -49,14 +49,16 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   $('map-zoom').textContent=Math.round(camera.zoom*100)+' %';
   $('map-plus').disabled=camera.zoom>=3;$('map-minus').disabled=camera.zoom<=1;
   for(const id of ['map-up','map-down','map-left','map-right'])$(id).disabled=camera.zoom===1;
-  for(const marker of markers.values())marker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
+  for(const p of districtPlaces){const marker=markers.get(p.id);marker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
+   if(p.shortLabel)marker.textContent=p.icon+' '+(camera.zoom<2?p.shortLabel:p.name);
+  }
   walker.style.transform='translate(-50%, -50%) scale('+1/camera.zoom+')';
   bicycle.style.transform='translate(-50%, -145%) scale('+1/camera.zoom+')';
   car.style.transform='translate(65%, -145%) scale('+1/camera.zoom+')';
   for(const marker of npcMarkers.values())marker.style.transform='translate(-50%, 55%) scale('+1/camera.zoom+')';
  }
  for(const p of districtPlaces){
-  const n=el('button',p.icon+' '+p.name+(busRules.stops.includes(p.id)?' · L1':''));n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
+  const n=el('button',p.icon+' '+(p.shortLabel??p.name)+(busRules.stops.includes(p.id)?' · L1':''));n.id='m-place-'+p.id;n.style.left=p.x+'%';n.style.top=p.y+'%';
   n.onclick=()=>{$('destination').value=p.id;render();};scene.append(n);markers.set(p.id,n);
  }
  $('map-plus').onclick=()=>{camera=zoomCamera(camera,.5);updateCamera();};
@@ -145,7 +147,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   const loc=districtPlaces.find(p=>p.id===state.place);
   const selected=districtPlaces.find(p=>p.id===$('destination').value)??loc??districtPlaces[0];
   for(const p of districtPlaces){
-   const b=markers.get(p.id);b.textContent=p.icon+' '+p.name+(state.mobility&&busRules.stops.includes(p.id)?' · L1':'');b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
+   const b=markers.get(p.id);b.textContent=p.icon+' '+(camera.zoom<2?p.shortLabel??p.name:p.name)+(state.mobility&&busRules.stops.includes(p.id)?' · L1':'');b.className=(p.id===loc?.id?'current ':'')+(p.id===selected.id?'selected-place':'');
    b.setAttribute('aria-label',p.name+(state.mobility&&busRules.stops.includes(p.id)?' · Parada L1':'')+(p.id===loc?.id?' (ubicación actual)':' · Consultar'));
    b.setAttribute('aria-pressed',String(p.id===selected.id));
    if(p.id===loc?.id)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');

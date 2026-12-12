@@ -10,14 +10,14 @@ import {pathToFileURL} from 'node:url';
 import {benchmarkWorld,benchmarkAdvance} from './benchmark-minute.mjs';
 import {loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
-import {districtPlaces,districtPlaceCapacity,workplaceCapacity,studyPlaceCapacity} from '../web/domain/district.mjs';
+import {districtPlaces,districtPlaceCapacity,workplaceCapacity,studyPlaceCapacity,trainingPlaceCapacity} from '../web/domain/district.mjs';
 import {clockParts,MINUTES_PER_DAY} from '../web/domain/clock.mjs';
 const sum=xs=>xs.reduce((a,b)=>a+b,0);
 const sorted=x=>Array.isArray(x)?x.map(sorted):x&&typeof x==='object'?
  Object.fromEntries(Object.keys(x).sort().map(k=>[k,sorted(x[k])])):x;
 const fingerprint=x=>createHash('sha256').update(JSON.stringify(sorted(x))).digest('hex');
 const hash=()=>createHash('sha256');
-const usageFor=id=>workplaceCapacity(id)>0?'work':studyPlaceCapacity(id)>0?'study':id==='gym'?'train':'present';
+const usageFor=id=>workplaceCapacity(id)>0?'work':studyPlaceCapacity(id)>0?'study':trainingPlaceCapacity(id)>0?'train':'present';
 const newPlace=()=>({present:0,work:0,study:0,train:0,social:0,conversation:0});
 export function captureDistrictOccupancy(state){
  const byPlace=Object.fromEntries(districtPlaces.map(p=>[p.id,newPlace()]));

@@ -1499,3 +1499,34 @@ test('50-NPC expansion requires employment and persists without disclosing undis
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+
+test('expanded district offers compact map labels, full accessible names and usable alternate leisure venues',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true})});
+ try{
+  x.click('place-home4');
+  assert.equal(x.get('destination').value,'home4');assert.match(x.get('selected-name').textContent,/Bloque 04/);
+  assert.match(x.get('selected-facts').textContent,/20 viviendas/);
+  assert.match(x.get('travel-quote').textContent,/1600 m · 20 min a pie/);
+  assert.match(x.get('place-home4').textContent,/B04/);
+  assert.match(x.get('place-home4').getAttribute('aria-label'),/Bloque 04/);
+  x.click('map-plus');x.click('map-plus');
+  assert.match(x.get('place-home4').textContent,/Bloque 04/);
+  for(const id of ['work5','work6','work7','work8','school3','school4','home5','home6']){
+   x.click('place-'+id);assert.equal(x.get('destination').value,id);
+   assert.match(x.get('selected-facts').textContent,id.startsWith('work')?/10/:id.startsWith('school')?/16/:/20 viviendas/);
+  }
+  for(const [place,action,capacity] of [['park2','social',40],['gym2','train',30]]){
+   x.get('destination').value=place;x.get('destination').onchange();
+   assert.match(x.get('selected-facts').textContent,new RegExp(String(capacity)));
+   x.click('travel');x.click('finish');x.drain();assert.equal(x.state().place,place);
+   x.get('action').value=action;x.get('action').onchange();
+   assert.equal(x.get('start').disabled,false);
+   x.click('start');assert.equal(x.state().timeline.activity.id,action);
+   x.click('finish');x.drain();
+   assert.equal(x.state().timeline.activity,null);assert.equal(x.state().place,place);
+  }
+  assert.equal(Object.keys(x.state().population.actors).length,2);
+  assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
