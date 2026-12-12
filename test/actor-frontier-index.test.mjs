@@ -78,7 +78,10 @@ test('index replaces same-minute replans, rebuilds after reload and does not sha
  assert.equal(rebuilt.snapshot().find(x=>x.id==='m').minute,580);
 });
 test('finite horizon and invalid observation windows cannot leave stale or partial deadlines',()=>{
- const s=createMinuteGame({profile:'basic',walking:true,population:true,minute:MAX_MINUTE-5});
+ let s=createMinuteGame({profile:'basic',walking:true,population:true,minute:MAX_MINUTE-5});
+ // The player planner deliberately stops if a whole routine action cannot
+ // fit before MAX_MINUTE. Reserve a valid five-minute rest explicitly.
+ s=run(s,{type:'activity.start',id:'rest',duration:5}).state;
  const a=index();
  a.refresh(s,MAX_MINUTE);const before=a.snapshot();
  assert.equal(before.length,2);
