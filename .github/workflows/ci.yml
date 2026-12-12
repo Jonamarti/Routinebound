@@ -31,6 +31,20 @@ jobs:
         run: npm run soak:minute -- --days=28 --npcs=25 --social=both --student-jobs=on
       - name: Verify 28-day 50-NPC employed district replay and sustainability
         run: npm run soak:minute -- --days=28 --npcs=50 --social=both --student-jobs=on
+      - name: Compare PR base and tested commit on the same runner
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/exact-validation-and-social-pruning' || startsWith(github.head_ref, 'perf/'))
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          baseline="$(mktemp -d "$RUNNER_TEMP/routinebound-base.XXXXXX")"
+          rmdir "$baseline"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          trap 'git worktree remove --force "$baseline"' EXIT
+          test "$(git -C "$baseline" rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run compare:minute -- --base="$baseline" --pairs=5
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

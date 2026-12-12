@@ -9,7 +9,8 @@
     "gate": "node scripts/gate.mjs",
     "benchmark:minute": "node scripts/benchmark-minute.mjs",
     "profile:minute": "node scripts/profile-minute.mjs",
-    "soak:minute": "node scripts/soak-minute.mjs"
+    "soak:minute": "node scripts/soak-minute.mjs",
+    "compare:minute": "node scripts/compare-minute.mjs"
   },
   "engines": {
     "node": ">=22 <23"
