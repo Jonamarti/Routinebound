@@ -1530,3 +1530,28 @@ test('expanded district offers compact map labels, full accessible names and usa
   assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
  }finally{x.dispose();}
 });
+
+
+test('100-NPC settings expansion is gated by 50 NPC and preserves the previous save',()=>{
+ const x=session({state:createMinuteGame({profile:'basic',walking:true,population:true,minute:617})});
+ try{
+  x.click('tab-settings');
+  assert.equal(x.get('urban-enable').disabled,true);
+  x.click('neighborhood-enable');x.click('generated-enable');x.click('district-enable');
+  x.click('student-employment-enable');
+  assert.equal(x.get('urban-enable').disabled,true);
+  x.click('city-enable');assert.equal(x.get('urban-enable').disabled,false);
+  const old=x.state();x.click('urban-enable');const next=x.state();
+  assert.equal(next.timeline.minute,617);assert.equal(next.population.urbanSince,617);
+  assert.equal(next.population.version,5);assert.equal(Object.keys(next.population.actors).length,100);
+  assert.equal(next.moneyCents,old.moneyCents);assert.deepEqual(next.relationships,old.relationships);
+  for(const [id,a] of Object.entries(old.population.actors))assert.deepEqual(next.population.actors[id],a);
+  assert.equal(x.get('urban-enable').hidden,true);
+  assert.match(x.get('population-status').textContent,/100 personajes/);
+  assert.match(x.get('urban-status').textContent,/seis bloques/);
+  assert.equal(x.get('contact-g4-50'),undefined);assert.equal(x.get('nearby-g4-50'),undefined);
+  const y=session({data:x.data});
+  try{assert.deepEqual(y.state(),next);assert.equal(y.get('urban-enable').hidden,true);}
+  finally{y.dispose();}
+ }finally{x.dispose();}
+});

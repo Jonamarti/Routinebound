@@ -97,7 +97,7 @@ function traceSummary(t){
   actors:Object.fromEntries(Object.entries(t.actors).map(([id,a])=>[id,{...a,receipts:a.receipts.copy().digest('hex')}]))};
 }
 export function auditDistrictOccupancy({npcs=50,social=true,days=7,interval=5}={}){
- assert([25,50].includes(npcs),'Occupancy supports employed 25 or 50 NPC fixtures');
+ assert([25,50,100].includes(npcs),'Occupancy supports employed 25, 50 or 100 NPC fixtures');
  assert.equal(typeof social,'boolean');assert(Number.isSafeInteger(days)&&days>=1&&days<=7);
  assert([1,5,15].includes(interval),'Sampling interval must be 1, 5 or 15 minutes');
  const initial=benchmarkWorld({npcs,social,studentJobs:true}),ids=activePopulationIds(initial.population);

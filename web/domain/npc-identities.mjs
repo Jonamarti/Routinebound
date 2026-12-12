@@ -1,6 +1,7 @@
 // #38 E / #39 E: persistent identity is separate from the player's knowledge.
 // Extra identities belong to the granular prototype, not the legacy hourly UI.
 import {world} from '../world.mjs';
+import {prospectiveDistrictResidents} from './district-expansion-plan.mjs';
 export const strangerIds=Object.freeze(['n1','n2']);
 const strangers=Object.freeze([
  Object.freeze({id:'n1',name:'Iker',age:28,home:'b01-3',job:'Dependiente',interest:'Senderismo',appearance:'Persona con chaqueta azul',response:'steady'}),
@@ -58,8 +59,18 @@ const generatedV3=Object.freeze(cityResidentIds.map((id,i)=>{
   appearance:'Persona con '+garmentsV3[Math.floor(i/5)]+' '+coloursV3[i%5],
   response:['reserved','steady','warm'][generatedValue(i+21,2)%3]});
 }));
-const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2,...generatedV3].map(n=>[n.id,n]));
-export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id)||cityResidentIds.includes(id);
+// Fourth immutable cohort: retain the exact validated L6b allocation.
+export const urbanResidentIds=Object.freeze(prospectiveDistrictResidents.map(n=>n.id));
+const namesV4=Object.freeze(['Aitor','Bihotz','Danel','Edurne','Eneko','Fátima','Gorka','Hegoa','Iban','Jone','Kerman','Lorea','Manex','Nahia','Oihan','Paule','Ruben','Suhar','Teresa','Uxue','Valentín','Xenia','Yago','Zaloa','Abel','Beatriz','César','Diana','Emilio','Fiona','Gabriel','Helena','Isaac','Julia','Koldo','Lidia','Martín','Noelia','Óscar','Patricia','Raúl','Silvia','Teo','Verónica','Ximun','Yolanda','Zigor','Agurtzane','Bittor','Esther']);
+const garmentsV4=Object.freeze(['chubasquero','jersey','sudadera','chaqueta de pana','cortavientos']);
+const coloursV4=Object.freeze(['turquesa','arena','azul petróleo','verde bosque','burdeos','crema','gris perla','mostaza','teja','azul eléctrico']);
+const generatedV4=Object.freeze(prospectiveDistrictResidents.map((n,i)=>Object.freeze({...n,
+ name:namesV4[i],age:n.job==='Estudiante'?19+generatedValue(i+46,0)%9:24+generatedValue(i+46,0)%35,
+ interest:interestsV1[generatedValue(i+46,1)%interestsV1.length],
+ appearance:'Persona con '+garmentsV4[Math.floor(i/10)]+' '+coloursV4[i%10],
+ response:['reserved','steady','warm'][generatedValue(i+46,2)%3]})));
+const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2,...generatedV3,...generatedV4].map(n=>[n.id,n]));
+export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id)||cityResidentIds.includes(id)||urbanResidentIds.includes(id);
 export const identityDiscoveryMinutes=Object.freeze({name:5,job:15,interest:30});
 export const isStranger=id=>strangerIds.includes(id)||isGeneratedNpc(id);
 export function npcIdentity(id){return identityMap.get(id)??null;}

@@ -45,7 +45,7 @@ test('third cohort has immutable unique identities, distinct assigned sites and 
   if(shift)assert.equal(a.week.flat().filter(x=>x==='study').length,20);
   assert.equal(playerKnowledge(s,id),null);
  }
- assert.equal(npcIdentity('g3-26'),null);assert.equal(npcIdentity('g4-1'),null);
+ assert.equal(npcIdentity('g3-26'),null);assert.equal(npcIdentity('g4-51'),null);
 });
 test('50-NPC activation preserves old actors and history at the current clock without retroactive wages',()=>{
  let old=benchmarkAdvance(benchmarkWorld({npcs:25,studentJobs:true,social:true}),617).state;
