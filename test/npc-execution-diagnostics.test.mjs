@@ -13,6 +13,7 @@ function conserved(m,result){
  assert.equal(m.npcExactSpans,Object.values(m.exactSpansByKind).reduce((a,b)=>a+b,0));
  assert.equal(m.npcDispatches,m.npcFullDraftClones+m.npcDetachedWeekDraftClones);
  assert.equal(m.npcOutputValidations,m.npcDispatches);
+ assert.equal(m.npcDenseWeekChecks+m.npcDenseWeekCacheHits,m.npcOutputValidations+m.npcWorldSliceValidations);
  assert.ok(m.npcMinuteAttempts>=m.npcMinuteSteps);
 }
 for(const social of [false,true])test('100 NPC actual execution counters preserve the complete day result; social='+social,()=>{
@@ -28,8 +29,15 @@ for(const social of [false,true])test('100 NPC actual execution counters preserv
  assert.ok(m.npcDispatches>=m.worldSlices*100);
  assert.ok(m.npcExactMinutes>0&&m.npcMinuteSteps>0&&m.npcAgendaPlans>0);
  assert.ok(m.npcFullDraftClones>=100);
- if(social)assert.ok(m.npcDetachedWeekDraftClones>0);
- else assert.equal(m.npcDetachedWeekDraftClones,0);
+ if(social){
+  assert.ok(m.npcDetachedWeekDraftClones>0);
+  assert.equal(m.npcDenseWeekChecks,100);
+  assert.equal(m.npcDenseWeekCacheHits,19100);
+ }else{
+  assert.equal(m.npcDetachedWeekDraftClones,0);
+  assert.equal(m.npcDenseWeekChecks,200);
+  assert.equal(m.npcDenseWeekCacheHits,0);
+ }
  assert.deepEqual(measureNpcExecution(initial,command(1440)),{result,metrics:m});
  console.log('NPC_EXECUTION '+JSON.stringify({npcs:100,social,minutes:1440,...m}));
 });
@@ -74,4 +82,28 @@ test('failed remote payroll reports attempted work but never commits or mutates 
  assert.deepEqual(state,original);
  assert.ok(measured.metrics.npcDispatches>0&&measured.metrics.npcHorizonQueries>0);
  assert.equal(measureNpcExecution(createMinuteGame({profile:'basic'}),command(1)).metrics.npcDispatches,0);
+});
+
+test('noncanonical aliased agenda is not cached during multi-slice execution',()=>{
+ const initial=benchmarkWorld({npcs:2,social:true});
+ const actor=initial.population.actors.m;
+ actor.extra={week:actor.week};
+ const {result,metrics:m}=measureNpcExecution(initial,command(30));
+ assert.ok(result.ok,result.code);
+ assert.equal(m.npcDenseWeekChecks,5);
+ assert.equal(m.npcDenseWeekCacheHits,3);
+ assert.equal(result.state.population.actors.m.extra.week,result.state.population.actors.m.week);
+ assert.notEqual(result.state.population.actors.m.week,actor.week);
+ conserved(m,result);
+});
+test('public commands and loads reject mutated agendas after cached internal validation',()=>{
+ const initial=benchmarkWorld({npcs:2,social:true});
+ const {result,metrics}=measureNpcExecution(initial,command(30));
+ assert.ok(result.ok,result.code);assert.ok(metrics.npcDenseWeekCacheHits>0);
+ const state=result.state;
+ state.population.actors.m.week[0][0]='invalid';
+ const next=measureNpcExecution(state,command(30));
+ assert.equal(next.result.ok,false);assert.equal(next.result.code,'MINUTE_ROUTINE');
+ assert.equal(next.result.state,state);assert.equal(next.metrics.npcDenseWeekCacheHits,0);
+ assert.throws(()=>loadMinuteGame(JSON.stringify(state)),{code:'MINUTE_ROUTINE'});
 });
