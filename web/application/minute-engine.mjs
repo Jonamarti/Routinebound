@@ -116,12 +116,15 @@ function validateMinuteActor(s){
  }
  return true;
 }
-export function validateMinuteGame(s){
+export function validateMinuteGame(s){return validateMinuteGameInternal(s);}
+function validateMinuteGameInternal(s,metrics=null){
  validateMinuteActor(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
  if(Object.hasOwn(s,'population')){
   check(s.mobility!=null,'MOBILITY_DISABLED');
-  validatePopulation(s.population,s.timeline.minute,validateMinuteActor);
+  validatePopulation(s.population,s.timeline.minute,metrics?actor=>{
+   metrics.npcWorldSliceValidations++;return validateMinuteActor(actor);
+  }:validateMinuteActor);
   if(neighborhoodEnabled(s.population))check(s.relationships,'RELATIONSHIPS_REQUIRED');
  }
  validateEncounters(s);validateNpcSocial(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
@@ -133,10 +136,11 @@ export function loadMinuteGame(raw){const s=JSON.parse(raw);validateMinuteGame(s
 // Private entry: callers hold a validated world/actor snapshot. Retain
 // independent mutable drafts and output validation. Only a private NPC
 // scope may reuse a detached, read-only week across internal slices.
-function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true,remote=false,npcDraft=null){
+function executeMinuteActor(state,command,automaticHydration=state.automaticHydration===true,remote=false,npcDraft=null,metrics=null){
  try{
   check(command&&typeof command.type==='string','COMMAND_INVALID');
-  let s=npcDraft?npcDraft(state,command):structuredClone(state),code='OK';
+  if(metrics){metrics.npcDispatches++;if(!npcDraft)metrics.npcFullDraftClones++;}
+  let s=npcDraft?npcDraft(state,command,metrics):structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
   const secondaryMinutes={};let secondaryPractice=0,automaticWaterMinutes=0;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
@@ -213,7 +217,8 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   function advanceActive(until){
     while(s.timeline.minute<until&&s.timeline.activity&&!s.event){
      const primary=s.timeline.activity,a=actionFor(s,primary.id);
-     const horizon=exactActorHorizon(s,a,until,{automaticHydration,remote});
+     if(metrics)metrics.npcHorizonQueries++;
+      const horizon=exactActorHorizon(s,a,until,{automaticHydration,remote});
      if(horizon){
       const {from,to,kind}=horizon,span=to-from,done=to===primary.end;
       const nextFood=s.food!=null?forecastMinuteFood(s.food,from,to):s.food;
@@ -245,8 +250,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
        if(kind==='walk')finishTravel(primary);
        if(Object.hasOwn(primary,'routineSlot'))s.servedSlot=primary.routineSlot;
       }
+      if(metrics){metrics.npcExactSpans++;metrics.npcExactMinutes+=span;metrics.exactSpansByKind[kind]++;}
       continue;
      }
+     if(metrics)metrics.npcMinuteAttempts++;
      // An automatic drink is selected for this minute only. The temporary
      // descriptor is not persisted or counted if the primary cannot advance.
      const autoDrink=automaticHydration&&shouldDrinkDuringActivity(s);
@@ -327,6 +334,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
       if(Object.hasOwn(active,'routineSlot'))s.servedSlot=active.routineSlot;
      }
      if(s.modules.events&&actualSkill)discoverEvent(s,actualSkill,note);
+     if(metrics)metrics.npcMinuteSteps++;
     }
     return s.event?'EVENT_PENDING':s.timeline.activity?'OK':'ACTIVITY_COMPLETE';
   }
@@ -384,6 +392,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     while(s.timeline.minute<until){
      if(!s.timeline.activity){
       if(!automatic)break;
+      if(metrics)metrics.npcAgendaPlans++;
       const decision=planFoodProvision(s,activities,minuteDurations)??planFuelProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortionsAt(s.food,s.timeline.minute+minuteDurations.eat)>0}:{});
       if(decision.duration>MAX_MINUTE-s.timeline.minute){code='CLOCK_HORIZON';break;}
       begin(decision,true);
@@ -425,6 +434,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     s=resolveEvent(s,command.accept,note);break;
    default:throw Object.assign(new Error('UNKNOWN_COMMAND'),{code:'UNKNOWN_COMMAND'});
   }
+  if(metrics)metrics.npcOutputValidations++;
   validateMinuteActor(s);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
@@ -450,7 +460,7 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // Their independent receipts are deliberately not mixed with Alex's wallet.
 // executeMinuteCommand validates external input, and every committed
 // world slice/reservation below validates its output before reuse.
-function executeMinuteWorld(state,command,npcDraft=null){
+function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
  try{
   if(command?.type==='neighborhood.expandUrban'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
@@ -556,9 +566,10 @@ function executeMinuteWorld(state,command,npcDraft=null){
   // Classify once at the committed start of this world slice. Exact
   // horizons remain safe even if an actor becomes visible during it:
   // every public command/consent boundary has a fully reconciled state.
+  if(metrics){metrics.worldSlices++;if(r.elapsed>1)metrics.detailPlans++;}
   const remote=r.elapsed>1?new Set(npcDetailPlan(state).lod1):null;
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd,id)=>
-   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft));
+   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft,metrics));
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
@@ -586,7 +597,7 @@ function executeMinuteWorld(state,command,npcDraft=null){
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
   }
-  validateMinuteGame(next);
+  validateMinuteGameInternal(next,metrics);
   return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
@@ -621,7 +632,16 @@ function mergeAdvance(total,r){
  if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
  if(r.npcEncountersCompleted)(total.npcEncountersCompleted??=[]).push(...r.npcEncountersCompleted);
 }
-export function executeMinuteCommand(state,command){
+// Opt-in transaction-local counters for NPC advancement, never saved state.
+export function measureNpcExecution(state,command){
+ const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,
+  npcOutputValidations:0,npcWorldSliceValidations:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
+  npcMinuteAttempts:0,npcMinuteSteps:0,npcAgendaPlans:0,exactSpansByKind:{idle:0,walk:0,hygiene:0,paid:0}};
+ const result=executeMinuteCommandInternal(state,command,metrics);
+ return {result,metrics};
+}
+export function executeMinuteCommand(state,command){return executeMinuteCommandInternal(state,command);}
+function executeMinuteCommandInternal(state,command,metrics=null){
  try{
   validateMinuteGame(state);
   if(command?.type==='initiative.configure'){
@@ -651,10 +671,10 @@ export function executeMinuteCommand(state,command){
    check(false,'INVITATION_PENDING');
   }
   const scan=!!policy?.enabled||!!state.npcSocial?.enabled;
-  if(!policy&&(!advancing||!scan))return executeMinuteWorld(state,command);
+  if(!policy&&(!advancing||!scan))return executeMinuteWorld(state,command,null,metrics);
   const {initiative,...worldState}=state;
   if(!advancing||!scan){
-   const r=executeMinuteWorld(worldState,command);
+   const r=executeMinuteWorld(worldState,command,null,metrics);
    if(!r.ok)return {...r,state};
    const next={...r.state,initiative:policy};validateMinuteGame(next);return {...r,state:next};
   }
@@ -669,7 +689,7 @@ export function executeMinuteCommand(state,command){
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
    const from=current.timeline.minute,stop=boundaries.nextMinute;
-   const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft);
+   const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft,metrics);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;

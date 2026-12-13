@@ -39,14 +39,19 @@ function detachableWeek(actor){
 // The engine never mutates a week under the allowlisted NPC commands.
 export function createNpcDraftScope(){
  const ownedWeeks=new WeakSet();
- return (actor,command)=>{
-  if(!readOnlyWeekCommands.has(command?.type))return structuredClone(actor);
+ return (actor,command,metrics=null)=>{
+  if(!readOnlyWeekCommands.has(command?.type)){
+   if(metrics)metrics.npcFullDraftClones++;
+   return structuredClone(actor);
+  }
   if(ownedWeeks.has(actor.week)){
    // Replace rather than remove/reinsert the property so the canonical
    // serialized key order and exact full-result digests stay unchanged.
+   if(metrics)metrics.npcDetachedWeekDraftClones++;
    const draft=structuredClone({...actor,week:null});
    draft.week=actor.week;return draft;
   }
+  if(metrics)metrics.npcFullDraftClones++;
   const draft=structuredClone(actor);
   if(detachableWeek(draft))ownedWeeks.add(draft.week);
   return draft;
