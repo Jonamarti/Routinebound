@@ -51,6 +51,23 @@ jobs:
           test "$(git -C "$baseline" rev-parse HEAD)" = "$BASE_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm run compare:minute -- --base="$baseline" --pairs=5
+  compact-routine-audit:
+    # Separate runner for the experimental compact kernel comparison.
+    if: github.event_name == 'pull_request' && github.head_ref == 'perf/compact-routine-calendar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare independent detailed and compact resident kernels and replay 28 days
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/compare-compact-routine.mjs --npcs=100 --minutes=1440 --pairs=5 --repeats=3 --days=28
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

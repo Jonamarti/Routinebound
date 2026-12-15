@@ -170,3 +170,39 @@ resto de nómina y totales de tiempo/recursos; no equiparar aprendizaje,
 recibos individuales o encuentros sociales. Gate mínimo 730. El
 registro HYBRID_COMPACT_ROUTINE mide plantillas y despachos de frontera,
 no una aceleración de una ciudad híbrida integrada.
+
+## H2c — comparación controlada de CPU, RAM y persistencia de laboratorio
+
+```sh
+node scripts/compare-compact-routine.mjs --npcs=100 --minutes=1440 --pairs=5 --repeats=3 --days=28
+```
+
+El job separado de esta PR compara los motores independientes con
+las mismas identidades y agendas reales, cinco parejas de procesos
+nuevos alternando orden, calentamiento equivalente y tres repeticiones.
+Mide tiempo de avance y CPU sin cronometrar el hashing ni la verificación.
+La huella común comprende necesidades, posición y ruta, actividad,
+agenda y slot servido, dinero/resto y totales de tiempo/recursos; no
+habilidades, recibos individuales, relaciones ni historia omitida.
+La igualdad de esa proyección es obligatoria. Los tamaños de estados
+reales se informan por separado (registro detallado completo vs
+residentes y plantillas compactas), no como equivalencia de guardados.
+
+Métricas de memoria: RSS pico de todo el proceso, RSS y heap después de
+GC con un estado de salida vivo, liberados los resultados/informes y
+entradas originales; la representación compacta incluye el pool y
+sus vistas densas e índices. Las cifras contienen módulos, JIT, creación
+del fixture y validaciones, no son RAM exclusiva de NPC ni RAM del
+navegador. No exigir un umbral de rendimiento como prueba funcional.
+
+El replay ejecuta 28 días independientes y reconcilia cada día y cada
+residente con el motor detallado. Recarga los actores detallados con
+el loader existente y reconstruye desde cero las plantillas y registros
+compactos del checkpoint de laboratorio, validado por avance cero.
+No es una migración ni un formato de partida de producción. Rechaza
+plantillas malformadas, claves duplicadas y registros inválidos; exige
+huella de traza y conservación de minutos, ingresos, gastos, rutas y
+cuidados. Tres pruebas adicionales, gate 733. Si la comparación es
+favorable, solo demuestra el potencial del núcleo reducido: la
+integración H3/H4, aprendizaje reducido y efectos sociales pueden
+modificar el coste real. Mantener intacto el motor activo.
