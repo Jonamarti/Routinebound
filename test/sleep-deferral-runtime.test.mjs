@@ -81,3 +81,27 @@ test('partial/reloaded advances and late failure preserve exact public state, re
  assert.equal(result.ok,false);assert.equal(result.state,bad);assert.match(result.code,/NPC_ADVANCE_FAILED:m:MONEY_OVERFLOW/);
  assert.equal(m.fallbackCommands,1);
 });
+
+test('packed sleep view verification rejects changed fields, replaced activities, missing records and wrong observation time',()=>{
+ const world=benchmarkWorld({npcs:2,social:true});
+ const actor=run(npcActor(world,'m'),{type:'activity.start',id:'sleep',duration:120});
+ const m=metrics(),scope=createNpcSleepScope({catalog:minuteActivities,end:120,canDefer:()=>true,
+  metrics:m,execute:(a,cmd)=>executeMinuteCommand(a,cmd)});
+ const first=scope.advance(actor,advance(15),'m',true);
+ const projected={...world,timeline:{...world.timeline,minute:15},population:replaceNpcActor(world.population,'m',first.state)};
+ scope.assertPrivateWorld(projected);
+ const record=projected.population.actors.m;
+ const changed=patch=>({...projected,population:{...projected.population,actors:{...projected.population.actors,m:{...record,...patch}}}});
+ for(const patch of [{moneyCents:'1'},{activity:{...record.activity}},{needs:{...record.needs}},{extra:1}]){
+  assert.throws(()=>scope.assertPrivateWorld(changed(patch)),/NPC_SLEEP_SCOPE:unexpected private view/);
+ }
+ const missing={...projected,population:{...projected.population,actors:{...projected.population.actors}}};
+ delete missing.population.actors.m;
+ assert.throws(()=>scope.assertPrivateWorld(missing),/NPC_SLEEP_SCOPE:unexpected private view/);
+ assert.throws(()=>scope.assertPrivateWorld({...projected,timeline:{...projected.timeline,minute:16}}),/NPC_SLEEP_SCOPE:unexpected private view/);
+ const removed={...record};delete removed.log;removed.replacement=record.log;
+ const wrongKeys={...projected,population:{...projected.population,actors:{...projected.population.actors,m:removed}}};
+ assert.throws(()=>scope.assertPrivateWorld(wrongKeys),/NPC_SLEEP_SCOPE:unexpected private view/);
+ assert.equal(scope.pending,1);scope.assertPrivateWorld(projected);
+ assert.deepEqual(npcActor(scope.flushWorld(projected),'m'),run(actor,advance(15)));
+});

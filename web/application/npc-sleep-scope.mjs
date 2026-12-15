@@ -8,21 +8,34 @@ import {npcActor,replaceNpcActor} from './minute-population.mjs';
 
 const interval=15;
 const check=(ok,message)=>{if(!ok)throw new Error('NPC_SLEEP_SCOPE:'+message);};
-const sleepFields=Object.freeze({label:'Dormir',place:'home',energy:10,stress:-3});
+const sleepFields=Object.freeze(Object.entries({label:'Dormir',place:'home',energy:10,stress:-3}));
+const inheritedEffects=Object.freeze(['incomeCents','costCents','skill','satiety','hydration','hygiene']);
 function ordinaryExactSleep(catalog){
  const value=catalog.sleep;
  if(!value||Object.getPrototypeOf(value)!==Object.prototype||
-  Reflect.ownKeys(value).length!==Object.keys(sleepFields).length)return false;
- return Object.entries(sleepFields).every(([key,expected])=>{
+  Reflect.ownKeys(value).length!==sleepFields.length)return false;
+ for(const [key,expected] of sleepFields){
   const d=Object.getOwnPropertyDescriptor(value,key);
-  return d?.enumerable&&Object.hasOwn(d,'value')&&d.value===expected;
- })&&['incomeCents','costCents','skill','satiety','hydration','hygiene'].every(key=>!(key in Object.prototype));
+  if(!d?.enumerable||!Object.hasOwn(d,'value')||d.value!==expected)return false;
+ }
+ for(const key of inheritedEffects)if(key in Object.prototype)return false;
+ return true;
+}
+function sameFields(value,lease){
+ if(!value||Object.keys(value).length!==lease.keys.length+1)return false;
+ for(const key of lease.keys)
+  if(!Object.hasOwn(value,key)||!Object.is(value[key],lease.anchor[key]))return false;
+ return true;
 }
 function sameView(actor,lease){
- const a=lease.anchor;
- return actor.timeline.minute===lease.middle&&actor.timeline.activity===a.timeline.activity&&
-  Object.keys(actor).length===Object.keys(a).length&&
-  Object.keys(a).every(key=>key==='timeline'||Object.hasOwn(actor,key)&&Object.is(actor[key],a[key]));
+ return actor?.timeline.minute===lease.middle&&actor.timeline.activity===lease.anchor.timeline.activity&&sameFields(actor,lease);
+}
+// The packed record is the exact source of npcActor's unpacked view.
+// Inspect it directly instead of constructing a second actor at every
+// world validation. Require the same own keys, fields, activity and time.
+function sameRecord(record,minute,lease){
+ return minute===lease.middle&&record&&Object.hasOwn(record,'activity')&&
+  record.activity===lease.anchor.timeline.activity&&sameFields(record,lease);
 }
 // First clone and normal transitions already detached the graph. The draft
 // scope additionally checks the full ordinary nonaliased graph before we
@@ -32,10 +45,11 @@ function eligible(actor,command,remote,end,catalog,canDefer){
  if(!remote||command?.type!=='routine.advance'||command.minutes!==interval||from%interval!==0||
   actor.place===null||actor.food!==null||actor.event!==null||actor.modules?.learning!==true||actor.modules.events!==false||
   a?.id!=='sleep'||a.practicePercent!==0||Reflect.ownKeys(a).length!==4||
-  !['id','start','end','practicePercent'].every(k=>Object.hasOwn(a,k))||
-  !ordinaryExactSleep(catalog))return false;
+  !['id','start','end','practicePercent'].every(k=>Object.hasOwn(a,k)))return false;
  const deadline=Math.min(a.end,nextBoundary(from,MINUTES_PER_DAY)??end,end);
- return from+2*interval<deadline&&canDefer(actor);
+ // Most sleepers are in their last part of the current scheduled hour.
+ // Check the cheap deadline first, before catalogue and graph guards.
+ return from+2*interval<deadline&&ordinaryExactSleep(catalog)&&canDefer(actor);
 }
 function exactSleepResult(result,elapsed,minute){
  check(result.ok&&result.code==='OK'&&result.elapsed===elapsed&&!result.completed&&result.state.timeline.minute===minute,'materialization result');
@@ -83,14 +97,15 @@ export function createNpcSleepScope({catalog,end,canDefer,execute,metrics}){
    }
    if(!eligible(actor,command,remote,end,catalog,canDefer))return call(actor,command,remote);
    const middle=actor.timeline.minute+interval;
-   leases.set(id,{anchor:actor,middle});
+   leases.set(id,{anchor:actor,middle,keys:Object.keys(actor).filter(key=>key!=='timeline')});
    metrics.starts++;metrics.peakPending=Math.max(metrics.peakPending,leases.size);
    // Time-dependent needs/skills/idle remain at the validated anchor.
    // Static fields and the still-active exclusive sleep are exact.
    return sleepSlice({...actor,timeline:{...actor.timeline,minute:middle}},interval);
   },
   assertPrivateWorld(world){
-   for(const [id,lease] of leases)check(sameView(npcActor(world,id),lease),'unexpected private view');
+   for(const [id,lease] of leases)
+    check(sameRecord(world.population?.actors[id],world.timeline.minute,lease),'unexpected private view');
   },
   flushWorld(world){
    if(!leases.size)return world;

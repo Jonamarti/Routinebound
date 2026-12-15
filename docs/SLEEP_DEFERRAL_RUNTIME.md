@@ -67,3 +67,32 @@ The default CI gate includes smaller smoke tests; the dedicated
 `sleep-deferral-audit` job runs the complete audit on this PR. A
 successful default-path CI is not evidence that the opt-in path is
 faster or ready for production.
+
+## First end-to-end result and guard-cost iteration
+
+Exact PR CI 49634163959 and push 49634142536 passed 722 tests / 134
+syntax checks. The dedicated audit (job 152863120337) found exact
+100-NPC full-result parity, 9,600 ordinary actor calls versus 8,841
+candidate calls (759 avoided; 7.90625%). The 28-day explicit candidate
+replay reconciled all 28 full daily results, with 22,308 calls avoided
+out of 268,800 (8.2991%), zero fallback and 331,917-byte final save.
+
+Despite that lower call count, the paired wall-time ratio was 1.021
+(range 0.978–1.058), CPU ratio 1.067 (0.965–1.135), peak RSS ratio
+1.002 (0.979–1.050) and post-GC heap ratio 1.005. This is not a
+performance win. Keep default execution unchanged and do not extend
+the real deferral route to paid work on the strength of the shadow
+opportunity alone.
+
+This iteration reduces guard overhead without skipping any world,
+actor-output or public validator. Reuse an already owned and validated
+read-only agenda, but inspect the current non-week graph for aliases
+and exotic objects. Check eligibility deadlines before expensive
+catalogue/graph guards. Cache the anchor's field names inside the lease
+and inspect its packed record at world validation instead of allocating
+an extra unpacked actor. All time, key, activity and reference checks
+remain; regression tests cover altered records and new graph aliases.
+The dedicated audit must remeasure this exact head before deciding
+whether the strategy merits further work. If it still has no meaningful
+end-to-end gain, keep the experimental findings and prioritize the
+spatial/perception index or other simpler measured optimizations.

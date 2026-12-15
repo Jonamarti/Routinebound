@@ -178,3 +178,21 @@ test('guarded draft fallback evaluates a later nested accessor only through the 
  assert.equal(reads,1);assert.deepEqual(b.extra,{n:1});assert.notEqual(b.week,a.week);
  assert.equal(metrics.npcGuardedDraftFallbacks,1);
 });
+
+test('sleep lease eligibility reuses only owned validated agendas and rejects newly introduced nonordinary or aliased graphs',()=>{
+ const original=fixture(),scope=createNpcDraftScope(),a=scope(original,advance);
+ assert.equal(scope.canDeferSleep(original),false);
+ assert.equal(scope.canDeferSleep(a),false);
+ scope.validateWeek(a.week,()=>true);
+ assert.equal(scope.canDeferSleep(a),true);
+ assert.equal(createNpcDraftScope().canDeferSleep(a),false);
+ for(const extra of [{day:a.week[2]},a.week,new Map(),new Date(),{root:a}]){
+  a.extra=extra;assert.equal(scope.canDeferSleep(a),false);
+ }
+ const shared={n:1};a.extra={left:shared,right:shared};
+ assert.equal(scope.canDeferSleep(a),false);
+ a.extra={left:{n:1},right:{n:1}};
+ assert.equal(scope.canDeferSleep(a),true);
+ delete a.extra;
+ assert.deepEqual(original,fixture());
+});
