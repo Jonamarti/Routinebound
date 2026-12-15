@@ -92,3 +92,44 @@ test('invalid saved values, time slices and nonfinite effects are rejected',()=>
  assert.throws(()=>advanceMinuteNeeds(state,slice,{energy:NaN}));
  assert.throws(()=>advanceMinuteNeeds(state,slice,{energy:0.001}));
 });
+
+function assertExactNeedSpan(state,id,activity,elapsed,completed=false){
+ const before={...state};
+ const direct=advanceMinuteNeeds(state,{id,from:0,to:elapsed,elapsed,completed},activity);
+ let minute=state;
+ for(let t=0;t<elapsed;t++){
+  minute=advanceMinuteNeeds(minute,{id,from:t,to:t+1,elapsed:1,completed:completed&&t+1===elapsed},activity);
+ }
+ assert.deepEqual(direct,minute,`${id} span ${elapsed}`);
+ assert.deepEqual(state,before);
+}
+test('exact constant needs preserve strict thresholds, coincident crossings and health clamping',()=>{
+ const deficit=15*NEED_SCALE,stressHigh=90*NEED_SCALE,stressRecovery=70*NEED_SCALE;
+ for(const offset of [-1,0,1]){
+  const up=encodeMinuteNeeds({...initialNeeds(),health:0});
+  Object.assign(up,{energy:deficit-800+offset,satiety:deficit-800+offset,
+   hydration:deficit-800+offset,hygiene:deficit-800+offset,stress:stressRecovery+700+offset});
+  assertExactNeedSpan(up,'sleep',{energy:4,satiety:7,hydration:6.5,hygiene:5,stress:-3.5},9);
+  const down={...up,energy:deficit+800+offset,satiety:deficit+800+offset,
+   hydration:deficit+800+offset,hygiene:deficit+800+offset,stress:stressHigh-700+offset,health:100*NEED_SCALE};
+  assertExactNeedSpan(down,'work',{energy:-4,satiety:-1,hydration:-1.5,hygiene:-3,stress:3.5},9,true);
+ }
+ const state=encodeMinuteNeeds({energy:0,satiety:100,hydration:100,hygiene:100,stress:90,health:0});
+ assertExactNeedSpan(state,'sleep',{energy:100,satiety:-100,hydration:-100,hygiene:-100,stress:-100},10080,true);
+});
+test('exact constant needs agree with the minute oracle for seeded varied rates and discrete completion',()=>{
+ let seed=0x9e3779b9;
+ const next=()=>seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+ const keys=['energy','satiety','hydration','hygiene','stress','health'];
+ const max=100*NEED_SCALE;
+ const anchors=[0,1,15*NEED_SCALE-1,15*NEED_SCALE,15*NEED_SCALE+1,
+  70*NEED_SCALE,90*NEED_SCALE,90*NEED_SCALE+1,max-1,max];
+ const ids=['sleep','work','rest','eat','water','hygiene'];
+ for(let i=0;i<240;i++){
+  const state={},activity={};
+  for(const k of keys)state[k]=i%3===0?next()%(max+1):Math.max(0,Math.min(max,anchors[next()%anchors.length]+next()%2001-1000));
+  for(const k of keys.slice(0,-1))activity[k]=((next()%20001)-10000)/100;
+  const id=ids[i%ids.length],elapsed=2+next()%240;
+  assertExactNeedSpan(state,id,activity,elapsed,i%2===0);
+ }
+});

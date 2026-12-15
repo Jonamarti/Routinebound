@@ -54,30 +54,35 @@ function applyNeedMinute(next,continuous,completion,extra,id){
 }
 // Each continuous need is monotone under a constant rate and clamping.
 // Health changes only when one of the six strict threshold predicates
-// flips. Find the first changed integer minute by binary search; within
-// a segment the health delta is constant and clamping can be applied once.
+// flips. Their thresholds are strictly inside the clamping range, so the
+// unclamped integer value has the same predicate as the clamped value.
+// Compute the first crossing directly; allocate/sort only on a real flip.
 // The discrete final minute remains separate, including its health effect.
 function advanceConstantNeeds(next,rate,id,minutes){
  const at=(k,t)=>clamp(next[k]+rate[k]*t);
- const boundaries=new Set([1,minutes+1]);
- const find=(k,predicate)=>{
-  const first=predicate(at(k,1));
-  if(predicate(at(k,minutes))===first)return;
-  let lo=2,hi=minutes;
-  while(lo<hi){
-   const mid=Math.floor((lo+hi)/2);
-   if(predicate(at(k,mid))===first)lo=mid+1;else hi=mid;
-  }
-  boundaries.add(lo);
+ let boundaries=null;
+ const find=(k,limit)=>{
+  const value=next[k],step=rate[k];
+  if(step===0||(value+step<limit)===(value+step*minutes<limit))return;
+  // All values/rates are bounded integers; all products and divisions
+  // here stay well within exact integer arithmetic's safe range.
+  const crossing=step>0?Math.ceil((limit-value)/step):Math.floor((value-limit)/(-step))+1;
+  (boundaries??=[]).push(crossing);
  };
- for(const k of deficitKeys)find(k,v=>v<15*NEED_SCALE);
- find('stress',v=>v>90*NEED_SCALE);
- if(id==='sleep')find('stress',v=>v<70*NEED_SCALE);
- const sorted=[...boundaries].sort((a,b)=>a-b);
- for(let i=0;i<sorted.length-1;i++){
-  const from=sorted[i],span=sorted[i+1]-from;
-  next.health=clamp(next.health+span*healthDelta(k=>at(k,from),id));
+ for(const k of deficitKeys)find(k,15*NEED_SCALE);
+ // Integer x > threshold is the complement of x < threshold + 1.
+ find('stress',90*NEED_SCALE+1);
+ if(id==='sleep')find('stress',70*NEED_SCALE);
+ let from=1;
+ if(boundaries){
+  boundaries.sort((a,b)=>a-b);
+  for(const to of boundaries){
+   if(to===from)continue;
+   next.health=clamp(next.health+(to-from)*healthDelta(k=>at(k,from),id));
+   from=to;
+  }
  }
+ next.health=clamp(next.health+(minutes+1-from)*healthDelta(k=>at(k,from),id));
  for(const k of keys)next[k]=at(k,minutes);
 }
 // The timeline provides one fresh elapsed slice. It is the caller's
