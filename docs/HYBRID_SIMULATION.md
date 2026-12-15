@@ -1,0 +1,125 @@
+# Simulación híbrida urbana — decisión de arquitectura (#38, #28, #34)
+
+## Decisión aprobada
+
+Mantener el motor individual detallado como referencia; adelantar una
+arquitectura híbrida de acontecimientos y niveles de simulación. No invertir
+más en agrupar dos ticks de sueño sin beneficio medido. El experimento #140
+probó 28 días con 100 NPC: 22.308 de 268.800 llamadas evitadas, equivalencia
+de informes y guardados, pero el segundo benchmark (CI 49641473630, job
+152889249955) dio ratio mediano de tiempo 1,044 y CPU 1,102, sin ahorro
+significativo de RSS. No activar ni ampliar el experimento a trabajo.
+
+## Contrato de niveles
+
+| Nivel | Personas | Estrategia |
+|---|---|---|
+| 0 | Alex | Motor completo, reloj autoritativo y consentimiento. |
+| 1 | Familia, amistad cercana, NPC perceptibles, reservados o con dependencia causal importante | Motor completo, fronteras exactas y resolución minuto a minuto cuando proceda. |
+| 2 | Conocidos, compañeros, vecinos con contacto | Individuo persistente, planificación por eventos y componentes simplificados explícitos. |
+| 3 | Desconocidos | Individuo compacto, agenda/actividad, viajes, recursos y acontecimientos importantes; no cada minuto de aprendizaje. |
+| 4 | Población no individualizada | Cohortes exclusivas por barrio, hogar/empleo y otros atributos necesarios; futura reconciliación de agregados. |
+
+LOD no equivale a visibilidad, cámara, importancia narrativa fija, ni
+autorización de lectura de datos privados. Un desconocido presente se
+promueve antes de una interacción sin revelar su identidad. Familia,
+amistades, contacto y reservas pinzan el detalle; dependencias críticas
+pueden pinzarlo temporalmente sin proximidad. La política inicial usa
+los umbrales de relación existentes; afinarlos y añadir histéresis y
+vencimiento de dependencias con pruebas, no con un límite rígido de NPC.
+Los 100 actuales siguen siendo individuos; LOD4 está desactivado.
+Las cifras 1.000, 10.000 y 100.000 son objetivos escalonados, no
+capacidades demostradas.
+
+## Eventos, interrupciones y reloj
+
+Una cola global indexada ordena por (minuto, fase, urgencia, clave).
+La urgencia nunca permite ejecutar un evento de mañana antes del de hoy.
+Para un mismo minuto: reconciliar tramos y efectos devengados/completados,
+atender incidentes, decidir/replanificar, observar/reservar. Conservar
+orden estable de liquidaciones y empates; ningún handler puede reinsertar
+trabajo en una fase ya procesada. Una previsión es reemplazable por clave;
+no acumular tombstones ni copiar todas las futuras citas a la cola. La
+agenda conserva intenciones a largo plazo, la cola solo próximas
+fronteras e incidentes necesarios. Una pila individual guarda candidatos
+a reanudación tras interrupciones; revalidar obligaciones, salud, lugar,
+recursos y consentimiento antes de reanudar, nunca forzar el retorno.
+
+Ejemplo: dormir 00:00–06:00, incidente 02:37. Materializar hasta 02:37;
+evaluar si despierta; cancelar/reemplazar la frontera anterior si procede.
+La agenda queda pendiente de replanificación. Un evento externo puede
+producirse aun si coinciden otros eventos o el NPC está fuera del mapa.
+No simular retrospectivamente un historial inexistente. No actualizar
+toda la población en cada evento; los consumidores consultan registros,
+índices espaciales y dependencias, no barridos globales.
+
+## Estado compacto, promoción y economía
+
+Identidad estable, hogar/unidad, empleo, horario, trayecto físico,
+saldo/patrimonio/deuda, relaciones y contactos del jugador, salud,
+formación y acontecimientos vitales son persistentes o reconstruibles
+desde hechos registrados. Una entidad pertenece a una única representación
+autoritativa. Las agendas y catálogos repetidos pueden compartirse
+inmutables; separar datos de identidad, estado mutable y planificación.
+El anchor temporal no es un reloj autónomo: es el minuto de la última
+materialización, siempre subordinado al reloj global.
+
+Primera prueba compacta: conserva exactamente necesidades de punto fijo,
+lugar, actividad, saldo y fracción de nómina en intervalos estacionarios
+de sueño/descanso/trabajo permitidos por el horizonte existente. Una
+frontera antes de hidratación, medianoche o fin de actividad fuerza
+reconciliación; posible overflow, secundaria, ruta u otro caso no
+soportado vuelve al detallado. Nómina compacta conserva dinero, no
+pretende reproducir los recibos minuto a minuto. No hay todavía
+aprendizaje reducido calibrado, planificador de rutina compacto,
+desplazamiento compacto o promoción canónica. La prueba no cambia el
+guardado ni el motor activo. Solo compara los campos retenidos; el
+motor detallado sigue siendo autoridad durante el laboratorio.
+
+Para una promoción futura, reconciliar primero efectos compartidos,
+posición, eventos y reservas; reconstruir componentes no retenidos
+mediante reglas de evolución reducida versionadas desde los anchors
+y hechos conservados, no inventar interacciones, ni saltos de dinero,
+conocimiento o ubicación. Despromoción solo en frontera segura, sin
+sesiones/compromisos incompatibles. Mantener invariantes de recursos y
+población entre niveles; un cierre empresarial puede afectar a todos
+sus empleados aunque el dueño esté en LOD3. LOD4 requiere un registro
+de pertenencia exclusivo y transferencias que conservan individuos,
+hogares, puestos, dinero y recursos. No agregar de nuevo a una
+persona ya materializada.
+
+## Orden de implementación
+
+1. H1 (este corte): política derivada, calendario cronológico indexado,
+   reemplazo/cancelación y prioridad de interrupciones. Pruebas sobre
+   los 100 NPC reales; no sustituir aún el planificador.
+2. H2 (primer laboratorio en este corte): intervalo individual compacto
+   y despacho real de fronteras/una intervención anterior; conservar
+   campos económicos/fisiológicos exactos. Siguiente: agenda compacta
+   por tramos, viajes con rutas físicas, cuidados y liquidaciones;
+   modelar y medir errores aceptables de aprendizaje reducido.
+3. H3: transiciones LOD1↔2↔3, pin/histéresis, historia persistente,
+   callbacks de observación y eventos que afectan a varios niveles.
+   Pruebas de promoción durante viaje, turno, interrupción y guardado,
+   dependencia de empresa y encuentro, fallo atómico y consentimiento.
+4. H4: índice espacial compartido y planificador integrado; eliminar
+   barridos solo con equivalencia detallada y contratos explícitos de
+   simplificación, preservar orden causal. Medir a 100 y después 250,
+   500 y 1.000 individuos integrados.
+5. H5: estado compacto/agenda compartida y persistencia real, simulación
+   de cohortes, expansión procedural y reconciliación económica. Solo
+   después, pruebas escalonadas de miles/decenas de miles de habitantes
+   o población equivalente. Separar RAM del motor de RAM del renderer.
+6. H6: UI/Worker y rendimiento móvil/escritorio, QA real y presupuestos
+   fijados con las mediciones. No introducir paralelismo no determinista.
+
+## Validación de este laboratorio
+
+Los tests ejercitan orden causal, cancelación, promoción derivada,
+identidad privada, interrupción real del intervalo de sueño, hidratación,
+nómina, medianoche y rechazo de casos incompatibles. Una prueba obtiene
+los anchors de un barrio real de 100 NPC a minuto 15 y despacha las
+fronteras de los residentes desconocidos que siguen durmiendo hasta
+minuto 60; compara cada proyección con el motor detallado. No mide una
+ciudad integrada híbrida ni demuestra una mejora de CPU/RAM. Mantener
+las huellas, replays de 28 días y pruebas anteriores sin cambios.
