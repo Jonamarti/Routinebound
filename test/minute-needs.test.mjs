@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {activities} from '../web/engine.mjs';
-import {initialNeeds} from '../web/domain/needs.mjs';
+import {initialNeeds,needKeys} from '../web/domain/needs.mjs';
 import {createTimeline,startActivity,advanceActivity,cancelActivity} from '../web/domain/timeline.mjs';
-import {NEED_SCALE,encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../web/domain/minute-needs.mjs';
+import {NEED_SCALE,encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds,minuteNeedEffects} from '../web/domain/minute-needs.mjs';
 
 function run(state,id,duration,{step=5,until=duration}={}){
  let timeline=startActivity(createTimeline(),id,duration),needs=state;
@@ -91,4 +91,69 @@ test('invalid saved values, time slices and nonfinite effects are rejected',()=>
  }
  assert.throws(()=>advanceMinuteNeeds(state,slice,{energy:NaN}));
  assert.throws(()=>advanceMinuteNeeds(state,slice,{energy:0.001}));
+});
+
+ // Independent minute recurrence for the integer-threshold candidate.
+ // Rate construction and completion amounts are unchanged by this cut.
+function thresholdOracle(state,slice,activity,secondary=null){
+ const {continuous,completion}=minuteNeedEffects(slice.id,activity);
+ const extra=secondary?minuteNeedEffects('water',secondary.activity).completion:{};
+ const next={...state},bound=x=>Math.max(0,Math.min(600000,x));
+ for(let t=1;t<=slice.elapsed;t++){
+  for(const key of needKeys)if(key!=='health'){
+   next[key]=bound(next[key]+continuous[key]+(slice.completed&&t===slice.elapsed?completion[key]:0)+(extra[key]??0));
+  }
+  const deficits=['energy','satiety','hydration','hygiene'].filter(k=>next[k]<90000).length;
+  next.health=bound(next.health-deficits*40-(next.stress>540000?20:0)+(deficits===0&&next.stress<420000&&slice.id==='sleep'?35:0));
+ }
+ return next;
+}
+const thresholdState=()=>({energy:300000,satiety:300000,hydration:300000,hygiene:300000,stress:300000,health:300000});
+const rateActivity=rates=>({energy:(rates.energy??0)/100,satiety:3+(rates.satiety??0)/100,
+ hydration:2.5+(rates.hydration??0)/100,hygiene:1+(rates.hygiene??0)/100,stress:(rates.stress??0)/100});
+const span=(id,elapsed,completed=false,from=0)=>({id,from,to:from+elapsed,elapsed,completed});
+test('direct integer crossings match every strict threshold in both directions around first and final minutes',()=>{
+ const cutoffs=[['energy',90000],['satiety',90000],['hydration',90000],['hygiene',90000],['stress',420000],['stress',540001]];
+ for(const [key,cutoff] of cutoffs)for(const rate of [-1000,-251,-7,-1,0,1,7,251,1000])
+ for(const elapsed of [2,3,15,60])for(const crossing of [1,2,elapsed,elapsed+1])for(const offset of [-1,0,1]){
+  const state=thresholdState();state[key]=cutoff-rate*crossing+offset;
+  const activity=rateActivity({[key]:rate}),slice=span('sleep',elapsed);
+  assert.deepEqual(advanceMinuteNeeds(state,slice,activity),thresholdOracle(state,slice,activity),
+   JSON.stringify({key,cutoff,rate,elapsed,crossing,offset}));
+ }
+});
+test('simultaneous crossings and health saturation/reversal remain exact under mixed integer rates',()=>{
+ let seed=81231;
+ const rand=max=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%max;};
+ const states=[0,1,89999,90000,90001,419999,420000,420001,539999,540000,540001,599999,600000];
+ const simultaneous={energy:89000,satiety:91000,hydration:89000,hygiene:91000,stress:421000,health:599999};
+ const activity=rateActivity({energy:100,satiety:-100,hydration:100,hygiene:-100,stress:-100});
+ for(const elapsed of [9,10,11,12,10080]){
+  const slice=span('sleep',elapsed,true);
+  assert.deepEqual(advanceMinuteNeeds(simultaneous,slice,activity),thresholdOracle(simultaneous,slice,activity));
+ }
+ for(let i=0;i<120;i++){
+  const state=Object.fromEntries(needKeys.map(k=>[k,i%2?rand(600001):states[rand(states.length)]]));
+  const rates=Object.fromEntries(needKeys.filter(k=>k!=='health').map(k=>[k,rand(16001)-8000]));
+  const activity=rateActivity(rates),elapsed=[0,1,2,15,480,1440,10080][i%7],completed=elapsed>0&&i%3===0;
+  const slice=span(i%2?'sleep':'work',elapsed,completed);
+  const original=structuredClone(state),actual=advanceMinuteNeeds(state,slice,activity);
+  assert.deepEqual(actual,thresholdOracle(state,slice,activity),'case '+i);
+  assert.deepEqual(state,original);
+  const cut=Math.floor(elapsed/2);
+  if(cut>0)assert.deepEqual(advanceMinuteNeeds(advanceMinuteNeeds(state,span(slice.id,cut),activity),
+   span(slice.id,elapsed-cut,completed,cut),activity),actual);
+ }
+});
+test('discrete completion and concurrent water preserve exact final minute effects after threshold optimization',()=>{
+ for(const id of ['eat','hygiene','water','sleep','work'])for(const elapsed of [1,2,15,60,1440]){
+  const state={energy:89999,satiety:90300,hydration:90250,hygiene:90100,stress:540001,health:1};
+  const slice=span(id,elapsed,true,1439),activity=activities[id];
+  const actual=advanceMinuteNeeds(state,slice,activity);
+  assert.deepEqual(actual,thresholdOracle(state,slice,activity));
+  if(elapsed===1){
+   const water={id:'water',activity:activities.water};
+   assert.deepEqual(advanceMinuteNeeds(state,slice,activity,water),thresholdOracle(state,slice,activity,water));
+  }
+ }
 });

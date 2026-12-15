@@ -52,31 +52,34 @@ function applyNeedMinute(next,continuous,completion,extra,id){
  for(const k of keys)next[k]=clamp(next[k]+continuous[k]+(completion[k]??0)+(extra[k]??0));
  next.health=clamp(next.health+healthDelta(k=>next[k],id));
 }
-// Each continuous need is monotone under a constant rate and clamping.
-// Health changes only when one of the six strict threshold predicates
-// flips. Find the first changed integer minute by binary search; within
-// a segment the health delta is constant and clamping can be applied once.
-// The discrete final minute remains separate, including its health effect.
+// Each need and rate is an integer. For an interior cutoff, clamping
+// cannot change the truth of value < cutoff. An increasing value first
+// reaches the cutoff at ceil((cutoff-value)/rate); a decreasing value
+// becomes strictly smaller at floor((value-cutoff)/(-rate))+1.
+// With validated needs, rates and at most one week, all intermediates
+// are small safe integers. No iteration or approximation is needed.
+function thresholdBoundary(boundaries,value,rate,cutoff,minutes){
+ if(rate===0)return;
+ const first=value+rate,last=value+rate*minutes;
+ if((first<cutoff)===(last<cutoff))return;
+ const minute=rate>0?Math.ceil((cutoff-value)/rate):Math.floor((value-cutoff)/(-rate))+1;
+ boundaries.push(minute);
+}
+// Health changes only when a threshold predicate flips. Within a segment
+// the health delta is constant; clamp health separately at every crossing,
+// including any reversal. The discrete completion minute remains separate.
 function advanceConstantNeeds(next,rate,id,minutes){
  const at=(k,t)=>clamp(next[k]+rate[k]*t);
- const boundaries=new Set([1,minutes+1]);
- const find=(k,predicate)=>{
-  const first=predicate(at(k,1));
-  if(predicate(at(k,minutes))===first)return;
-  let lo=2,hi=minutes;
-  while(lo<hi){
-   const mid=Math.floor((lo+hi)/2);
-   if(predicate(at(k,mid))===first)lo=mid+1;else hi=mid;
-  }
-  boundaries.add(lo);
- };
- for(const k of deficitKeys)find(k,v=>v<15*NEED_SCALE);
- find('stress',v=>v>90*NEED_SCALE);
- if(id==='sleep')find('stress',v=>v<70*NEED_SCALE);
- const sorted=[...boundaries].sort((a,b)=>a-b);
- for(let i=0;i<sorted.length-1;i++){
-  const from=sorted[i],span=sorted[i+1]-from;
-  next.health=clamp(next.health+span*healthDelta(k=>at(k,from),id));
+ const boundaries=[1,minutes+1];
+ for(const k of deficitKeys)thresholdBoundary(boundaries,next[k],rate[k],15*NEED_SCALE,minutes);
+ // Integer stress > 90 points is the complement of stress < 540001.
+ thresholdBoundary(boundaries,next.stress,rate.stress,90*NEED_SCALE+1,minutes);
+ if(id==='sleep')thresholdBoundary(boundaries,next.stress,rate.stress,70*NEED_SCALE,minutes);
+ if(boundaries.length>2)boundaries.sort((a,b)=>a-b);
+ for(let i=0;i<boundaries.length-1;i++){
+  const from=boundaries[i],span=boundaries[i+1]-from;
+  // Simultaneous crossings produce a zero-length segment, not a tick.
+  if(span>0)next.health=clamp(next.health+span*healthDelta(k=>at(k,from),id));
  }
  for(const k of keys)next[k]=at(k,minutes);
 }
