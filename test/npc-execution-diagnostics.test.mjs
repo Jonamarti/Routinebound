@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {createMinuteGame,executeMinuteCommand,measureNpcExecution,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {benchmarkWorld,benchmarkAdvance} from '../scripts/benchmark-minute.mjs';
 import {npcActor,replaceNpcActor} from '../web/application/minute-population.mjs';
+import {npcIdentity} from '../web/domain/npc-identities.mjs';
+import {validateDistrictRoster} from '../web/domain/district.mjs';
 import {maxMoneyCents} from '../web/domain/economy.mjs';
 import {createNpcDraftScope} from '../web/application/npc-draft-scope.mjs';
 import {sameWeek,validateScheduledWorkCapacity} from '../web/domain/student-employment.mjs';
@@ -27,6 +29,9 @@ for(const social of [false,true])test('100 NPC actual execution counters preserv
  conserved(m,result);
  assert.equal(m.worldSlices,social?96:1);
  assert.equal(m.detailPlans,m.worldSlices);
+ assert.equal(m.npcRosterChecks,1);
+ assert.equal(m.npcRosterCacheHits,social?95:0);
+ assert.equal(m.npcRosterChecks+m.npcRosterCacheHits,m.worldSlices);
  assert.equal(m.npcWorldSliceValidations,m.worldSlices*100);
  assert.ok(m.npcDispatches>=m.worldSlices*100);
  assert.ok(m.npcExactMinutes>0&&m.npcMinuteSteps>0&&m.npcAgendaPlans>0);
@@ -160,4 +165,67 @@ test('unowned employed agenda forces full capacity validation at every measured 
  assert.equal(invalid.result.ok,false);assert.equal(invalid.result.code,'INVALID_STUDENT_SHIFT');
  assert.equal(invalid.result.state,output);
  assert.throws(()=>loadMinuteGame(JSON.stringify(output)),{code:'INVALID_STUDENT_SHIFT'});
+});
+
+test('static roster reuse requires exact ordered identities and mutable legacy values',()=>{
+ const scope=createNpcDraftScope(),p={...npcIdentity('p')},m={...npcIdentity('m')},f={...npcIdentity('f')};
+ const roster=[p,m,f,npcIdentity('n1')],metrics={npcRosterChecks:0,npcRosterCacheHits:0};
+ assert.doesNotThrow(()=>validateDistrictRoster(roster));
+ scope.validateRoster(roster,metrics);scope.validateRoster([...roster],metrics);
+ assert.deepEqual(metrics,{npcRosterChecks:1,npcRosterCacheHits:1});
+ // A fresh object or changed order cannot hit even when valid.
+ scope.validateRoster([p,f,m,roster[3]],metrics);
+ scope.validateRoster(roster,metrics);
+ assert.equal(metrics.npcRosterChecks,3);
+ m.home='unknown';
+ assert.throws(()=>scope.validateRoster(roster,metrics),{code:'UNKNOWN_DISTRICT_RESIDENCE'});
+ m.home=npcIdentity('m').home;
+ scope.validateRoster(roster,metrics);
+ // Missing and explicitly present undefined are different for hasOwn.
+ m.socialPlace=undefined;
+ assert.throws(()=>scope.validateRoster(roster,metrics),{code:'UNKNOWN_DISTRICT_SOCIAL_PLACE'});
+ delete m.socialPlace;
+ scope.validateRoster(roster,metrics);
+ m.id=p.id;
+ assert.throws(()=>scope.validateRoster(roster,metrics),{code:'DUPLICATE_DISTRICT_IDENTITY'});
+ m.id='m';scope.validateRoster(roster,metrics);
+ assert.deepEqual(metrics,{npcRosterChecks:9,npcRosterCacheHits:1});
+ const fresh=createNpcDraftScope();
+ fresh.validateRoster(roster,metrics);
+ assert.equal(metrics.npcRosterChecks,10);
+});
+test('inherited or accessor roster fields always take the original validation path',()=>{
+ const scope=createNpcDraftScope(),p=npcIdentity('p'),f=npcIdentity('f');
+ let home='b01-1';
+ const m=Object.freeze({...npcIdentity('m'),get home(){return home;}});
+ const metrics={npcRosterChecks:0,npcRosterCacheHits:0};
+ scope.validateRoster([p,m,f],metrics);scope.validateRoster([p,m,f],metrics);
+ home='unknown';
+ assert.throws(()=>scope.validateRoster([p,m,f],metrics),{code:'UNKNOWN_DISTRICT_RESIDENCE'});
+ const inherited=Object.create({home:'b01-1'});
+ Object.assign(inherited,{id:'m',job:'Electricista'});
+ scope.validateRoster([p,inherited,f],metrics);scope.validateRoster([p,inherited,f],metrics);
+ assert.deepEqual(metrics,{npcRosterChecks:5,npcRosterCacheHits:0});
+});
+test('public commands and loading still validate legacy identities and saved site assignments',()=>{
+ const initial=benchmarkWorld({npcs:10,social:true});
+ const measured=measureNpcExecution(initial,command(30));
+ assert.ok(measured.result.ok,measured.result.code);
+ assert.ok(measured.metrics.npcRosterCacheHits>0);
+ const current=measured.result.state,legacy=npcIdentity('m'),home=legacy.home;
+ try{
+  legacy.home='unknown';
+  const rejected=measureNpcExecution(current,command(30));
+  assert.equal(rejected.result.ok,false);
+  assert.equal(rejected.result.code,'UNKNOWN_DISTRICT_RESIDENCE');
+  assert.equal(rejected.result.state,current);
+  assert.equal(rejected.metrics.npcRosterCacheHits,0);
+  assert.throws(()=>loadMinuteGame(JSON.stringify(current)),{code:'UNKNOWN_DISTRICT_RESIDENCE'});
+ }finally{legacy.home=home;}
+ const invalid=structuredClone(current);
+ invalid.population.actors.m.workplace='work2';
+ const rejected=measureNpcExecution(invalid,command(30));
+ assert.equal(rejected.result.ok,false);assert.equal(rejected.result.code,'INVALID_NPC_SITES');
+ assert.equal(rejected.result.state,invalid);assert.equal(rejected.metrics.npcRosterCacheHits,0);
+ assert.deepEqual(loadMinuteGame(JSON.stringify(current)),current);
 });

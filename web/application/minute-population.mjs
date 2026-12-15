@@ -161,13 +161,15 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
   Object.keys(population.actors).length===expectedIds.length&&expectedIds.every(id=>Object.hasOwn(population.actors,id))&&
   populationIds.every(id=>Object.hasOwn(population.actors,id)),'INVALID_POPULATION');
  const ids=expectedIds;
- validateDistrictRoster([npcIdentity('p'),...ids.map(npcIdentity)]);
- for(const id of ids){
-  const record=population.actors[id];
-  check(npcIdentity(id)&&record&&Object.hasOwn(record,'activity')&&
+ const identities=ids.map(npcIdentity),roster=[npcIdentity('p'),...identities];
+ if(scope)scope.validateRoster(roster,metrics);
+ else{if(metrics)metrics.npcRosterChecks++;validateDistrictRoster(roster);}
+ for(const [index,id] of ids.entries()){
+  const identity=identities[index],record=population.actors[id];
+  check(identity&&record&&Object.hasOwn(record,'activity')&&
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
   const actor=unpackNpc(record,minute);
-  const identity=npcIdentity(id),shift=employed?studentShift(identity):null;
+  const shift=employed?studentShift(identity):null;
   const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};
   check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace&&actor.socialPlace===sites.socialPlace&&actor.trainingPlace===sites.trainingPlace,'INVALID_NPC_SITES');
   validateActor(actor);
