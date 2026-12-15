@@ -123,3 +123,189 @@ fronteras de los residentes desconocidos que siguen durmiendo hasta
 minuto 60; compara cada proyección con el motor detallado. No mide una
 ciudad integrada híbrida ni demuestra una mejora de CPU/RAM. Mantener
 las huellas, replays de 28 días y pruebas anteriores sin cambios.
+
+## H2b — agendas compartidas y rutinas compactas autónomas (laboratorio)
+
+Los resultados exactos de H1/H2 (#141, CI 49657201583 y 49657145886)
+fueron 724 pruebas, 134 comprobaciones de sintaxis, 2 LOD1, 0 LOD2,
+98 LOD3 al inicio y 98 despachos compactos frente a 294 visitas de
+15 minutos durante el intervalo aislado de 45 minutos. La rama se
+fusionó sin cambiar el comportamiento del motor activo.
+
+El siguiente laboratorio introduce un pool de agendas inmutables,
+deduplicadas por contenido y codificadas en tramos semanales. Cada
+residente guarda una clave; el pool conserva una única vista densa
+congelada por plantilla para reutilizar el planificador existente.
+No confundir el tamaño serializado de los tramos con RAM real: la
+vista densa compartida y los índices también consumen memoria.
+
+El calendario ejecuta agendas completas de peatones independientes:
+sueño, descanso, trabajo, estudio, entrenamiento, ocio, alimentación,
+aseo, bebida y desplazamientos a pie. Reutiliza el planificador
+canónico para decisiones y rutas; no sustituye viajes por teletransporte.
+Cada evento materializa solo al propietario, hasta fin de actividad,
+medianoche, hidratación o fin del intervalo. La bebida automática
+compatible consume un minuto secundario, no añade tiempo; salario
+por tramo conserva céntimos y resto, comidas se cobran al finalizar,
+y la vivienda se liquida una vez a medianoche. El informe compacta
+movimientos de dinero por causa en vez de guardar recibos por minuto.
+No se calcula aprendizaje detallado ni se inventan contactos.
+
+Los registros compactos son proyecciones explícitas, no nuevos
+guardados canónicos ni una simulación integrada. El laboratorio
+rechaza secundarias activas, incidentes, vehículos, alimentos
+domésticos y operaciones que fallan (por ejemplo overflow).
+No puede saltarse una interrupción o encuentro compartido en una
+futura integración: esa responsabilidad corresponde a H3/H4. Si una
+operación no es compatible, el futuro adaptador deberá materializar
+y usar el motor detallado con rollback; aquí se rechaza la prueba
+sin publicar resultados parciales.
+
+Seis pruebas adicionales: deduplicación y calendario semanal, posición
+en ruta, trabajo/hidratación/medianoche, comida/aseo y continuidad tras
+partir un intervalo, rechazo atómico y un día de 100 individuos reales.
+Para cada residente, comparar con un comando detallado independiente
+las necesidades, actividad, ubicación/posición, slot servido, dinero,
+resto de nómina y totales de tiempo/recursos; no equiparar aprendizaje,
+recibos individuales o encuentros sociales. Gate mínimo 730. El
+registro HYBRID_COMPACT_ROUTINE mide plantillas y despachos de frontera,
+no una aceleración de una ciudad híbrida integrada.
+
+## H2c — comparación controlada de CPU, RAM y persistencia de laboratorio
+
+```sh
+node scripts/compare-compact-routine.mjs --npcs=100 --minutes=1440 --pairs=5 --repeats=3 --days=28
+```
+
+El job separado de esta PR compara los motores independientes con
+las mismas identidades y agendas reales, cinco parejas de procesos
+nuevos alternando orden, calentamiento equivalente y tres repeticiones.
+Mide tiempo de avance y CPU sin cronometrar el hashing ni la verificación.
+La huella común comprende necesidades, posición y ruta, actividad,
+agenda y slot servido, dinero/resto y totales de tiempo/recursos; no
+habilidades, recibos individuales, relaciones ni historia omitida.
+La igualdad de esa proyección es obligatoria. Los tamaños de estados
+reales se informan por separado (registro detallado completo vs
+residentes y plantillas compactas), no como equivalencia de guardados.
+
+Métricas de memoria: RSS pico de todo el proceso, RSS y heap después de
+GC con un estado de salida vivo, liberados los resultados/informes y
+entradas originales; la representación compacta incluye el pool y
+sus vistas densas e índices. Las cifras contienen módulos, JIT, creación
+del fixture y validaciones, no son RAM exclusiva de NPC ni RAM del
+navegador. No exigir un umbral de rendimiento como prueba funcional.
+
+El replay ejecuta 28 días independientes y reconcilia cada día y cada
+residente con el motor detallado. Recarga los actores detallados con
+el loader existente y reconstruye desde cero las plantillas y registros
+compactos del checkpoint de laboratorio, validado por avance cero.
+No es una migración ni un formato de partida de producción. Rechaza
+plantillas malformadas, claves duplicadas y registros inválidos; exige
+huella de traza y conservación de minutos, ingresos, gastos, rutas y
+cuidados. Tres pruebas adicionales, gate 733. Si la comparación es
+favorable, solo demuestra el potencial del núcleo reducido: la
+integración H3/H4, aprendizaje reducido y efectos sociales pueden
+modificar el coste real. Mantener intacto el motor activo.
+
+## Resultados H2c y H2d — reducir también el coste de las agendas
+
+La auditoría del head 9fa331e1c455b278e2e4283818d8983ff4d58137
+(PR 49661069768, job 152959496519) completó cinco parejas de procesos
+y 28 días de replay exacto de campos retenidos en 100 individuos.
+Medianas por día: 274,217 ms detallado / 38,825 ms compacto;
+ratio emparejado 0,138 (0,132–0,159); CPU ratio 0,226 (0,210–0,264);
+RSS pico ratio 0,706; heap post-GC ratio 0,619. Son mejoras del
+núcleo independiente, no de la ciudad integrada. En 28 días:
+4.032.000 actor-minutos, 724.800 remunerados, 11.400.960 m caminados,
+89.220 fronteras y 735.620 recibos detallados frente a 7.600 entradas
+de ledger agrupado; 28 checkpoints iguales en la proyección común.
+
+Un resultado adverso: al día 1 el checkpoint compacto v1 ocupaba
+250.048 B frente a 200.342 B detallados; 45 agendas con 3.923 objetos
+de tramo repetían etiquetas y nombres. H2d sustituye ese formato por
+una cadena de 168 símbolos por semana y un diccionario ordenado
+versionado, compartidos por contenido. Conserva una única vista densa
+inmutable por plantilla y genera los tramos legibles solo cuando se
+solicitan. El lector del laboratorio admite v1, escribe v2, valida
+diccionario/longitud/códigos/claves y conserva todos los slots.
+Medir de nuevo CPU, memoria y bytes en la revisión actual; la mejora
+de almacenamiento no se declara verificada hasta el nuevo gate.
+
+## H3a — transiciones reversibles y continuidad exacta (primer corte)
+
+El registro experimental mantiene una sola representación por ID:
+detallada o compacta (LOD2/3 aún comparten kernel). La despromoción
+extrae campos compactos y retiene una cápsula de continuidad con
+perfil, aprendizaje, log y eventos previos; no borra conocimientos
+ni inventa contactos. Rechaza perfiles/metadata/actividades no
+soportados y no acepta al jugador. La promoción reconstruye y
+valida el actor; un pin causal obliga a promover antes de leerlo o
+interactuar y bloquea democión hasta liberar el pin.
+
+La primera versión solo avanza sin pérdida si el perfil básico
+congela aprendizaje o, en perfil de aprendizaje, no hay actividad
+de habilidad. En este último caso acumula tiempo inactivo y aplica
+la recurrencia de desentrenamiento existente al promover, sin
+inventar práctica. Si el tramo contiene estudio, entrenamiento u
+ocio con habilidad, se rechaza atómicamente todo el lote; el
+adaptador futuro debe promover y ejecutar detallado, no perder
+tiempo. No es aún el modelo reducido de práctica. Cada grupo
+respeta su configuración de hidratación. No hay reloj global
+mixto, persistencia de cápsulas, historial social nuevo ni
+reservas compartidas; las transiciones viven en un laboratorio
+privado. El benchmark H2c no incluye el coste de estas cápsulas.
+
+Cinco pruebas de transición: propiedad exclusiva/pins, interrupción
+de sueño con aprendizaje no nulo, promoción durante viaje, perfil
+básico con políticas distintas, rechazo atómico de práctica o
+secundarias/metadata no modeladas. Una prueba más comprueba
+compatibilidad y ahorro de codificación de agendas. Gate 739.
+Siguiente: definir y calibrar aprendizaje reducido por exposición
+real, política de ascenso/descenso e histéresis; integración causal
+de reservas y posición, no activar automáticamente LOD reducido.
+
+## H3b — aprendizaje reducido medido, no inventado
+
+El audit de H2d (PR 49662663244, job 152965211615) mantuvo los 28
+checkpoints y la huella de H2c. En ese runner: 334,439 ms frente a
+52,547 ms, ratio de tiempo emparejado 0,154 (0,143–0,158), CPU 0,238,
+RSS pico 0,674, heap post-GC 0,582. Checkpoint v2 de 44.595 B frente
+a 200.342 B detallados; el anterior v1 era 250.048 B. Estos resultados
+excluyen cápsulas de continuidad y aprendizaje reducido.
+
+H3b mantiene el modo de continuidad exacta como predeterminado del
+laboratorio de transición. El modo explícito `learningMode:'reduced'`
+integra la exposición de cada habilidad desde los tramos efectivamente
+ejecutados, con la fisiología de antes de cada minuto como fuente de
+calidad. Desentrenamiento: suma geométrica de las tasas de decaimiento
+existentes, con suelo de memoria y saturación del contador idle.
+La equivalencia matemática no significa igualdad bit a bit.
+Práctica al 100%: bloques de hasta diez minutos alineados al reloj,
+cuadratura trapezoidal de calidad y multiplicador de memoria constante
+durante el bloque; ambos son aproximaciones. Práctica parcial: usa la
+recurrencia exacta de aprendizaje y atención de esos minutos, sin
+crear minutos de habilidad inexistentes. Perfil básico: congelado.
+Sin actividad de habilidad no se genera aprendizaje nuevo.
+
+El registro almacena las habilidades, memoria e idle resultantes antes
+de publicar el lote. Al promover no se repite práctica ni se reconstruye
+historia ficticia; conserva identidad, economía, posición, necesidades,
+agenda, perfil e historia anterior. Sigue sin sesiones sociales nuevas.
+Los tests del modo exacto y el benchmark sin aprendizaje permanecen.
+
+Calibración local: 90 tramos variados, presupuesto provisional 0,08
+puntos por habilidad/memoria; también práctica parcial exacta, idle
+hasta saturación, bloques partidos y promoción. El job dedicado ejecuta
+dos replays de 100 individuos durante 28 días, uno con habilidades
+iniciales no nulas y otro desde cero. Cada día promueve y compara con
+la referencia detallada, vuelve a despromover SU propio estado, sin
+resetear errores desde la referencia. Exige igualdad del resto de
+campos, contadores idle y totales de recursos, y mide error máximo,
+medio y por habilidad. Presupuesto provisional observado: 0,5 puntos
+sobre 100 para habilidad y memoria. No garantiza error acumulado para
+cualquier vida, ni equivale a aprobación de diseño por el usuario.
+Si se excede, revisar bloques/modelo o conservar el fallback exacto.
+Los tiempos de calibración son informativos, no benchmark emparejado.
+Cinco pruebas adicionales, gate 744. No activar en el motor actual.
+Siguiente: revisión de calibración, benchmark emparejado incluyendo
+cápsulas/aprendizaje y política dinámica de pin/histéresis.
