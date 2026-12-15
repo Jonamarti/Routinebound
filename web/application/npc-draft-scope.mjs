@@ -38,7 +38,8 @@ function detachableWeek(actor){
 // command commits or fails. Do not retain or expose any intermediate actor.
 // The engine never mutates a week under the allowlisted NPC commands.
 export function createNpcDraftScope(){
- const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet();
+ const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet(),studentWeeks=new WeakMap();
+ let capacitySnapshot=null;
  const scope=(actor,command,metrics=null)=>{
   if(!readOnlyWeekCommands.has(command?.type)){
    if(metrics)metrics.npcFullDraftClones++;
@@ -67,6 +68,34 @@ export function createNpcDraftScope(){
   const valid=validate(week);
   if(valid&&ownedWeeks.has(week))validatedWeeks.add(week);
   return valid;
+ };
+ // The expected reference must be the same frozen canonical template;
+ // mutable legacy identity templates deliberately miss this cache.
+ scope.validateStudentWeek=(week,expected,validate,metrics=null)=>{
+  const eligible=ownedWeeks.has(week)&&Object.isFrozen(expected);
+  if(eligible&&studentWeeks.get(week)===expected){
+   if(metrics)metrics.npcStudentWeekCacheHits++;
+   return true;
+  }
+  if(metrics)metrics.npcStudentWeekChecks++;
+  const valid=validate(week,expected);
+  if(valid&&eligible)studentWeeks.set(week,expected);
+  return valid;
+ };
+ // Capacity depends only on ordered membership, workplace, and week.
+ // Limits are immutable in the current district catalogue. Any unowned
+ // week prevents reuse of the entire result, not just its contribution.
+ scope.validateWorkCapacity=(actors,validate,metrics=null)=>{
+  const entries=Object.entries(actors);
+  const eligible=entries.every(([,actor])=>ownedWeeks.has(actor.week));
+  if(eligible&&capacitySnapshot&&entries.length===capacitySnapshot.length&&
+   entries.every(([id,actor],i)=>{const prev=capacitySnapshot[i];return id===prev.id&&actor.week===prev.week&&actor.workplace===prev.workplace;})){
+   if(metrics)metrics.npcWorkCapacityCacheHits++;
+   return;
+  }
+  if(metrics)metrics.npcWorkCapacityChecks++;
+  validate(actors);
+  capacitySnapshot=eligible?entries.map(([id,actor])=>({id,week:actor.week,workplace:actor.workplace})):null;
  };
  return scope;
 }

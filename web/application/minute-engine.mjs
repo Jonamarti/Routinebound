@@ -128,7 +128,7 @@ function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
   validatePopulation(s.population,s.timeline.minute,metrics||npcDraft?actor=>{
    if(metrics)metrics.npcWorldSliceValidations++;
    return validateMinuteActor(actor,npcDraft,metrics);
-  }:validateMinuteActor);
+  }:validateMinuteActor,npcDraft,metrics);
   if(neighborhoodEnabled(s.population))check(s.relationships,'RELATIONSHIPS_REQUIRED');
  }
  validateEncounters(s);validateNpcSocial(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
@@ -639,7 +639,7 @@ function mergeAdvance(total,r){
 // Opt-in transaction-local counters for NPC advancement, never saved state.
 export function measureNpcExecution(state,command){
  const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,
-  npcOutputValidations:0,npcWorldSliceValidations:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
+  npcOutputValidations:0,npcWorldSliceValidations:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0,npcStudentWeekChecks:0,npcStudentWeekCacheHits:0,npcWorkCapacityChecks:0,npcWorkCapacityCacheHits:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
   npcMinuteAttempts:0,npcMinuteSteps:0,npcAgendaPlans:0,exactSpansByKind:{idle:0,walk:0,hygiene:0,paid:0}};
  const result=executeMinuteCommandInternal(state,command,metrics);
  return {result,metrics};
