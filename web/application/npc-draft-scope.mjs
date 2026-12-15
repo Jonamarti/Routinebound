@@ -1,6 +1,7 @@
 // #38 L5b: reuse only a detached read-only agenda within one private
 // multi-slice NPC transaction. No persistent cache and no cross-call sharing.
-// Other mutable data always gets the original structured clone.
+// M2c4: try a bounded ordinary-tree copy of the remaining private graph.
+// Nonordinary data retains the original full native clone path.
 import {validateDistrictRoster} from '../domain/district.mjs';
 // Exactly the identity fields read by validateDistrictRoster. Distinguish an
 // absent optional field from an own field containing undefined: some checks
@@ -55,6 +56,43 @@ function detachableWeek(actor){
  }
  return true;
 }
+// The first native clone removes external getters/proxies and normalizes
+// descriptors. Later internal actor transitions create ordinary data. Still
+// guard every candidate, rather than treating a previously eligible week
+// as proof that the rest of the graph has never changed.
+const unsupportedTree=Symbol('unsupported NPC draft tree');
+function clonePrivateTree(value,seen,budget,depth=0){
+ if(value===null)return value;
+ const type=typeof value;
+ if(type==='undefined'||type==='string'||type==='number'||type==='boolean'||type==='bigint')return value;
+ if(type!=='object'||depth>16||seen.has(value)||++budget.nodes>256)throw unsupportedTree;
+ const array=Array.isArray(value);
+ if(Object.getPrototypeOf(value)!==(array?Array.prototype:Object.prototype))throw unsupportedTree;
+ if(array&&value.length>4096)throw unsupportedTree;
+ seen.add(value);
+ const out=array?new Array(value.length):{};
+ for(const key of Reflect.ownKeys(value)){
+  if(array&&key==='length')continue;
+  if(typeof key!=='string'||key==='__proto__'||Object.hasOwn(Object.prototype,key)||
+   (array&&Object.hasOwn(Array.prototype,key))||++budget.keys>4096)throw unsupportedTree;
+  const descriptor=Object.getOwnPropertyDescriptor(value,key);
+  if(!descriptor?.enumerable||!Object.hasOwn(descriptor,'value'))throw unsupportedTree;
+  out[key]=clonePrivateTree(descriptor.value,seen,budget,depth+1);
+ }
+ return out;
+}
+function tryPrivateDraft(actor){
+ // Reject references into the detached agenda (or to the original root).
+ // If an internal transition introduces an alias, fall back on the entire
+ // actor, not a masked native clone that could split that alias.
+ const seen=new Set([actor,actor.week,...actor.week]);
+ try{
+  return clonePrivateTree({...actor,week:null},seen,{nodes:0,keys:0});
+ }catch(error){
+  if(error!==unsupportedTree)throw error;
+  return null;
+ }
+}
 // Internal helper; the caller must keep the scope private until the public
 // command commits or fails. Do not retain or expose any intermediate actor.
 // The engine never mutates a week under the allowlisted NPC commands.
@@ -69,9 +107,14 @@ export function createNpcDraftScope(){
   if(ownedWeeks.has(actor.week)){
    // Replace rather than remove/reinsert the property so the canonical
    // serialized key order and exact full-result digests stay unchanged.
-   if(metrics)metrics.npcDetachedWeekDraftClones++;
-   const draft=structuredClone({...actor,week:null});
-   draft.week=actor.week;return draft;
+   const draft=tryPrivateDraft(actor);
+   if(draft!==null){
+    if(metrics){metrics.npcDetachedWeekDraftClones++;metrics.npcGuardedDraftClones++;}
+    draft.week=actor.week;return draft;
+   }
+   if(metrics)metrics.npcGuardedDraftFallbacks++;
+   // Preserve native aliases and unusual values, including an alias into
+   // the week, by cloning the complete actor in the existing path below.
   }
   if(metrics)metrics.npcFullDraftClones++;
   const draft=structuredClone(actor);
