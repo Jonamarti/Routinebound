@@ -6,11 +6,11 @@ import {currentWalkingPosition,walkingGraph} from '../domain/walking.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 export const npcPerceptionMeters=80;
-function pedestrian(actor){
+export function pedestrian(actor){
  const active=actor.timeline.activity;
  return active?.id!=='travel'||active.route?.mode==='walk';
 }
-function streetDistance(a,b){
+export function streetDistance(a,b){
  if(a.node!==undefined&&b.node!==undefined)return a.node===b.node?0:Infinity;
  if(a.edge&&b.edge)return a.edge===b.edge?Math.abs(a.offset-b.offset):Infinity;
  const node=a.node??b.node,point=a.edge?a:b;

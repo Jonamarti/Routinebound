@@ -63,20 +63,27 @@ export function proposeNpcEncounters(state,catalog,durations){
 }
 // Backwards-compatible query for existing focused two-actor tests/callers.
 export const proposeNpcEncounter=(...args)=>proposeNpcEncounters(...args)[0]??null;
+// Both actor drafts are prepared before a shared reservation is published.
+export function prepareNpcEncounterActor(actor,session,executeActor){
+ if(actor.timeline.activity){
+  const cancelled=executeActor(actor,{type:'activity.cancel'});
+  check(cancelled.ok,cancelled.code);actor=cancelled.state;
+ }
+ const started=executeActor(actor,{type:'activity.start',id:'conversation',duration:session.end-session.start});
+ check(started.ok,started.code);return started.state;
+}
+export function openNpcEncounter(policy,session){
+ const key=npcPairKey(...session.participants);
+ return {...policy,active:policy.version===1?{...session}:{...policy.active,[key]:{...session}}};
+}
 export function reserveNpcEncounter(state,session,executeActor){
  let population=state.population;
  for(const id of session.participants){
-  let actor=npcActor(state,id);
-  if(actor.timeline.activity){
-   const cancelled=executeActor(actor,{type:'activity.cancel'});
-   check(cancelled.ok,cancelled.code);actor=cancelled.state;
-  }
-  const started=executeActor(actor,{type:'activity.start',id:'conversation',duration:session.end-session.start});
-  check(started.ok,started.code);population=replaceNpcActor(population,id,started.state);
+  const actor=prepareNpcEncounterActor(npcActor(state,id),session,executeActor);
+  population=replaceNpcActor(population,id,actor);
  }
  const p=neighborhoodEnabled(population)?upgradeNpcSocial(state.npcSocial):state.npcSocial;
- const key=npcPairKey(...session.participants);
- return {...state,population,npcSocial:{...p,active:p.version===1?{...session}:{...p.active,[key]:{...session}}}};
+ return {...state,population,npcSocial:openNpcEncounter(p,session)};
 }
 export function completeNpcEncounter(policy,session){
  const a=session??npcSocialSessions(policy)[0],key=npcPairKey(...a.participants);

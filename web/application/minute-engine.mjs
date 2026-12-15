@@ -21,10 +21,12 @@ import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomati
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
 import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,expandCityPopulation,expandUrbanPopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
-import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters} from './minute-encounters.mjs';
+import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters,autonomousLeisureWindow} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
-import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
+import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEncounter,completeNpcEncounter,prepareNpcEncounterActor,npcSocialRules} from './npc-social.mjs';
+import {npcIdentity} from '../domain/npc-identities.mjs';
+import {isResidentialPlace} from '../domain/district.mjs';
 import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
 import {npcDetailPlan} from './npc-detail.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
@@ -452,6 +454,51 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   check(Object.values(secondaryMinutes).reduce((a,b)=>a+b,0)<=elapsed&&practice+secondaryPractice<=elapsed,'ATTENTION_CONSERVATION');
   return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{}),...(automaticWaterMinutes?{automaticWaterMinutes}:{})};
  }catch(e){return failure(state,e);}
+}
+
+// Internal H4b laboratory only. Public commands still cannot start a
+// conversation without the world encounter API. These helpers require
+// both actual participant drafts; caller owns cooldowns and the shared
+// reservation, and must publish both actors and history atomically.
+function validateLabPair(session,pair){
+ const ids=session?.participants,duration=session?.end-session?.start;
+ check(Array.isArray(ids)&&ids.length===2&&ids[0]!==ids[1]&&ids.every(id=>id!=='p'&&npcIdentity(id))&&
+  [npcSocialRules.minimumDuration,npcSocialRules.preferredDuration].includes(duration)&&
+  Number.isSafeInteger(session.start)&&session.start>=0&&session.start%npcSocialRules.interval===0&&
+  session.end<=MAX_MINUTE&&session.place!==null&&districtPlace(session.place)&&Array.isArray(pair)&&pair.length===2,
+  'INVALID_HYBRID_SOCIAL_PAIR');
+ if(isResidentialPlace(session.place)){
+  const homes=ids.map(id=>npcIdentity(id).home);
+  check(homes[0]===homes[1]&&residenceForUnit(homes[0])?.place===session.place,'INVALID_HYBRID_SOCIAL_LOCATION');
+ }
+ for(const a of pair){
+  validateMinuteActor(a);
+  check(!a.population&&!a.encounters&&!a.npcSocial&&a.place===session.place,'INVALID_HYBRID_SOCIAL_LOCATION');
+ }
+ return duration;
+}
+export function prepareHybridNpcPair(session,pair){
+ const duration=validateLabPair(session,pair);
+ for(const a of pair)check(a.timeline.minute===session.start&&
+  autonomousLeisureWindow(a,activities,minuteDurations)>=duration,'HYBRID_SOCIAL_CONSENT_REQUIRED');
+ return pair.map(a=>prepareNpcEncounterActor(a,session,executeMinuteActor));
+}
+export function advanceHybridNpcPair(session,pair,until){
+ validateLabPair(session,pair);
+ const from=pair[0].timeline.minute;
+ check(from===session.start&&until>=session.end&&until-from<=npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
+ for(const a of pair){
+  const talk=a.timeline.activity;
+  check(a.timeline.minute===from&&talk?.id==='conversation'&&talk.start===session.start&&talk.end===session.end&&
+   !talk.secondary,'INVALID_HYBRID_SOCIAL_RESERVATION');
+ }
+ return pair.map(a=>{
+  const r=executeMinuteActor(a,{type:'routine.advance',minutes:until-from});
+  check(r.ok,'HYBRID_SOCIAL_ADVANCE_FAILED:'+r.code);
+  check(r.elapsed===until-from&&r.state.timeline.minute===until&&
+   r.activityMinutes.conversation===session.end-session.start,'HYBRID_SOCIAL_TIME_CONSERVATION');
+  return r;
+ });
 }
 
 function emptyResult(state){
