@@ -496,3 +496,59 @@ nivel controladas; no afirmar rendimiento urbano. Siguiente:
 validar CI, medir coste de este conjunto, conectar percepción
 y reservas del jugador, y reducir materializaciones de las
 fronteras sociales sin perder consentimiento ni historial.
+
+## H4c — coste real del núcleo social y política de detalle observada
+
+H4b #144 superó CI exacto 49667707216 y 49667694116: 762 pruebas,
+152 comprobaciones de sintaxis y paridad semántica de todos los
+benchmarks/soaks/observaciones anteriores. Día social de 100 individuos:
+96 fronteras, 24 conversaciones iniciadas y completadas, 47
+promociones por reserva, 446 cambios de geometría, 3.883 consultas
+de consentimiento y 24 comprobaciones del matcher. 140.415 de
+144.000 actor-minutos compactos, 52 aristas de relación; error
+máximo de habilidad/memoria 0,001577242/100. Fusionado en
+ef04e619dc7e3eefeda2e61643964a068a476eee sin activar el motor.
+
+Se añade un adaptador de observación a la política H1/H3c para
+consumir contactos del índice reconciliado, sin volver a explorar
+todas las posiciones. Valida pertenencia y unicidad de IDs.
+Reservas, vínculos, conocimiento previo y dependencias conservan
+la clasificación existente; la lista de contactos no descubre
+nombres ni da acceso a información privada. La ruta canónica
+por defecto sigue usando su perceptor original. El laboratorio
+usa metadatos de roster/relaciones, no una copia de todos los
+actores. Todavía recorre IDs para clasificar el detalle.
+
+Ejecutar: node scripts/compare-indexed-social.mjs --npcs=100 --pairs=5 --repeats=3 --days=7
+
+Dos modos de la misma cohorte indexada: todos detallados frente
+a mixto. Ambos reciben la misma trayectoria real del jugador
+precalculada por el motor individual, consultan el índice,
+evalúan la política dinámica (60/180 minutos de gracia), aplican
+el plan y ejecutan las mismas fronteras sociales. El control
+mantiene deliberadamente todos los NPC detallados. Se incluyen
+en el cronómetro índice, política, transiciones, consentimientos,
+reservas, contactos, avance y relaciones; excluye generación
+de trayectoria y fixture, hashing y comprobaciones. Se mide
+la misma carga social de NPC, no se compara un mundo con Alex
+contra otro sin Alex. Cinco parejas alternadas de procesos
+nuevos y tres repeticiones. Huella exacta de informes comunes,
+planes solicitados, contactos, sesiones, relaciones y campos
+no aproximados; aprendizaje y memoria se comparan por separado
+con presupuesto provisional 0,5/100. RAM de proceso con
+registro, índice, política y cápsulas vivos. JSON diagnóstico
+incluye representaciones, agendas y estado social, no el índice
+derivado ni un guardado de producción.
+
+Replay de siete días contra el mundo canónico, cada 15 minutos:
+comprueba también la trayectoria real de Alex, igualdad de
+planes derivados, percepción, consentimientos ejecutados,
+historial/relaciones, ubicación, economía, fisiología, idle y
+totales de recursos. El mixto conserva su propio aprendizaje
+sin resembrar; solo el oráculo canónico recarga partidas cada
+día. No hay persistencia del mundo mixto ni encuentros con
+Alex. Tres tests adicionales, gate 765; auditoría dedicada.
+Si hay regresión de coste, perfilar las materializaciones,
+la copia de plantillas y los chequeos sociales antes de cambiar
+la cadencia. No extrapolar a 1.000 NPC ni atribuir al motor
+urbano un ahorro no medido.

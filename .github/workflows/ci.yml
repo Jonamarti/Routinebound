@@ -88,6 +88,23 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/compare-hybrid-cohort.mjs --npcs=100 --pairs=5 --repeats=3 --days=7
+  indexed-social-audit:
+    # Paired NPC-only shared-social comparison with real indexed policy.
+    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/hybrid-indexed-benchmark'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare indexed detailed and mixed shared social cohorts and replay one week
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/compare-indexed-social.mjs --npcs=100 --pairs=5 --repeats=3 --days=7
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
