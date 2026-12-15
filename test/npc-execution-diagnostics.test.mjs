@@ -4,6 +4,8 @@ import {createMinuteGame,executeMinuteCommand,measureNpcExecution,loadMinuteGame
 import {benchmarkWorld,benchmarkAdvance} from '../scripts/benchmark-minute.mjs';
 import {npcActor,replaceNpcActor} from '../web/application/minute-population.mjs';
 import {maxMoneyCents} from '../web/domain/economy.mjs';
+import {createNpcDraftScope} from '../web/application/npc-draft-scope.mjs';
+import {sameWeek,validateScheduledWorkCapacity} from '../web/domain/student-employment.mjs';
 const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert.ok(r.ok,r.code+': '+r.error);return r;};
 const command=minutes=>({type:'routine.advance',minutes});
 function conserved(m,result){
@@ -33,10 +35,18 @@ for(const social of [false,true])test('100 NPC actual execution counters preserv
   assert.ok(m.npcDetachedWeekDraftClones>0);
   assert.equal(m.npcDenseWeekChecks,100);
   assert.equal(m.npcDenseWeekCacheHits,19100);
+  assert.equal(m.npcStudentWeekChecks,144);
+  assert.equal(m.npcStudentWeekCacheHits,4560);
+  assert.equal(m.npcWorkCapacityChecks,1);
+  assert.equal(m.npcWorkCapacityCacheHits,95);
  }else{
   assert.equal(m.npcDetachedWeekDraftClones,0);
   assert.equal(m.npcDenseWeekChecks,200);
   assert.equal(m.npcDenseWeekCacheHits,0);
+  assert.equal(m.npcStudentWeekChecks,49);
+  assert.equal(m.npcStudentWeekCacheHits,0);
+  assert.equal(m.npcWorkCapacityChecks,1);
+  assert.equal(m.npcWorkCapacityCacheHits,0);
  }
  assert.deepEqual(measureNpcExecution(initial,command(1440)),{result,metrics:m});
  console.log('NPC_EXECUTION '+JSON.stringify({npcs:100,social,minutes:1440,...m}));
@@ -106,4 +116,48 @@ test('public commands and loads reject mutated agendas after cached internal val
  assert.equal(next.result.ok,false);assert.equal(next.result.code,'MINUTE_ROUTINE');
  assert.equal(next.result.state,state);assert.equal(next.metrics.npcDenseWeekCacheHits,0);
  assert.throws(()=>loadMinuteGame(JSON.stringify(state)),{code:'MINUTE_ROUTINE'});
+});
+
+test('employment cache keys include canonical reference and reject mutable or unowned templates',()=>{
+ const scope=createNpcDraftScope(),initial=benchmarkWorld({npcs:2}),actor=npcActor(initial,'m');
+ const draft=scope(actor,command(15)),week=draft.week;
+ const frozen=Object.freeze(week.map(day=>Object.freeze([...day])));
+ const other=Object.freeze(frozen.map((day,d)=>d===0?Object.freeze(day.map((id,h)=>h===0?'rest':id)):day));
+ const metrics={npcStudentWeekChecks:0,npcStudentWeekCacheHits:0};
+ assert(scope.validateStudentWeek(week,frozen,sameWeek,metrics));
+ assert(scope.validateStudentWeek(week,frozen,sameWeek,metrics));
+ assert(!scope.validateStudentWeek(week,other,sameWeek,metrics));
+ const mutable=structuredClone(frozen);
+ assert(scope.validateStudentWeek(week,mutable,sameWeek,metrics));
+ mutable[0][0]='rest';assert(!scope.validateStudentWeek(week,mutable,sameWeek,metrics));
+ assert(scope.validateStudentWeek(actor.week,frozen,sameWeek,metrics));
+ assert(scope.validateStudentWeek(actor.week,frozen,sameWeek,metrics));
+ assert.deepEqual(metrics,{npcStudentWeekChecks:6,npcStudentWeekCacheHits:1});
+});
+test('capacity cache invalidates for workplace, membership, agenda and unowned references',()=>{
+ const scope=createNpcDraftScope(),initial=benchmarkWorld({npcs:2});
+ const a=scope(npcActor(initial,'m'),command(15)),b=scope(npcActor(initial,'f'),command(15));
+ const actors={m:a,f:b},metrics={npcWorkCapacityChecks:0,npcWorkCapacityCacheHits:0};
+ const check=records=>scope.validateWorkCapacity(records,validateScheduledWorkCapacity,metrics);
+ check(actors);check({...actors});
+ check({m:{...a,workplace:'work2'},f:b});
+ check(actors);check({m:a});check(actors);
+ check({m:{...a,week:structuredClone(a.week)},f:b});check(actors);check(actors);
+ assert.deepEqual(metrics,{npcWorkCapacityChecks:7,npcWorkCapacityCacheHits:2});
+ assert.throws(()=>check({m:{...a,workplace:'bad'},f:b}),{code:'UNKNOWN_DISTRICT_WORKPLACE'});
+});
+test('unowned employed agenda forces full capacity validation at every measured slice',()=>{
+ const initial=benchmarkWorld({npcs:25,social:true,studentJobs:true});
+ const actor=initial.population.actors.m;actor.extra={week:actor.week};
+ const {result,metrics:m}=measureNpcExecution(initial,command(30));
+ assert.ok(result.ok,result.code);
+ assert.equal(m.npcWorkCapacityChecks,2);
+ assert.equal(m.npcWorkCapacityCacheHits,0);
+ assert.equal(result.state.population.actors.m.extra.week,result.state.population.actors.m.week);
+ const output=result.state;
+ output.population.actors.f.week[0][18]='rest';
+ const invalid=measureNpcExecution(output,command(30));
+ assert.equal(invalid.result.ok,false);assert.equal(invalid.result.code,'INVALID_STUDENT_SHIFT');
+ assert.equal(invalid.result.state,output);
+ assert.throws(()=>loadMinuteGame(JSON.stringify(output)),{code:'INVALID_STUDENT_SHIFT'});
 });

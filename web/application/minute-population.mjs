@@ -147,7 +147,7 @@ export function enableStudentEmployment(population,minute){
  validateScheduledWorkCapacity(actors);
  return {...population,actors,studentEmploymentSince:minute};
 }
-export function validatePopulation(population,minute,validateActor){
+export function validatePopulation(population,minute,validateActor,scope=null,metrics=null){
  const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population),city=cityPopulationEnabled(population),urban=urbanPopulationEnabled(population),employed=studentEmploymentEnabled(population);
  const expectedIds=urban?allIds:city?cityCohortIds:district?districtCohortIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
  check(population&&population.version===(urban?5:city?4:district?3:generated?2:1)&&Object.keys(population).length===(urban?7:city?6:district?5:generated?4:expanded?3:2)+(employed?1:0)&&
@@ -172,7 +172,9 @@ export function validatePopulation(population,minute,validateActor){
   check(actor.residenceUnit===sites.residenceUnit&&actor.workplace===sites.workplace&&actor.studyPlace===sites.studyPlace&&actor.socialPlace===sites.socialPlace&&actor.trainingPlace===sites.trainingPlace,'INVALID_NPC_SITES');
   validateActor(actor);
   if(shift){
-   check(sameWeek(actor.week,expectedEmployedWeek(id,identity)),'INVALID_STUDENT_SHIFT');
+   const expected=expectedEmployedWeek(id,identity);
+   if(metrics&&!scope)metrics.npcStudentWeekChecks++;
+   check(scope?scope.validateStudentWeek(actor.week,expected,sameWeek,metrics):sameWeek(actor.week,expected),'INVALID_STUDENT_SHIFT');
    const a=actor.timeline.activity;
    if(a?.id==='work'){
     const p=clockParts(a.start);
@@ -188,7 +190,10 @@ export function validatePopulation(population,minute,validateActor){
    actor.mobility&&Object.keys(actor.mobility).length===2&&
    (!actor.timeline.activity?.route||actor.timeline.activity.route.mode==='walk'),'INVALID_NPC_PROFILE');
  }
- if(employed)validateScheduledWorkCapacity(population.actors);
+ if(employed){
+  if(scope)scope.validateWorkCapacity(population.actors,validateScheduledWorkCapacity,metrics);
+  else{if(metrics)metrics.npcWorkCapacityChecks++;validateScheduledWorkCapacity(population.actors);}
+ }
  return true;
 }
 export function npcActor(state,id){
