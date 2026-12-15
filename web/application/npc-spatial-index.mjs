@@ -67,7 +67,7 @@ function prepare(a,minute){
 export function createNpcSpatialIndex(minute,anchors){
  check(validMinute(minute)&&Array.isArray(anchors),'INVALID_SPATIAL_MINUTE');
  const entries=new Map(),buckets=new Map(),expiry=new EventQueue(),orders=new Set();
- let now=minute;
+ let now=minute,transacting=false;
  const metrics={inserted:0,replaced:0,queries:0,candidateChecks:0,routeProjections:0};
  function add(e){
   const a=e.anchor;entries.set(a.id,e);
@@ -92,8 +92,9 @@ export function createNpcSpatialIndex(minute,anchors){
   // Expired routes require a fresh anchor even if the actor is not queried.
   // Validate every replacement first, restore heap if a required arrival
   // was omitted, then publish the whole change batch.
-  reconcile(at,changed=[]){
-   check(validMinute(at)&&at>=now&&Array.isArray(changed),'INVALID_SPATIAL_MINUTE');
+  reconcile(at,changed=[],inspect=null){
+   check(!transacting&&validMinute(at)&&at>=now&&Array.isArray(changed)&&
+    (inspect===null||typeof inspect==='function'),'INVALID_SPATIAL_MINUTE');
    const updates=new Map();
    for(const a of changed){
     const old=entries.get(a.id);
@@ -106,8 +107,14 @@ export function createNpcSpatialIndex(minute,anchors){
     for(const e of due)expiry.set(e.key,e.minute,e.phase);
     throw new RangeError('SPATIAL_ARRIVAL_RECONCILIATION_REQUIRED');
    }
-   for(const [id,e] of updates){remove(entries.get(id));add(e);metrics.replaced++;}
-   now=at;
+   const previousMinute=now,previousMetrics={...metrics},previous=new Map();
+   for(const [id,e] of updates){previous.set(id,entries.get(id));remove(entries.get(id));add(e);metrics.replaced++;}
+   now=at;transacting=true;
+   try{return inspect===null?undefined:inspect();}
+   catch(error){
+    for(const [id,e] of previous){remove(entries.get(id));add(e);}
+    now=previousMinute;Object.assign(metrics,previousMetrics);throw error;
+   }finally{transacting=false;}
   },
   // Group only stationary residents in locations where conversation is
   // allowed. Stable original roster order within groups and across groups.

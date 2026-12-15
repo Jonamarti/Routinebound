@@ -445,3 +445,54 @@ perceptor de producción; siguiente H4b: publicar cambios desde
 despachos reales y reservas, combinar consulta espacial con decisión
 de consentimiento y promoción previa, medir coste de mantener índice
 y consultas, conservar privacidad, orden, historiales y rollback.
+
+## H4b — conversaciones compartidas entre representaciones
+
+H3c/H3d se fusionó en main 98f5bf9f0622774be96ca6738e0bd0cc6a3113ab
+tras CI exacto 49665775465: 753 pruebas / 148 comprobaciones de sintaxis,
+auditoría mixta y huellas semánticas anteriores iguales. H2/H3b
+desplegado en 882e76daa13481f430eaf525e1531a1607d103cf. H4a pasó
+las primeras validaciones de gate; esta revisión añade integración
+experimental sin cambiar el planificador de producción.
+
+El registro se inicializa desde un mundo canónico fresco con
+NPC social activado, sin sesión previa, invitación ni contacto del
+jugador, y conserva el roster fijo, política y relaciones. Cada
+frontera social canónica de 15 minutos ejecuta los individuos
+detallados o compactos. Las sesiones activas se resuelven como
+pares detallados, verificando los minutos de ambos. Al finalizar
+se aplican las funciones canónicas de historial y contacto
+recíproco. El índice recibe cambios de geometría derivados de los
+resultados staged de los propios despachos (no un barrido de otro
+mundo ni reconstrucción de habilidades/agendas). Se comparan
+geometrías en el conjunto ya avanzado; no es aún un feed en cada
+frontera individual ni se elimina el barrido de 15 minutos.
+
+Los grupos de ubicación del índice filtran ocupados/cooldown,
+usan autonomousLeisureWindow y el matcher canónico. La vista
+compacta de consentimiento no materializa aprendizaje. Solo los
+elegidos se promueven, se revalida disponibilidad de ambos y se
+preparan sus actividades con el motor detallado. Los dos
+participantes quedan pinzados hasta completar la reserva. Se
+reutilizan las funciones canónicas de apertura, preparación,
+cierre y relaciones; los comandos públicos siguen prohibiendo
+crear conversación sin encuentro. El callback de consulta del
+índice se ejecuta en una actualización reversible: si falla
+consentimiento/preparación, se restauran anchors, llegadas, minuto
+y métricas. Ningún residente, historia o reserva se publica
+antes de que toda la frontera sea válida. Las relaciones nuevas
+se registran solo por conversación efectivamente completada.
+
+Cuatro pruebas adicionales: conversación de cuatro individuos
+en dos pares mixtos y pins, rollback de índice ante fallo tras
+llegada, overflow monetario con rollback global, día de 100
+residentes con comparación de cada frontera canónica de
+percepción, sesiones, historial, relaciones, posición, economía,
+necesidades, idle y errores de aprendizaje. Gate 762.
+El laboratorio no avanza a Alex, no implementa encuentro con el
+jugador, iniciativas, otras dependencias compartidas ni persistencia
+mixta. Mantiene cadencia social de 15 minutos y solicitudes de
+nivel controladas; no afirmar rendimiento urbano. Siguiente:
+validar CI, medir coste de este conjunto, conectar percepción
+y reservas del jugador, y reducir materializaciones de las
+fronteras sociales sin perder consentimiento ni historial.

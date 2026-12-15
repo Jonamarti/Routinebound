@@ -21,7 +21,9 @@ const siteKeys=['residenceUnit','workplace','studyPlace','socialPlace','training
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const clone=x=>structuredClone(x);
-function actorView(record,pool){
+// Internal read-only adapter for routine and social consent decisions.
+// Do not expose its referenced fields to mutable external consumers.
+export function actorView(record,pool){
  return {...record.sites,timeline:{minute:record.minute,activity:record.activity},place:record.place,
   mobility:{version:1,position:record.position},food:null,event:null,
   week:pool.template(record.agendaId).week,servedSlot:record.servedSlot,
