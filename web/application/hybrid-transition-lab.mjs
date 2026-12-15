@@ -77,7 +77,8 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
     const idleElapsed=old.idleElapsed+(learningMode==='exact'&&old.continuity.modules.learning?report.elapsed:0);
     check(Number.isSafeInteger(idleElapsed)&&idleElapsed<=record.minute,'INVALID_HYBRID_LEARNING_ANCHOR');
     const continuity=out.learning?.[record.id]?{...old.continuity,...out.learning[record.id]}:old.continuity;
-    staged.set(record.id,{...old,record,idleElapsed});reports.set(record.id,report);
+    // Commit the evolved learning capsule together with its clock.
+    staged.set(record.id,{...old,record,continuity,idleElapsed});reports.set(record.id,report);
    }
   }
   check(staged.size===compact.length,'HYBRID_POPULATION_CONSERVATION');
@@ -97,6 +98,13 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
    const e=get(id);
    return e.kind==='detailed'?{id,lod:1,pinned:pins.has(id),actor:clone(e.actor)}:
     {id,lod:e.lod,pinned:false,record:clone(e.record),idleElapsed:e.idleElapsed};
+  },
+  // Detached diagnostic read, without changing authoritative LOD.
+  readActor(id){return promoteEntry(get(id),pool);},
+  // Diagnostic representation size only; no supported save loader.
+  inspectRepresentations(){
+   return clone({learningMode,agenda:pool.encodedSnapshot(),pins:[...pins],
+    residents:[...entries].map(([id,e])=>({id,...e}))});
   },
   demote(id,lod=3){
    const e=get(id);
