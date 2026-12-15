@@ -6,6 +6,14 @@ export function updateLearning(s,skill,quality){for(const k of skillKeys){if(ski
 export function rewardLearning(s,k,hours){s.skills[k]=learn(s.skills[k],hours);s.memory[k]=Math.max(s.memory[k],s.skills[k]);s.idle[k]=0}
 
 // Minute-native learning: idle is measured in minutes, quality in [0,1].
+// The existing recurrence is exactly stationary at or below the memory
+// floor: min(value,memoryFloor) is value, and the difference is zero.
+// Clamp once to preserve the original positive-zero normalization.
+function decayMinuteSkill(value,memoryFloor,idle){
+ if(value<=memoryFloor)return clamp(value);
+ const rate=.00006+.0009*Math.exp(-idle/4320);
+ return clamp(memoryFloor+(value-memoryFloor)*Math.exp(-rate/60));
+}
 // The application calls this once for each elapsed minute, with the actual
 // skill practised (or null for a minute without practice).
 export function validateMinuteLearning(s){
@@ -25,9 +33,7 @@ export function advanceLearningMinute(s,skill,quality){
    next.skills[k]=learn(s.skills[k],quality*(1+s.memory[k]/200)/60);
    next.memory[k]=Math.max(s.memory[k],next.skills[k]);next.idle[k]=0;
   }else{
-   const floor=Math.min(s.skills[k],s.memory[k]*.25);
-   const rate=.00006+.0009*Math.exp(-s.idle[k]/4320);
-   next.skills[k]=clamp(floor+(s.skills[k]-floor)*Math.exp(-rate/60));
+   next.skills[k]=decayMinuteSkill(s.skills[k],s.memory[k]*.25,s.idle[k]);
    next.idle[k]=Math.min(6_000_000_000,s.idle[k]+1);
   }
  }
@@ -45,11 +51,18 @@ export function advanceIdleLearningMinutes(s,minutes){
  for(const k of skillKeys){
   let value=s.skills[k],idle=s.idle[k];
   const memoryFloor=s.memory[k]*.25;
-  for(let i=0;i<minutes;i++){
-   const floor=Math.min(value,memoryFloor);
-   const rate=.00006+.0009*Math.exp(-idle/4320);
-   value=clamp(floor+(value-floor)*Math.exp(-rate/60));
+  let remaining=minutes;
+  // Above the floor, preserve each original floating-point operation in
+  // order. Once stationary, every further minute only increments idle.
+  // Never extrapolate the non-stationary recurrence or round its values.
+  while(remaining>0&&value>memoryFloor){
+   value=decayMinuteSkill(value,memoryFloor,idle);
    idle=Math.min(6_000_000_000,idle+1);
+   remaining--;
+  }
+  if(remaining>0){
+   value=clamp(value);
+   idle=Math.min(6_000_000_000,idle+remaining);
   }
   next.skills[k]=value;next.idle[k]=idle;
  }
