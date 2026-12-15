@@ -5,7 +5,7 @@
 // mode models actual exposure with a calibrated approximation.
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,minuteActivities,minuteDurations} from './minute-engine.mjs';
+import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines} from './compact-routine.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
 const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder',
@@ -34,14 +34,56 @@ function promoteEntry(entry,pool){
  }
  validateMinuteGame(actor);return actor;
 }
+const entryMinute=e=>e.kind==='detailed'?e.actor.timeline.minute:e.record.minute;
+const entryLod=e=>e.kind==='detailed'?1:e.lod;
+function demotedEntry(id,actor,pool,lod){
+ check(detailedAllowed(actor),'HYBRID_UNSUPPORTED_DETAIL');
+ const record=compactRoutineResident(id,actor,pool,minuteActivities);
+ if(!record)return null;
+ const continuity=clone(Object.fromEntries(Object.entries(actor).filter(([k])=>continuityKeys.has(k))));
+ return {kind:'compact',lod,record,continuity,idleElapsed:0};
+}
+function normalizedDetailReport(r){
+ const ledger={};
+ for(const e of r.receipts)ledger[e.reason]=(BigInt(ledger[e.reason]??'0')+BigInt(e.deltaCents)).toString();
+ return {elapsed:r.elapsed,paid:r.paid,walkedMeters:r.travelMeters.walk,automaticWaterMinutes:r.automaticWaterMinutes??0,
+  agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger};
+}
 export function createHybridTransitionLab({learningMode='exact'}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
- const entries=new Map(),pins=new Set(),pool=createCompactAgendaPool(minuteDurations);
+ const entries=new Map(),pins=new Set();
+ let pool=createCompactAgendaPool(minuteDurations);
  function get(id){const e=entries.get(id);check(e,'UNKNOWN_HYBRID_RESIDENT');return e;}
  function promote(id){
   const e=get(id),actor=promoteEntry(e,pool);
   entries.set(id,{kind:'detailed',actor});return clone(actor);
  }
+ function stageCompact(compact,until){
+  const staged=new Map(),reports=new Map(),metrics={residentCount:compact.length,frontierDispatches:0};
+  if(learningMode==='reduced')metrics.learning={spans:0,blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
+  for(const hydration of [false,true]){
+   const group=compact.filter(([,e])=>(e.continuity.automaticHydration===true)===hydration);
+   if(!group.length)continue;
+   const learningById=learningMode==='reduced'?new Map(group.filter(([,e])=>e.continuity.modules.learning)
+    .map(([id,e])=>[id,e.continuity])):null;
+   const out=advanceCompactRoutines(group.map(([,e])=>e.record),pool,minuteActivities,minuteDurations,until,
+    {automaticHydration:hydration,learningById});
+   metrics.frontierDispatches+=out.metrics.frontierDispatches;
+   if(out.metrics.learning)for(const k of Object.keys(metrics.learning))metrics.learning[k]+=out.metrics.learning[k];
+   for(const record of out.residents){
+    const old=get(record.id),report=out.reports[record.id];
+    if(learningMode==='exact'&&old.continuity.modules.learning)
+     check(!Object.entries(report.activityMinutes).some(([id,n])=>n>0&&minuteActivities[id]?.skill),'HYBRID_LEARNING_DETAIL_REQUIRED');
+    const idleElapsed=old.idleElapsed+(learningMode==='exact'&&old.continuity.modules.learning?report.elapsed:0);
+    check(Number.isSafeInteger(idleElapsed)&&idleElapsed<=record.minute,'INVALID_HYBRID_LEARNING_ANCHOR');
+    const continuity=out.learning?.[record.id]?{...old.continuity,...out.learning[record.id]}:old.continuity;
+    staged.set(record.id,{...old,record,idleElapsed});reports.set(record.id,report);
+   }
+  }
+  check(staged.size===compact.length,'HYBRID_POPULATION_CONSERVATION');
+  return {staged,reports,metrics};
+ }
+ function publish(staged){for(const [id,e] of staged)entries.set(id,e);}
  return Object.freeze({
   get size(){return entries.size;},
   get templateCount(){return pool.size;},
@@ -59,11 +101,9 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
   demote(id,lod=3){
    const e=get(id);
    check(e.kind==='detailed'&&[2,3].includes(lod)&&!pins.has(id),'HYBRID_DEMOTION_BLOCKED');
-   check(detailedAllowed(e.actor),'HYBRID_UNSUPPORTED_DETAIL');
-   const record=compactRoutineResident(id,e.actor,pool,minuteActivities);
-   check(record,'HYBRID_DETAILED_REQUIRED');
-   const continuity=clone(Object.fromEntries(Object.entries(e.actor).filter(([k])=>continuityKeys.has(k))));
-   entries.set(id,{kind:'compact',lod,record,continuity,idleElapsed:0});
+   const next=demotedEntry(id,e.actor,pool,lod);
+   check(next,'HYBRID_DETAILED_REQUIRED');
+   entries.set(id,next);
    return this.view(id);
   },
   promote,
@@ -73,41 +113,86 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
    const actor=promote(id);pins.add(id);return actor;
   },
   unpin(id){get(id);return pins.delete(id);},
+  // Apply a fully reconciled policy at a common committed boundary.
+  // The actual representation can conservatively stay detailed if a
+  // requested demotion is blocked. Never mislabel that actor as compact.
+  applyDetailPlan(plan){
+   check(plan&&validMinute(plan.minute)&&Array.isArray(plan.lod0)&&plan.lod0.length===1&&plan.lod0[0]==='p'&&
+    Array.isArray(plan.lod4)&&plan.lod4.length===0,'INVALID_HYBRID_DETAIL_PLAN');
+   const targets=new Map();
+   for(const lod of [1,2,3]){
+    check(Array.isArray(plan['lod'+lod]),'INVALID_HYBRID_DETAIL_PLAN');
+    for(const id of plan['lod'+lod]){
+     check(entries.has(id)&&!targets.has(id),'INVALID_HYBRID_DETAIL_PLAN');targets.set(id,lod);
+    }
+   }
+   check(targets.size===entries.size&&[...entries.values()].every(e=>entryMinute(e)===plan.minute),'INVALID_HYBRID_DETAIL_BOUNDARY');
+   const staged=new Map(),transitions=[],blocked=[];
+   let stagedPool=pool;
+   function writablePool(){
+    if(stagedPool===pool){
+     // Stage immutable template additions too. No visible partial cache
+     // growth if a later conversion fails. Lab only; optimize after QA.
+     stagedPool=createCompactAgendaPool(minuteDurations);
+     for(const {id} of pool.encodedSnapshot().templates)
+      check(stagedPool.intern(pool.template(id).week)===id,'HYBRID_TEMPLATE_CONSERVATION');
+    }
+    return stagedPool;
+   }
+   for(const [id,e] of entries){
+    const lod=targets.get(id),from=entryLod(e);let next=e;
+    if(lod===1&&e.kind==='compact')next={kind:'detailed',actor:promoteEntry(e,pool)};
+    else if(lod!==1&&e.kind==='detailed'){
+     if(pins.has(id))blocked.push({id,requested:lod,actual:1,reason:'pinned'});
+     else{
+      const compact=demotedEntry(id,e.actor,writablePool(),lod);
+      if(compact)next=compact;
+      else blocked.push({id,requested:lod,actual:1,reason:'unsupported-detail'});
+     }
+    }else if(lod!==1&&e.kind==='compact'&&lod!==e.lod)next={...e,lod};
+    staged.set(id,next);
+    if(from!==entryLod(next))transitions.push({id,from,to:entryLod(next)});
+   }
+   pool=stagedPool;publish(staged);
+   const actual={lod0:['p'],lod1:[],lod2:[],lod3:[],lod4:[]};
+   for(const [id,e] of entries)actual['lod'+entryLod(e)].push(id);
+   return {minute:plan.minute,...actual,transitions,blocked};
+  },
   advanceCompact(until){
    check(validMinute(until),'INVALID_HYBRID_WINDOW');
    const compact=[...entries.entries()].filter(([,e])=>e.kind==='compact');
    check(compact.length>0,'EMPTY_HYBRID_COHORT');
    const from=compact[0][1].record.minute;
    check(compact.every(([,e])=>e.record.minute===from)&&until>=from&&until-from<=MINUTES_PER_WEEK,'INVALID_HYBRID_WINDOW');
-   const staged=new Map(),reports=new Map(),metrics={residentCount:compact.length,frontierDispatches:0};
-   if(learningMode==='reduced')metrics.learning={spans:0,blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
-   // The existing hydration policy belongs to each individual. Two
-   // independent queues if policies differ; no simulated shared effects.
-   for(const hydration of [false,true]){
-    const group=compact.filter(([,e])=>(e.continuity.automaticHydration===true)===hydration);
-    if(!group.length)continue;
-    const learningById=learningMode==='reduced'?new Map(group.filter(([,e])=>e.continuity.modules.learning)
-     .map(([id,e])=>[id,e.continuity])):null;
-    const out=advanceCompactRoutines(group.map(([,e])=>e.record),pool,minuteActivities,minuteDurations,until,
-     {automaticHydration:hydration,learningById});
-    metrics.frontierDispatches+=out.metrics.frontierDispatches;
-    if(out.metrics.learning)for(const k of Object.keys(metrics.learning))metrics.learning[k]+=out.metrics.learning[k];
-    for(const record of out.residents){
-     const old=get(record.id),report=out.reports[record.id];
-     if(learningMode==='exact'&&old.continuity.modules.learning){
-      check(!Object.entries(report.activityMinutes).some(([id,n])=>n>0&&minuteActivities[id]?.skill),'HYBRID_LEARNING_DETAIL_REQUIRED');
-     }
-     const idleElapsed=old.idleElapsed+(learningMode==='exact'&&old.continuity.modules.learning?report.elapsed:0);
-     check(Number.isSafeInteger(idleElapsed)&&idleElapsed<=record.minute,'INVALID_HYBRID_LEARNING_ANCHOR');
-     const continuity=out.learning?.[record.id]?{...old.continuity,...out.learning[record.id]}:old.continuity;
-     staged.set(record.id,{...old,record,continuity,idleElapsed});reports.set(record.id,report);
-    }
+   const {staged,reports,metrics}=stageCompact(compact,until);
+   publish(staged);return {minute:until,reports:Object.fromEntries(reports),metrics};
+  },
+  // Synchronized independent mixed cohort. Advance all representations
+  // to the same observation boundary, without publishing any resident if
+  // another fails. Shared world/social resolution is still not implemented.
+  advanceHybrid(until){
+   const all=[...entries.entries()];
+   check(all.length>0&&validMinute(until),'INVALID_HYBRID_WINDOW');
+   const from=entryMinute(all[0][1]);
+   check(all.every(([,e])=>entryMinute(e)===from)&&until>from&&until-from<=MINUTES_PER_WEEK,'INVALID_HYBRID_WINDOW');
+   const compact=all.filter(([,e])=>e.kind==='compact');
+   const {staged,reports,metrics}=stageCompact(compact,until);
+   const detailedReports=new Map();
+   for(const [id,e] of all){
+    if(e.kind==='compact')continue;
+    const r=executeMinuteCommand(e.actor,{type:'routine.advance',minutes:until-from});
+    check(r.ok,'HYBRID_DETAIL_ADVANCE_FAILED:'+id+':'+r.code);
+    check(r.elapsed===until-from&&r.state.timeline.minute===until,'HYBRID_DETAIL_INTERRUPTED:'+id+':'+r.code);
+    const {state,...report}=r;
+    staged.set(id,{kind:'detailed',actor:state});reports.set(id,normalizedDetailReport(r));
+    detailedReports.set(id,clone(report));
    }
-   check(staged.size===compact.length,'HYBRID_POPULATION_CONSERVATION');
-   // No update has been published if any individual failed or requires
-   // detailed learning. The caller must promote/retry, not drop time.
-   for(const [id,e] of staged)entries.set(id,e);
-   return {minute:until,reports:Object.fromEntries(reports),metrics};
+   check(staged.size===all.length&&reports.size===all.length&&[...staged.values()].every(e=>entryMinute(e)===until),
+    'HYBRID_POPULATION_CONSERVATION');
+   publish(staged);
+   return {minute:until,reports:Object.fromEntries(all.map(([id])=>[id,reports.get(id)])),
+    detailedReports:Object.fromEntries(detailedReports),metrics:{...metrics,residentCount:all.length,
+     detailedCount:all.length-compact.length,compactCount:compact.length}};
   }
  });
 }
