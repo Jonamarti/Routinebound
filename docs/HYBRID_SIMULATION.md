@@ -404,3 +404,44 @@ Tres pruebas nuevas; gate 753. La comparación anterior de H2 no
 incluía estos costes. No declarar un nuevo factor de velocidad hasta
 obtener el audit; todavía falta H4 (percepción, índice espacial,
 reservas y efectos causales compartidos).
+
+## H4a — índice espacial con anchors de ruta
+
+H3d audit 49665775465 / 152976300396: 100 individuos independientes,
+cuatro fronteras de seis horas, tiempo mediano 248,628 / 70,041 ms,
+ratio emparejado 0,279 (0,262–0,299), CPU 0,407, RSS pico 0,813,
+heap post-GC 1,042 (ligero aumento), JSON diagnóstico 204.177 / 94.789 B.
+Se simularon 134.640 de 144.000 actor-minutos en compacto, 18 ascensos,
+110 descensos (incluye iniciales), 20 reclasificaciones. Replay de
+siete días: 28 fronteras, 1.008.000 actor-minutos, 162 ascensos,
+254 descensos, 164 reclasificaciones; error máximo de habilidad
+0,005947 y memoria 0,005963 sobre 100, sin divergencia restante.
+No incluye percepción real ni interacciones entre residentes.
+
+H4a introduce un índice independiente de ubicación. Lugares públicos
+y viviendas privadas tienen buckets distintos; el portal compartido
+no da acceso a otra vivienda. Viajeros a pie se registran en la
+envolvente de aristas y nodos de su ruta; consulta solo candidatos
+de arista/nodo compatible y calcula su posición física en el minuto
+observado. Aplica la distancia y regla peatonal canónicas, incluyendo
+80 m y exclusión de vehículos. Puede avanzar el minuto del índice
+sin reemplazar anchors estacionarios ni rutas en curso. El heap
+de llegadas obliga a reconciliar rutas vencidas; un cambio de ruta,
+cancelación, salida o llegada exige un anchor nuevo del propietario.
+La alimentación de cambios debe ser autoritativa; el índice no puede
+adivinar cambios omitidos antes de una llegada. Es un laboratorio
+con roster fijo, no la persistencia del mundo. Actualización por lote
+valida antes de publicar; restaura plazos si falta una llegada.
+Consulta ordenada por roster, agrupación estacionaria para futuros
+encuentros; todavía no decide consentimiento ni cambia social matching.
+
+Un adaptador del registro híbrido expone geometría sin promocionar
+ni materializar aprendizaje/agendas. La prueba de 100 individuos
+compara percepción y grupos en 97 observaciones de un día real,
+incluye recarga a mitad del día; genera el feed de cambios mediante
+barrido canónico para verificación, no contabilizar ese barrido como
+ahorro. Cinco pruebas, gate 758. El índice aún no sustituye al
+perceptor de producción; siguiente H4b: publicar cambios desde
+despachos reales y reservas, combinar consulta espacial con decisión
+de consentimiento y promoción previa, medir coste de mantener índice
+y consultas, conservar privacidad, orden, historiales y rollback.

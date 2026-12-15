@@ -101,6 +101,12 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
   },
   // Detached diagnostic read, without changing authoritative LOD.
   readActor(id){return promoteEntry(get(id),pool);},
+  // Location-only read: never materialize learning or clone an agenda.
+  spatialActor(id){
+   const e=get(id),a=e.kind==='detailed'?e.actor:null,r=e.record;
+   return clone(a?{timeline:a.timeline,place:a.place,mobility:{position:a.mobility.position}}:
+    {timeline:{minute:r.minute,activity:r.activity},place:r.place,mobility:{position:r.position}});
+  },
   // Diagnostic representation size only; no supported save loader.
   inspectRepresentations(){
    return clone({learningMode,agenda:pool.encodedSnapshot(),pins:[...pins],
