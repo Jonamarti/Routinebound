@@ -12,6 +12,8 @@ import {planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {planWalking,walkingProgress,validateWalkingState,nodePosition,travelSpeeds} from '../domain/walking.mjs';
 import {activityAllowedAtPlace} from '../domain/district.mjs';
 import {createHybridEventCalendar,hybridPhase} from './hybrid-event-calendar.mjs';
+import {validateMinuteLearning} from '../domain/learning.mjs';
+import {advanceReducedLearningSpan} from '../domain/compact-learning.mjs';
 
 const supported=new Set(['sleep','rest','work','study','train','social','travel','eat','hygiene','water']);
 const discrete=new Set(['eat','hygiene','water']);
@@ -129,12 +131,22 @@ const reportFor=()=>({elapsed:0,paid:0,walkedMeters:0,automaticWaterMinutes:0,ag
 // pass and one final validation pass; every intermediate event processes
 // only its owner. All mutations are private; on any unsupported or failed
 // action throw without publishing partial state or mutating input.
-export function advanceCompactRoutines(initial,pool,catalog,durations,until,{automaticHydration=true}={}){
+export function advanceCompactRoutines(initial,pool,catalog,durations,until,{automaticHydration=true,learningById=null}={}){
  check(Array.isArray(initial)&&initial.length>0&&typeof automaticHydration==='boolean','INVALID_COMPACT_COHORT');
  const from=initial[0].minute;
  check(validMinute(from)&&validMinute(until)&&until>=from&&until-from<=MINUTES_PER_WEEK,'INVALID_COMPACT_WINDOW');
  const residents=new Map(),reports=new Map(),pending=new Map(),calendar=createHybridEventCalendar(from);
  const metrics={residentCount:initial.length,agendaDecisions:0,frontierDispatches:0,peakPending:0};
+ const learning=new Map();
+ if(learningById!==null){
+  check(learningById instanceof Map,'INVALID_COMPACT_LEARNING_MAP');
+  const ids=new Set(initial.map(r=>r.id));
+  for(const [id,value] of learningById){
+   check(ids.has(id),'UNKNOWN_COMPACT_LEARNING_ID');validateMinuteLearning(value);
+   learning.set(id,clone({skills:value.skills,memory:value.memory,idle:value.idle}));
+  }
+  metrics.learning={spans:0,blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
+ }
  function schedule(r){
   if(r.minute===until)return;
   const report=reports.get(r.id);
@@ -153,6 +165,11 @@ export function advanceCompactRoutines(initial,pool,catalog,durations,until,{aut
   const r=residents.get(e.actorId),span=pending.get(e.actorId);
   check(r&&span&&span.to===e.minute,'INVALID_COMPACT_EVENT');
   pending.delete(e.actorId);metrics.frontierDispatches++;
+  if(learning.has(r.id)){
+   const result=advanceReducedLearningSpan(learning.get(r.id),r.needs,r.activity,catalog[r.activity.id],r.minute,e.minute);
+   learning.set(r.id,result.learning);metrics.learning.spans++;
+   for(const k of ['blocks','exactPracticeMinutes','practicedMinutes'])metrics.learning[k]+=result.metrics[k];
+  }
   settle(r,e.minute,span.drink,catalog,reports.get(r.id));
   schedule(r);
  }
@@ -166,5 +183,6 @@ export function advanceCompactRoutines(initial,pool,catalog,durations,until,{aut
    'COMPACT_MONEY_CONSERVATION');
   metrics.agendaDecisions+=report.agendaDecisions;
  }
- return {minute:until,residents:[...residents.values()],reports:Object.fromEntries(reports),metrics};
+ return {minute:until,residents:[...residents.values()],reports:Object.fromEntries(reports),metrics,
+  ...(learningById===null?{}:{learning:Object.fromEntries(learning)})};
 }

@@ -263,3 +263,49 @@ compatibilidad y ahorro de codificación de agendas. Gate 739.
 Siguiente: definir y calibrar aprendizaje reducido por exposición
 real, política de ascenso/descenso e histéresis; integración causal
 de reservas y posición, no activar automáticamente LOD reducido.
+
+## H3b — aprendizaje reducido medido, no inventado
+
+El audit de H2d (PR 49662663244, job 152965211615) mantuvo los 28
+checkpoints y la huella de H2c. En ese runner: 334,439 ms frente a
+52,547 ms, ratio de tiempo emparejado 0,154 (0,143–0,158), CPU 0,238,
+RSS pico 0,674, heap post-GC 0,582. Checkpoint v2 de 44.595 B frente
+a 200.342 B detallados; el anterior v1 era 250.048 B. Estos resultados
+excluyen cápsulas de continuidad y aprendizaje reducido.
+
+H3b mantiene el modo de continuidad exacta como predeterminado del
+laboratorio de transición. El modo explícito `learningMode:'reduced'`
+integra la exposición de cada habilidad desde los tramos efectivamente
+ejecutados, con la fisiología de antes de cada minuto como fuente de
+calidad. Desentrenamiento: suma geométrica de las tasas de decaimiento
+existentes, con suelo de memoria y saturación del contador idle.
+La equivalencia matemática no significa igualdad bit a bit.
+Práctica al 100%: bloques de hasta diez minutos alineados al reloj,
+cuadratura trapezoidal de calidad y multiplicador de memoria constante
+durante el bloque; ambos son aproximaciones. Práctica parcial: usa la
+recurrencia exacta de aprendizaje y atención de esos minutos, sin
+crear minutos de habilidad inexistentes. Perfil básico: congelado.
+Sin actividad de habilidad no se genera aprendizaje nuevo.
+
+El registro almacena las habilidades, memoria e idle resultantes antes
+de publicar el lote. Al promover no se repite práctica ni se reconstruye
+historia ficticia; conserva identidad, economía, posición, necesidades,
+agenda, perfil e historia anterior. Sigue sin sesiones sociales nuevas.
+Los tests del modo exacto y el benchmark sin aprendizaje permanecen.
+
+Calibración local: 90 tramos variados, presupuesto provisional 0,08
+puntos por habilidad/memoria; también práctica parcial exacta, idle
+hasta saturación, bloques partidos y promoción. El job dedicado ejecuta
+dos replays de 100 individuos durante 28 días, uno con habilidades
+iniciales no nulas y otro desde cero. Cada día promueve y compara con
+la referencia detallada, vuelve a despromover SU propio estado, sin
+resetear errores desde la referencia. Exige igualdad del resto de
+campos, contadores idle y totales de recursos, y mide error máximo,
+medio y por habilidad. Presupuesto provisional observado: 0,5 puntos
+sobre 100 para habilidad y memoria. No garantiza error acumulado para
+cualquier vida, ni equivale a aprobación de diseño por el usuario.
+Si se excede, revisar bloques/modelo o conservar el fallback exacto.
+Los tiempos de calibración son informativos, no benchmark emparejado.
+Cinco pruebas adicionales, gate 744. No activar en el motor actual.
+Siguiente: revisión de calibración, benchmark emparejado incluyendo
+cápsulas/aprendizaje y política dinámica de pin/histéresis.

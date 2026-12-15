@@ -1,8 +1,8 @@
 // #38 H3a: transaction-local representation transition laboratory.
 // Exactly one authoritative representation per registered individual.
-// No integrated world, social reservations, persistent registry or
-// approximated learning yet. Compact advancement either has exact
-// continuity or is rejected atomically for detailed fallback.
+// No integrated world, social reservations or persistent registry.
+// Default exact-continuity mode rejects skill practice. Opt-in reduced
+// mode models actual exposure with a calibrated approximation.
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {validateMinuteGame,minuteActivities,minuteDurations} from './minute-engine.mjs';
@@ -34,7 +34,8 @@ function promoteEntry(entry,pool){
  }
  validateMinuteGame(actor);return actor;
 }
-export function createHybridTransitionLab(){
+export function createHybridTransitionLab({learningMode='exact'}={}){
+ check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  const entries=new Map(),pins=new Set(),pool=createCompactAgendaPool(minuteDurations);
  function get(id){const e=entries.get(id);check(e,'UNKNOWN_HYBRID_RESIDENT');return e;}
  function promote(id){
@@ -79,23 +80,27 @@ export function createHybridTransitionLab(){
    const from=compact[0][1].record.minute;
    check(compact.every(([,e])=>e.record.minute===from)&&until>=from&&until-from<=MINUTES_PER_WEEK,'INVALID_HYBRID_WINDOW');
    const staged=new Map(),reports=new Map(),metrics={residentCount:compact.length,frontierDispatches:0};
+   if(learningMode==='reduced')metrics.learning={spans:0,blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
    // The existing hydration policy belongs to each individual. Two
    // independent queues if policies differ; no simulated shared effects.
    for(const hydration of [false,true]){
     const group=compact.filter(([,e])=>(e.continuity.automaticHydration===true)===hydration);
     if(!group.length)continue;
-    const out=advanceCompactRoutines(group.map(([,e])=>e.record),pool,minuteActivities,minuteDurations,until,{automaticHydration:hydration});
+    const learningById=learningMode==='reduced'?new Map(group.filter(([,e])=>e.continuity.modules.learning)
+     .map(([id,e])=>[id,e.continuity])):null;
+    const out=advanceCompactRoutines(group.map(([,e])=>e.record),pool,minuteActivities,minuteDurations,until,
+     {automaticHydration:hydration,learningById});
     metrics.frontierDispatches+=out.metrics.frontierDispatches;
+    if(out.metrics.learning)for(const k of Object.keys(metrics.learning))metrics.learning[k]+=out.metrics.learning[k];
     for(const record of out.residents){
      const old=get(record.id),report=out.reports[record.id];
-     if(old.continuity.modules.learning){
-      // Until a calibrated reduced practice model exists, even a
-      // zero-attention skill activity conservatively requires detail.
+     if(learningMode==='exact'&&old.continuity.modules.learning){
       check(!Object.entries(report.activityMinutes).some(([id,n])=>n>0&&minuteActivities[id]?.skill),'HYBRID_LEARNING_DETAIL_REQUIRED');
      }
-     const idleElapsed=old.idleElapsed+(old.continuity.modules.learning?report.elapsed:0);
+     const idleElapsed=old.idleElapsed+(learningMode==='exact'&&old.continuity.modules.learning?report.elapsed:0);
      check(Number.isSafeInteger(idleElapsed)&&idleElapsed<=record.minute,'INVALID_HYBRID_LEARNING_ANCHOR');
-     staged.set(record.id,{...old,record,idleElapsed});reports.set(record.id,report);
+     const continuity=out.learning?.[record.id]?{...old.continuity,...out.learning[record.id]}:old.continuity;
+     staged.set(record.id,{...old,record,continuity,idleElapsed});reports.set(record.id,report);
     }
    }
    check(staged.size===compact.length,'HYBRID_POPULATION_CONSERVATION');
