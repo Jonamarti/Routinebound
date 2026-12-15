@@ -38,8 +38,8 @@ function detachableWeek(actor){
 // command commits or fails. Do not retain or expose any intermediate actor.
 // The engine never mutates a week under the allowlisted NPC commands.
 export function createNpcDraftScope(){
- const ownedWeeks=new WeakSet();
- return (actor,command,metrics=null)=>{
+ const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet();
+ const scope=(actor,command,metrics=null)=>{
   if(!readOnlyWeekCommands.has(command?.type)){
    if(metrics)metrics.npcFullDraftClones++;
    return structuredClone(actor);
@@ -56,4 +56,17 @@ export function createNpcDraftScope(){
   if(detachableWeek(draft))ownedWeeks.add(draft.week);
   return draft;
  };
+ // Only detached, ordinary, non-aliased weeks are eligible. The private
+ // scope never escapes the transaction; all eligible commands preserve weeks.
+ scope.validateWeek=(week,validate,metrics=null)=>{
+  if(ownedWeeks.has(week)&&validatedWeeks.has(week)){
+   if(metrics)metrics.npcDenseWeekCacheHits++;
+   return true;
+  }
+  if(metrics)metrics.npcDenseWeekChecks++;
+  const valid=validate(week);
+  if(valid&&ownedWeeks.has(week))validatedWeeks.add(week);
+  return valid;
+ };
+ return scope;
 }

@@ -65,7 +65,7 @@ export function createMinuteGame({profile='full',residenceUnit,workplace,studyPl
  if(population){check(walking,'MOBILITY_DISABLED');s.population=createPopulation(minute,createMinuteGame);s.relationships=createWorldRelationships(minute);}
  validateMinuteGame(s);return s;
 }
-function validateMinuteActor(s){
+function validateMinuteActor(s,npcDraft=null,metrics=null){
  check(s&&s.version==='minute-lab-2'&&!Object.hasOwn(s,'hour'),'MINUTE_SAVE_VERSION');
  if(Object.hasOwn(s,'residenceUnit')||Object.hasOwn(s,'workplace')||Object.hasOwn(s,'studyPlace')||Object.hasOwn(s,'socialPlace')||Object.hasOwn(s,'trainingPlace')){
   // Assigned sites are currently for individual pedestrian NPCs; the
@@ -75,7 +75,10 @@ function validateMinuteActor(s){
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
- check(validDenseWeek(s.week,minuteDurations)&&(s.servedSlot===null||
+ const validateWeek=week=>validDenseWeek(week,minuteDurations);
+ const validWeek=npcDraft?npcDraft.validateWeek(s.week,validateWeek,metrics):validateWeek(s.week);
+ if(metrics&&!npcDraft)metrics.npcDenseWeekChecks++;
+ check(validWeek&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
  if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);validateBusPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
@@ -117,13 +120,14 @@ function validateMinuteActor(s){
  return true;
 }
 export function validateMinuteGame(s){return validateMinuteGameInternal(s);}
-function validateMinuteGameInternal(s,metrics=null){
+function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
  validateMinuteActor(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
  if(Object.hasOwn(s,'population')){
   check(s.mobility!=null,'MOBILITY_DISABLED');
-  validatePopulation(s.population,s.timeline.minute,metrics?actor=>{
-   metrics.npcWorldSliceValidations++;return validateMinuteActor(actor);
+  validatePopulation(s.population,s.timeline.minute,metrics||npcDraft?actor=>{
+   if(metrics)metrics.npcWorldSliceValidations++;
+   return validateMinuteActor(actor,npcDraft,metrics);
   }:validateMinuteActor);
   if(neighborhoodEnabled(s.population))check(s.relationships,'RELATIONSHIPS_REQUIRED');
  }
@@ -435,7 +439,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
    default:throw Object.assign(new Error('UNKNOWN_COMMAND'),{code:'UNKNOWN_COMMAND'});
   }
   if(metrics)metrics.npcOutputValidations++;
-  validateMinuteActor(s);
+  validateMinuteActor(s,npcDraft,metrics);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
@@ -597,7 +601,7 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
   }
-  validateMinuteGameInternal(next,metrics);
+  validateMinuteGameInternal(next,metrics,npcDraft);
   return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
@@ -635,7 +639,7 @@ function mergeAdvance(total,r){
 // Opt-in transaction-local counters for NPC advancement, never saved state.
 export function measureNpcExecution(state,command){
  const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,
-  npcOutputValidations:0,npcWorldSliceValidations:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
+  npcOutputValidations:0,npcWorldSliceValidations:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
   npcMinuteAttempts:0,npcMinuteSteps:0,npcAgendaPlans:0,exactSpansByKind:{idle:0,walk:0,hygiene:0,paid:0}};
  const result=executeMinuteCommandInternal(state,command,metrics);
  return {result,metrics};
