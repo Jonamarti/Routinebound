@@ -34,13 +34,17 @@ function ordinaryArray(a,length){
 function detachableWeek(actor){
  const week=actor.week;
  if(!ordinaryArray(week,7))return false;
- const agenda=new Set([week]);
  for(let d=0;d<7;d++){
   if(!Object.hasOwn(week,d))return false;
   const day=week[d];if(!ordinaryArray(day,24))return false;
   for(let h=0;h<24;h++)if(!Object.hasOwn(day,h)||typeof day[h]!=='string')return false;
-  agenda.add(day);
  }
+ return detachableActorGraph(actor);
+}
+// The agenda shape was established on the native clone. Check all current
+// non-week references, including aliases into any agenda day.
+function detachableActorGraph(actor){
+ const week=actor.week,agenda=new Set([week,...week]);
  const seen=new Set(),pending=[actor];
  while(pending.length){
   const node=pending.pop();
@@ -121,6 +125,11 @@ export function createNpcDraftScope(){
   if(detachableWeek(draft))ownedWeeks.add(draft.week);
   return draft;
  };
+ // Experimental leases may reuse the already validated, read-only
+ // agenda. The same private ownership contract as validateWeek applies:
+ // no internal command writes an owned week. Recheck the *current* graph
+ // outside that agenda; ownership alone never establishes alias safety.
+ scope.canDeferSleep=actor=>ownedWeeks.has(actor.week)&&validatedWeeks.has(actor.week)&&detachableActorGraph(actor);
  // Only detached, ordinary, non-aliased weeks are eligible. The private
  // scope never escapes the transaction; all eligible commands preserve weeks.
  scope.validateWeek=(week,validate,metrics=null)=>{
