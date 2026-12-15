@@ -14,7 +14,7 @@ import {summarizePairs} from './compare-minute.mjs';
 import {executeMinuteCommand,loadMinuteGame,minuteActivities,minuteDurations} from '../web/application/minute-engine.mjs';
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 import {currentWalkingPosition} from '../web/domain/walking.mjs';
-import {createCompactAgendaPool} from '../web/application/compact-agenda.mjs';
+import {createCompactAgendaPool,compactAgendaAlphabet} from '../web/application/compact-agenda.mjs';
 import {compactRoutineResident,compactRoutinePosition,advanceCompactRoutines} from '../web/application/compact-routine.mjs';
 
 const script=fileURLToPath(import.meta.url),catalog=minuteActivities,durations=minuteDurations;
@@ -78,22 +78,37 @@ function compactProjection(out,pool){
 // Experimental checkpoint only. Keep the actual shared run templates,
 // including the original keys, in the payload. This is not a game save.
 export function encodeCompactCheckpoint({pool,residents}){
- return JSON.stringify({version:1,templates:pool.snapshot(),residents});
+ return JSON.stringify({version:2,...pool.encodedSnapshot(),residents});
 }
 export function decodeCompactCheckpoint(raw){
  const value=JSON.parse(raw);
- assert(value&&value.version===1&&Array.isArray(value.templates)&&Array.isArray(value.residents)&&value.residents.length>0,'Invalid laboratory checkpoint');
+ assert(value&&[1,2].includes(value.version)&&Array.isArray(value.templates)&&Array.isArray(value.residents)&&value.residents.length>0,'Invalid laboratory checkpoint');
  const pool=createCompactAgendaPool(durations);
- for(const {id,runs} of value.templates){
-  assert(Array.isArray(runs)&&runs.length>0);
-  const week=Array.from({length:7},()=>Array(24)),cursor=Array(7).fill(0);
-  for(const {day,fromHour,toHour,activity} of runs){
-   assert(integer(day,0,6)&&integer(fromHour,0,23)&&integer(toHour,1,24)&&toHour>fromHour);
-   assert.equal(fromHour,cursor[day],'Noncontiguous template run');
-   assert(Object.hasOwn(durations,activity),'Unknown template activity');
-   week[day].fill(activity,fromHour,toHour);cursor[day]=toHour;
+ const activities=pool.encodedSnapshot().activities;
+ if(value.version===2)assert.deepEqual(value.activities,activities,'Unknown agenda codebook');
+ for(const template of value.templates){
+  const {id}=template,week=Array.from({length:7},()=>Array(24));
+  if(value.version===2){
+   const {slots}=template;
+   assert.equal(typeof slots,'string');assert.equal(slots.length,168,'Invalid encoded week length');
+   for(let i=0;i<slots.length;i++){
+    const code=compactAgendaAlphabet.indexOf(slots[i]);
+    assert(code>=0&&code<activities.length,'Unknown agenda activity code');
+    week[Math.floor(i/24)][i%24]=activities[code];
+   }
+  }else{
+   // Read old laboratory run snapshots for reproducibility. New writes
+   // use version 2; neither version is a production game save.
+   const {runs}=template,cursor=Array(7).fill(0);
+   assert(Array.isArray(runs)&&runs.length>0);
+   for(const {day,fromHour,toHour,activity} of runs){
+    assert(integer(day,0,6)&&integer(fromHour,0,23)&&integer(toHour,1,24)&&toHour>fromHour);
+    assert.equal(fromHour,cursor[day],'Noncontiguous template run');
+    assert(Object.hasOwn(durations,activity),'Unknown template activity');
+    week[day].fill(activity,fromHour,toHour);cursor[day]=toHour;
+   }
+   assert(cursor.every(n=>n===24),'Incomplete template');
   }
-  assert(cursor.every(n=>n===24),'Incomplete template');
   assert.equal(pool.intern(week),id,'Template key or duplicate mismatch');
  }
  assert.equal(pool.size,value.templates.length);

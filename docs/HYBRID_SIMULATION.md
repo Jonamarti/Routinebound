@@ -206,3 +206,60 @@ cuidados. Tres pruebas adicionales, gate 733. Si la comparación es
 favorable, solo demuestra el potencial del núcleo reducido: la
 integración H3/H4, aprendizaje reducido y efectos sociales pueden
 modificar el coste real. Mantener intacto el motor activo.
+
+## Resultados H2c y H2d — reducir también el coste de las agendas
+
+La auditoría del head 9fa331e1c455b278e2e4283818d8983ff4d58137
+(PR 49661069768, job 152959496519) completó cinco parejas de procesos
+y 28 días de replay exacto de campos retenidos en 100 individuos.
+Medianas por día: 274,217 ms detallado / 38,825 ms compacto;
+ratio emparejado 0,138 (0,132–0,159); CPU ratio 0,226 (0,210–0,264);
+RSS pico ratio 0,706; heap post-GC ratio 0,619. Son mejoras del
+núcleo independiente, no de la ciudad integrada. En 28 días:
+4.032.000 actor-minutos, 724.800 remunerados, 11.400.960 m caminados,
+89.220 fronteras y 735.620 recibos detallados frente a 7.600 entradas
+de ledger agrupado; 28 checkpoints iguales en la proyección común.
+
+Un resultado adverso: al día 1 el checkpoint compacto v1 ocupaba
+250.048 B frente a 200.342 B detallados; 45 agendas con 3.923 objetos
+de tramo repetían etiquetas y nombres. H2d sustituye ese formato por
+una cadena de 168 símbolos por semana y un diccionario ordenado
+versionado, compartidos por contenido. Conserva una única vista densa
+inmutable por plantilla y genera los tramos legibles solo cuando se
+solicitan. El lector del laboratorio admite v1, escribe v2, valida
+diccionario/longitud/códigos/claves y conserva todos los slots.
+Medir de nuevo CPU, memoria y bytes en la revisión actual; la mejora
+de almacenamiento no se declara verificada hasta el nuevo gate.
+
+## H3a — transiciones reversibles y continuidad exacta (primer corte)
+
+El registro experimental mantiene una sola representación por ID:
+detallada o compacta (LOD2/3 aún comparten kernel). La despromoción
+extrae campos compactos y retiene una cápsula de continuidad con
+perfil, aprendizaje, log y eventos previos; no borra conocimientos
+ni inventa contactos. Rechaza perfiles/metadata/actividades no
+soportados y no acepta al jugador. La promoción reconstruye y
+valida el actor; un pin causal obliga a promover antes de leerlo o
+interactuar y bloquea democión hasta liberar el pin.
+
+La primera versión solo avanza sin pérdida si el perfil básico
+congela aprendizaje o, en perfil de aprendizaje, no hay actividad
+de habilidad. En este último caso acumula tiempo inactivo y aplica
+la recurrencia de desentrenamiento existente al promover, sin
+inventar práctica. Si el tramo contiene estudio, entrenamiento u
+ocio con habilidad, se rechaza atómicamente todo el lote; el
+adaptador futuro debe promover y ejecutar detallado, no perder
+tiempo. No es aún el modelo reducido de práctica. Cada grupo
+respeta su configuración de hidratación. No hay reloj global
+mixto, persistencia de cápsulas, historial social nuevo ni
+reservas compartidas; las transiciones viven en un laboratorio
+privado. El benchmark H2c no incluye el coste de estas cápsulas.
+
+Cinco pruebas de transición: propiedad exclusiva/pins, interrupción
+de sueño con aprendizaje no nulo, promoción durante viaje, perfil
+básico con políticas distintas, rechazo atómico de práctica o
+secundarias/metadata no modeladas. Una prueba más comprueba
+compatibilidad y ahorro de codificación de agendas. Gate 739.
+Siguiente: definir y calibrar aprendizaje reducido por exposición
+real, política de ascenso/descenso e histéresis; integración causal
+de reservas y posición, no activar automáticamente LOD reducido.
