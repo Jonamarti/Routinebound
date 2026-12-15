@@ -117,6 +117,8 @@ test('direct integer crossings match every strict threshold in both directions a
  for(const [key,cutoff] of cutoffs)for(const rate of [-1000,-251,-7,-1,0,1,7,251,1000])
  for(const elapsed of [2,3,15,60])for(const crossing of [1,2,elapsed,elapsed+1])for(const offset of [-1,0,1]){
   const state=thresholdState();state[key]=cutoff-rate*crossing+offset;
+  // Some late high-stress crossings cannot start inside the legal range.
+  if(state[key]<0||state[key]>600000)continue;
   const activity=rateActivity({[key]:rate}),slice=span('sleep',elapsed);
   assert.deepEqual(advanceMinuteNeeds(state,slice,activity),thresholdOracle(state,slice,activity),
    JSON.stringify({key,cutoff,rate,elapsed,crossing,offset}));
