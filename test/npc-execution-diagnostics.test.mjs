@@ -16,6 +16,8 @@ function conserved(m,result){
  assert.equal(m.npcHorizonQueries,m.npcExactSpans+m.npcMinuteAttempts);
  assert.equal(m.npcExactSpans,Object.values(m.exactSpansByKind).reduce((a,b)=>a+b,0));
  assert.equal(m.npcDispatches,m.npcFullDraftClones+m.npcDetachedWeekDraftClones);
+ assert.equal(m.npcGuardedDraftClones,m.npcDetachedWeekDraftClones);
+ assert.ok(m.npcGuardedDraftFallbacks<=m.npcFullDraftClones);
  assert.equal(m.npcOutputValidations,m.npcDispatches);
  assert.equal(m.npcDenseWeekChecks+m.npcDenseWeekCacheHits,m.npcOutputValidations+m.npcWorldSliceValidations);
  assert.ok(m.npcMinuteAttempts>=m.npcMinuteSteps);
@@ -37,7 +39,9 @@ for(const social of [false,true])test('100 NPC actual execution counters preserv
  assert.ok(m.npcExactMinutes>0&&m.npcMinuteSteps>0&&m.npcAgendaPlans>0);
  assert.ok(m.npcFullDraftClones>=100);
  if(social){
-  assert.ok(m.npcDetachedWeekDraftClones>0);
+  assert.equal(m.npcDetachedWeekDraftClones,9500);
+  assert.equal(m.npcGuardedDraftClones,9500);
+  assert.equal(m.npcGuardedDraftFallbacks,0);
   assert.equal(m.npcDenseWeekChecks,100);
   assert.equal(m.npcDenseWeekCacheHits,19100);
   assert.equal(m.npcStudentWeekChecks,144);
@@ -46,6 +50,8 @@ for(const social of [false,true])test('100 NPC actual execution counters preserv
   assert.equal(m.npcWorkCapacityCacheHits,95);
  }else{
   assert.equal(m.npcDetachedWeekDraftClones,0);
+  assert.equal(m.npcGuardedDraftClones,0);
+  assert.equal(m.npcGuardedDraftFallbacks,0);
   assert.equal(m.npcDenseWeekChecks,200);
   assert.equal(m.npcDenseWeekCacheHits,0);
   assert.equal(m.npcStudentWeekChecks,49);

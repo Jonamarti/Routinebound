@@ -135,3 +135,46 @@ test('validated noncanonical actor metadata referring to a week remains detached
  b.week[0][0]='rest';assert.equal(b.extra.week[0][0],'rest');assert.equal(a.week[0][0],'sleep');
  assert.equal(a.extra.week,a.week);assert.equal(a.extra.day,a.week[1]);
 });
+
+test('guarded private copy preserves ordinary graph shape and leaves only the detached agenda shared',()=>{
+ const scope=createNpcDraftScope(),a=scope(fixture(),advance);
+ a.extra={undefinedValue:undefined,negativeZero:-0,large:19n,nan:NaN,sparse:[{n:2},,null]};
+ const metrics={npcDetachedWeekDraftClones:0,npcFullDraftClones:0,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:0};
+ const b=scope(a,advance,metrics);
+ assert.deepEqual(b,structuredClone(a));
+ assert.deepEqual(Object.keys(b),Object.keys(a));
+ assert.deepEqual(Object.keys(b.extra),Object.keys(a.extra));
+ assert.equal(b.week,a.week);assert(Object.is(b.extra.negativeZero,-0));assert.equal(1 in b.extra.sparse,false);
+ const {week:aw,...restA}=a,{week:bw,...restB}=b;detached(restA,restB);
+ b.extra.sparse[0].n=7;assert.equal(a.extra.sparse[0].n,2);
+ assert.deepEqual(metrics,{npcDetachedWeekDraftClones:1,npcFullDraftClones:0,npcGuardedDraftClones:1,npcGuardedDraftFallbacks:0});
+});
+test('guarded private copy falls back to the complete native actor if later data introduces aliases or exotic objects',()=>{
+ for(const edit of [
+  a=>{a.extra={week:a.week,day:a.week[2]};},
+  a=>{a.extra={a:{}};a.extra.b=a.extra.a;},
+  a=>{a.extra=a;},
+  a=>{a.extra=new Map([['week',a.week]]);},
+  a=>{a.extra=new Date('2030-01-01');},
+  a=>{a.extra=JSON.parse('{"__proto__":{"n":1}}');},
+  a=>{a.extra={};Object.defineProperty(a.extra,'n',{value:1,enumerable:false});}
+ ]){
+  const scope=createNpcDraftScope(),a=scope(fixture(),advance);edit(a);
+  const metrics={npcDetachedWeekDraftClones:0,npcFullDraftClones:0,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:0};
+  const b=scope(a,advance,metrics);
+  assert.deepEqual(b,structuredClone(a));assert.notEqual(b.week,a.week);
+  if(a.extra?.week===a.week)assert.equal(b.extra.week,b.week);
+  if(a.extra?.day===a.week[2])assert.equal(b.extra.day,b.week[2]);
+  if(a.extra===a)assert.equal(b.extra,b);
+  if(a.extra instanceof Map)assert.equal(b.extra.get('week'),b.week);
+  assert.deepEqual(metrics,{npcDetachedWeekDraftClones:0,npcFullDraftClones:1,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:1});
+ }
+});
+test('guarded draft fallback evaluates a later nested accessor only through the native clone',()=>{
+ const scope=createNpcDraftScope(),a=scope(fixture(),advance);
+ let reads=0;a.extra={get n(){reads++;return 1;}};
+ const metrics={npcDetachedWeekDraftClones:0,npcFullDraftClones:0,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:0};
+ const b=scope(a,advance,metrics);
+ assert.equal(reads,1);assert.deepEqual(b.extra,{n:1});assert.notEqual(b.week,a.week);
+ assert.equal(metrics.npcGuardedDraftFallbacks,1);
+});

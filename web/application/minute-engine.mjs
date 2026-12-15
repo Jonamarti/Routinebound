@@ -638,7 +638,7 @@ function mergeAdvance(total,r){
 }
 // Opt-in transaction-local counters for NPC advancement, never saved state.
 export function measureNpcExecution(state,command){
- const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,
+ const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:0,
   npcOutputValidations:0,npcWorldSliceValidations:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0,npcStudentWeekChecks:0,npcStudentWeekCacheHits:0,npcWorkCapacityChecks:0,npcWorkCapacityCacheHits:0,npcRosterChecks:0,npcRosterCacheHits:0,npcHorizonQueries:0,npcExactSpans:0,npcExactMinutes:0,
   npcMinuteAttempts:0,npcMinuteSteps:0,npcAgendaPlans:0,exactSpansByKind:{idle:0,walk:0,hygiene:0,paid:0}};
  const result=executeMinuteCommandInternal(state,command,metrics);
