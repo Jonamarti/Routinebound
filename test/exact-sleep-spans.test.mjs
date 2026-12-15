@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {activities} from '../web/engine.mjs';
 import {NEED_SCALE,advanceMinuteNeeds,minuteNeedEffects,encodeMinuteNeeds} from '../web/domain/minute-needs.mjs';
-import {advanceLearningMinute,advanceIdleLearningMinutes} from '../web/domain/learning.mjs';
+import {advanceLearningMinute,advanceIdleLearningMinutes,skillKeys} from '../web/domain/learning.mjs';
 import {needKeys,initialNeeds} from '../web/domain/needs.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {maxMoneyCents} from '../web/domain/economy.mjs';
@@ -166,4 +166,70 @@ test('idle food spans remain atomic on a midnight settlement overflow',()=>{
  const r=executeMinuteCommand(start,{type:'advance',minutes:60});
  assert.equal(r.ok,false);assert.equal(r.code,'MONEY_OVERFLOW');assert.equal(r.state,start);
  assert.deepEqual(start,original);
+});
+
+ // Frozen M2c4 learning recurrence; do not use either optimized entry
+ // point as the oracle. Includes the original practice arithmetic.
+function legacyLearningMinute(s,skill,quality){
+ const bound=n=>Math.max(0,Math.min(100,n));
+ const next={skills:{...s.skills},memory:{...s.memory},idle:{...s.idle}};
+ for(const k of skillKeys){
+  if(skill===k&&quality>0){
+   const h=quality*(1+s.memory[k]/200)/60;
+   next.skills[k]=bound(s.skills[k]+(100-s.skills[k])*(1-Math.exp(-.012*h)));
+   next.memory[k]=Math.max(s.memory[k],next.skills[k]);next.idle[k]=0;
+  }else{
+   const floor=Math.min(s.skills[k],s.memory[k]*.25);
+   const rate=.00006+.0009*Math.exp(-s.idle[k]/4320);
+   next.skills[k]=bound(floor+(s.skills[k]-floor)*Math.exp(-rate/60));
+   next.idle[k]=Math.min(6_000_000_000,s.idle[k]+1);
+  }
+ }
+ return next;
+}
+test('stationary learning minute preserves signed zero, memory floor, practice and saturation exactly',()=>{
+ const values=[[-0,-0],[0,100],[Number.MIN_VALUE,0.5],[1,8],[25,100],[25+1e-14,100],[80,80],[100,100]];
+ for(const [value,memory] of values)for(const idle of [-0,0,4320,5999999999,6000000000]){
+  const s={skills:{coding:value,judo:value,social:value},memory:{coding:memory,judo:memory,social:memory},idle:{coding:idle,judo:idle,social:idle}};
+  const original=structuredClone(s);
+  for(const skill of [null,...skillKeys])for(const quality of [0,.001,.5,1]){
+   const actual=advanceLearningMinute(s,skill,quality);
+   assert.deepEqual(actual,legacyLearningMinute(s,skill,quality));
+   assert.notEqual(actual.skills,s.skills);assert.notEqual(actual.memory,s.memory);assert.notEqual(actual.idle,s.idle);
+  }
+  assert.deepEqual(s,original);
+ }
+});
+test('idle learning fast forward matches the frozen recurrence on mixed stationary and decaying skills',()=>{
+ const rng=seeded();
+ for(let i=0;i<60;i++){
+  const memory={},skills={},idle={};
+  for(const [j,k] of skillKeys.entries()){
+   memory[k]=rng(10001)/100;
+   skills[k]=j===0?memory[k]*.25:j===1?memory[k]*.125:memory[k]*(.25+.75*rng(1001)/1000);
+   idle[k]=i%3===0?6000000000-rng(100):rng(86400);
+  }
+  const s={skills,memory,idle};
+  const original=structuredClone(s),minutes=[0,1,2,15,480,1440,10080][i%7];
+  let expected=s;
+  for(let j=0;j<minutes;j++)expected=legacyLearningMinute(expected,null,0);
+  const actual=advanceIdleLearningMinutes(s,minutes);
+  assert.deepEqual(actual,expected,'fixture '+i+' minutes '+minutes);
+  const split=Math.floor(minutes/2);
+  assert.deepEqual(advanceIdleLearningMinutes(advanceIdleLearningMinutes(s,split),minutes-split),actual);
+  assert.deepEqual(s,original);
+ }
+});
+test('stationary signed zero is normalized only after elapsed time; invalid inputs still reject',()=>{
+ const s={skills:{coding:-0,judo:25,social:0},memory:{coding:-0,judo:100,social:100},idle:{coding:-0,judo:5999999999,social:6000000000}};
+ assert.deepEqual(advanceIdleLearningMinutes(s,0),s);
+ for(const minutes of [1,15,10080]){
+  let expected=s;
+  for(let i=0;i<minutes;i++)expected=legacyLearningMinute(expected,null,0);
+  const actual=advanceIdleLearningMinutes(s,minutes);
+  assert.deepEqual(actual,expected);assert(Object.is(actual.skills.coding,0));assert.equal(actual.idle.judo,6000000000);
+ }
+ for(const minutes of [-1,1.5,10081,Infinity])assert.throws(()=>advanceIdleLearningMinutes(s,minutes),{code:'INVALID_PRACTICE'});
+ assert.throws(()=>advanceIdleLearningMinutes({...s,skills:{...s.skills,coding:NaN}},1),{code:'INVALID_MINUTE_LEARNING'});
+ assert.throws(()=>advanceLearningMinute(s,'unknown',0),{code:'INVALID_PRACTICE'});
 });
