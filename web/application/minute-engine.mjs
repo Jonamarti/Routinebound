@@ -30,6 +30,7 @@ import {npcDetailPlan} from './npc-detail.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
+import {createNpcSleepScope} from './npc-sleep-scope.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -464,7 +465,7 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // Their independent receipts are deliberately not mixed with Alex's wallet.
 // executeMinuteCommand validates external input, and every committed
 // world slice/reservation below validates its output before reuse.
-function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
+function executeMinuteWorld(state,command,npcDraft=null,metrics=null,sleepScope=null){
  try{
   if(command?.type==='neighborhood.expandUrban'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
@@ -573,7 +574,8 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
   if(metrics){metrics.worldSlices++;if(r.elapsed>1)metrics.detailPlans++;}
   const remote=r.elapsed>1?new Set(npcDetailPlan(state).lod1):null;
   const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd,id)=>
-   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft,metrics));
+   sleepScope?sleepScope.advance(npc,cmd,id,remote?.has(id)===true):
+    executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft,metrics));
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
@@ -601,6 +603,10 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
   }
+  // Only the opt-in sleep experiment has provisional views. The normal
+  // validators still check all structural/range/time invariants; exclusive
+  // sleepers cannot be social candidates and no initiative is enabled.
+  if(sleepScope)sleepScope.assertPrivateWorld(next);
   validateMinuteGameInternal(next,metrics,npcDraft);
   return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
@@ -645,7 +651,16 @@ export function measureNpcExecution(state,command){
  return {result,metrics};
 }
 export function executeMinuteCommand(state,command){return executeMinuteCommandInternal(state,command);}
-function executeMinuteCommandInternal(state,command,metrics=null){
+// M3b1 diagnostic opt-in, not used by the game/UI or save loader. A failed
+// speculative attempt is replayed with the ordinary engine to preserve its
+// first-error ordering and original public rollback result.
+export function measureNpcSleepDeferral(state,command){
+ const metrics={enabled:false,populationRequests:0,actualActorCalls:0,starts:0,batches:0,flushes:0,peakPending:0,fallbackCommands:0};
+ let result=executeMinuteCommandInternal(state,command,null,metrics);
+ if(metrics.enabled&&!result.ok){metrics.fallbackCommands++;result=executeMinuteCommand(state,command);}
+ return {result,metrics};
+}
+function executeMinuteCommandInternal(state,command,metrics=null,sleepMetrics=null){
  try{
   validateMinuteGame(state);
   if(command?.type==='initiative.configure'){
@@ -689,11 +704,18 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   // Single-slice/standalone commands retain the original full-clone path.
   const boundaries=createWorldBoundaryPlan(state.timeline.minute,end,nextInitiativeBoundary);
   const npcDraft=state.population&&boundaries.nextMinute<end?createNpcDraftScope():null;
+  // Restrict the first real deferral experiment to autonomous social
+  // routine advances without player initiative or an active player talk.
+  const sleepScope=sleepMetrics&&npcDraft&&!policy&&!state.encounters?.active&&
+   state.npcSocial?.enabled&&command.type==='routine.advance'?
+   createNpcSleepScope({catalog:minuteActivities,end,canDefer:npcDraft.canDeferSleep,metrics:sleepMetrics,
+    execute:(npc,cmd,remote)=>executeMinuteActor(npc,cmd,state.automaticHydration===true,remote,npcDraft)}):null;
+  if(sleepScope)sleepMetrics.enabled=true;
   let current=worldState,nextPolicy=policy;
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
    const from=current.timeline.minute,stop=boundaries.nextMinute;
-   const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft,metrics);
+   const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft,metrics,sleepScope);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
@@ -703,11 +725,16 @@ function executeMinuteCommandInternal(state,command,metrics=null){
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);
     if(offer){nextPolicy=recordInvitation(nextPolicy,offer);total.code='INVITATION_PENDING';break;}
     const sessions=proposeNpcEncounters(current,activities,minuteDurations);
+    // The audited matcher rejects active sleep before reading needs.
+    // Reservations are a stricter barrier: reconcile before modifying any
+    // actor or running the full public validator on the reserved world.
+    if(sessions.length&&sleepScope)current=sleepScope.flushWorld(current);
     for(const session of sessions)current=reserveNpcEncounter(current,session,(npc,cmd)=>executeMinuteActor(npc,cmd,undefined,false,npcDraft));
     if(sessions.length)validateMinuteGame(current);
    }
    if(!r.elapsed||(command.type==='advance'&&!current.timeline.activity))break;
   }
+  if(sleepScope){current=sleepScope.flushWorld(current);check(sleepScope.pending===0,'NPC_SLEEP_SCOPE_PENDING');}
   const next={...current,...(nextPolicy?{initiative:nextPolicy}:{})};
   validateMinuteGame(next);
   check(next.timeline.minute-state.timeline.minute===total.elapsed,'TIME_CONSERVATION');

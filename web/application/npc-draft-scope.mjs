@@ -121,6 +121,9 @@ export function createNpcDraftScope(){
   if(detachableWeek(draft))ownedWeeks.add(draft.week);
   return draft;
  };
+ // Experimental lease eligibility: the week proves this is an owned
+ // actor and recheck the complete graph before retaining its anchor.
+ scope.canDeferSleep=actor=>ownedWeeks.has(actor.week)&&detachableWeek(actor);
  // Only detached, ordinary, non-aliased weeks are eligible. The private
  // scope never escapes the transaction; all eligible commands preserve weeks.
  scope.validateWeek=(week,validate,metrics=null)=>{
