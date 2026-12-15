@@ -72,6 +72,22 @@ jobs:
         run: node scripts/calibrate-compact-learning.mjs --npcs=100 --days=28 --seedSkills=true
       - name: Calibrate reduced learning from initial zero skills
         run: node scripts/calibrate-compact-learning.mjs --npcs=100 --days=28 --seedSkills=false
+  hybrid-cohort-audit:
+    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/hybrid-dynamic-detail'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare detailed and mixed resident cohorts and replay one week
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/compare-hybrid-cohort.mjs --npcs=100 --pairs=5 --repeats=3 --days=7
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

@@ -309,3 +309,98 @@ Los tiempos de calibración son informativos, no benchmark emparejado.
 Cinco pruebas adicionales, gate 744. No activar en el motor actual.
 Siguiente: revisión de calibración, benchmark emparejado incluyendo
 cápsulas/aprendizaje y política dinámica de pin/histéresis.
+
+## H3c — política dinámica con histéresis y cohorte sincronizada
+
+El audit H3b (PR 49663521280, job 152968293911) aceptó las dos
+calibraciones independientes de 28 días, 8.400 observaciones de habilidad
+cada una: máximo error de habilidad/memoria 0,009284/0,009347 con
+habilidades iniciales variadas y 0,010191/0,010253 desde cero.
+Cero diferencias en idle y en campos no relacionados con aprendizaje.
+90 casos locales: máximo error observado de habilidad 0,000392 puntos.
+Presupuesto provisional 0,5 puntos; no extrapolar a vidas completas.
+El benchmark sin aprendizaje siguió dando ratio tiempo 0,151,
+CPU 0,244, RSS pico 0,685 y checkpoint v2 44.595 B. El coste real del
+aprendizaje y transiciones todavía requiere comparación emparejada.
+
+La política dinámica consume observaciones comprometidas del reloj
+canónico, no reloj propio. La clasificación base H1 determina el nivel
+objetivo; la promoción es inmediata. Descender desde LOD1 exige que
+el objetivo inferior permanezca elegible durante 60 minutos observados;
+desde LOD2 a LOD3, 180 minutos. Son valores provisionales configurables,
+no una regla de diseño definitiva. Una nueva percepción/reserva/vínculo
+cancela el descenso; un cambio de objetivo reinicia el margen de forma
+conservadora. Las dependencias causales tienen tokens distintos por
+causa y vencimiento exclusivo, o pin sin vencimiento. Varias causas
+pueden mantener al mismo residente detallado: no se libera hasta perder
+la última. Se ofrece la próxima frontera de vencimiento/descenso usando
+la cola indexada. Todavía se reconstruye esta proyección en cada
+observación y se consulta el perceptor actual; H4 sustituirá barridos
+por índices y conectará las fronteras a eventos reales.
+
+El laboratorio de transiciones puede aplicar el plan en un minuto
+común, promover, reclasificar LOD2/3 y despromover cuando la
+representación lo permita. Un pin explícito o una actividad no soportada
+mantiene al individuo detallado y se informa como bloqueo; no se pierde
+su estado ni se falsea su nivel. Las adiciones de plantillas se preparan
+en un pool privado. El avance híbrido procesa todos los individuos
+independientes a una frontera común, usando el motor detallado para
+LOD1 y el compacto para LOD2/3. Valida tiempo y conservación de
+población, devuelve informes normalizados y conserva informes completos
+del detallado; un fallo no publica resultados parciales. La política y
+el registro son aún laboratorios, no se incorporan al reloj o save real.
+No se simulan encuentros compartidos ni se atribuye conocimiento privado
+al jugador por un pin. La observación de cercanía debe proceder de una
+fuente canónica; en las pruebas procede del motor de referencia.
+
+Seis pruebas: solapamiento y expiración de dependencias, contacto que
+cancela descenso, validación atómica de observaciones, cohorte mixta de
+100 residentes (2 detallados / 98 compactos), promoción causal y descenso,
+y rechazo de planes obsoletos o fallo monetario sin commit parcial.
+Gate 750. Próximo H3d: benchmark emparejado con aprendizaje, cápsulas,
+transiciones y mezcla real; después H4: índice espacial compartido,
+promociones antes de reservas, efectos entre habitantes y validación
+integrada de la ciudad. No activar ni prometer rendimiento urbano.
+
+## H3d — comparación de población mixta con aprendizaje y cambios de nivel
+
+H2/H3b quedó validado en #142, 744 pruebas / 144 comprobaciones de
+sintaxis, push 49663510608 y PR 49663521280, con los ocho fingerprints
+ordinarios iguales y las dos calibraciones de 28 días aceptadas. Fusionado
+en main 882e76daa13481f430eaf525e1531a1607d103cf sin activar el motor
+híbrido. H3c #143 (CI 49664869312 y 49664828771) falló cuatro pruebas:
+al extraer stageCompact se calculaba la cápsula de continuidad
+actualizada pero no se publicaba. El arreglo guarda la cápsula junto
+al registro y su anchor; no relajar comparaciones idle/learning ni
+presupuestos. Nueva regresión de avance compacto + mixto, promoción
+y lectura diagnóstica no mutante.
+
+Ejecutar: node scripts/compare-hybrid-cohort.mjs --npcs=100 --pairs=5 --repeats=3 --days=7
+
+H3d mide el laboratorio sincronizado con aprendizaje reducido y
+cápsulas reales. Ambos modos usan el mismo registro y las mismas
+identidades/agendas, experiencia inicial y cuatro fronteras de seis
+horas. Referencia: todos detallados. Mixto: clasificación inicial
+derivada del barrio real; después, grupos temporales rotativos de
+habitantes que requieren detalle, con ascensos, descensos y
+reclasificaciones LOD2/3. Las fronteras y planes son un escenario
+controlado, no observaciones espaciales o sociales integradas.
+Se cronometra la aplicación del plan y el avance; no fixture,
+generación del plan, hashing ni verificación. Cinco parejas de
+procesos independientes alternados, tres repeticiones, misma máquina.
+Se comparan huellas comunes de informes y estado no aproximado
+(incluye idle exacto), y por separado las diferencias de habilidades
+y memoria (presupuesto provisional 0,5). Se informan minutos por
+nivel, transiciones, fronteras y bloques de práctica.
+
+Medir CPU, RSS pico, RSS/heap post-GC con la representación final
+viva. JSON diagnóstico de representaciones incluye cápsulas, actores
+detallados, agenda codificada y pins; no es un guardado ni incluye
+un mundo social completo. El lector diagnóstico reconstruye una copia
+detallada sin cambiar LOD ni propiedad. Replay separado de siete días
+verifica todas las fronteras, informes y campos no aproximados;
+cada representación continúa con sus propias habilidades, sin reset.
+Tres pruebas nuevas; gate 753. La comparación anterior de H2 no
+incluía estos costes. No declarar un nuevo factor de velocidad hasta
+obtener el audit; todavía falta H4 (percepción, índice espacial,
+reservas y efectos causales compartidos).
