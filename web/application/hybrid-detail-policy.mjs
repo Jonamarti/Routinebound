@@ -20,11 +20,11 @@ function closeBond(state,id){
  }
  return false;
 }
-export function hybridDetailPlan(state,{dependencyIds=[]}={}){
+export function hybridDetailPlan(state,{dependencyIds=[],localContacts=null}={}){
  const ids=activePopulationIds(state.population),active=new Set(ids);
  if(!Array.isArray(dependencyIds)||dependencyIds.some(id=>!active.has(id)))
   throw new RangeError('INVALID_HYBRID_DEPENDENCY');
- const priority=new Set(npcDetailPlan(state).lod0),dependencies=new Set(dependencyIds);
+ const priority=new Set(npcDetailPlan(state,{localContacts}).lod0),dependencies=new Set(dependencyIds);
  const plan={minute:state.timeline.minute,lod0:['p'],lod1:[],lod2:[],lod3:[],lod4:[],reasons:{}};
  for(const id of ids){
   const reasons=[];

@@ -18,7 +18,7 @@ export function createDynamicHybridDetailPolicy({detailGraceMinutes=hybridDetail
  let previous=new Map(),lastMinute=null,last=null;
  return Object.freeze({
   current(){return last===null?null:structuredClone(last);},
-  reconcile(state,{dependencies=[]}={}){
+  reconcile(state,{dependencies=[],localContacts=null}={}){
    const minute=state?.timeline?.minute;
    check(validMinute(minute)&&(lastMinute===null||minute>=lastMinute),'INVALID_HYBRID_OBSERVATION');
    const ids=activePopulationIds(state.population),active=new Set(ids),keys=new Set(),pins=new Map();
@@ -34,7 +34,7 @@ export function createDynamicHybridDetailPolicy({detailGraceMinutes=hybridDetail
     if(d.until!==null)queue.set('dependency:'+d.key,d.until,0);
    }
    for(const leases of pins.values())leases.sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
-   const desired=hybridDetailPlan(state,{dependencyIds:[...pins.keys()]});
+   const desired=hybridDetailPlan(state,{dependencyIds:[...pins.keys()],localContacts});
    const targets=new Map([1,2,3].flatMap(lod=>desired['lod'+lod].map(id=>[id,lod])));
    const next=new Map(),plan={minute,lod0:['p'],lod1:[],lod2:[],lod3:[],lod4:[],
     reasons:{},desired:{},dependencies:{},pending:[],transitions:[],nextDeadline:null};
