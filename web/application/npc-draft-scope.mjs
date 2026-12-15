@@ -1,6 +1,27 @@
 // #38 L5b: reuse only a detached read-only agenda within one private
 // multi-slice NPC transaction. No persistent cache and no cross-call sharing.
 // Other mutable data always gets the original structured clone.
+import {validateDistrictRoster} from '../domain/district.mjs';
+// Exactly the identity fields read by validateDistrictRoster. Distinguish an
+// absent optional field from an own field containing undefined: some checks
+// use hasOwn. Legacy identity records are mutable, even inside a transaction.
+const rosterFields=['id','home','job','workplace','studyPlace','socialPlace','trainingPlace','partTimeWorkplace'];
+const absent=Symbol('absent roster property');
+function ordinaryRosterPrototype(){
+ return rosterFields.every(key=>!Object.hasOwn(Object.prototype,key));
+}
+function rosterKey(identity){
+ if(!identity||Object.getPrototypeOf(identity)!==Object.prototype)return null;
+ const values=[];
+ for(const key of rosterFields){
+  const d=Object.getOwnPropertyDescriptor(identity,key);
+  if(!d){values.push(absent);continue;}
+  if(!Object.hasOwn(d,'value')||(d.value!==undefined&&d.value!==null&&typeof d.value!=='string'))return null;
+  values.push(d.value);
+ }
+ return values;
+}
+const sameRosterKey=(a,b)=>a!==null&&b!==null&&a.length===b.length&&a.every((value,i)=>Object.is(value,b[i]));
 const readOnlyWeekCommands=new Set(['routine.advance','advance','activity.start','activity.cancel','secondary.start','secondary.cancel']);
 function ordinaryArray(a,length){
  return Array.isArray(a)&&Object.getPrototypeOf(a)===Array.prototype&&a.length===length&&Object.keys(a).length===length;
@@ -39,7 +60,7 @@ function detachableWeek(actor){
 // The engine never mutates a week under the allowlisted NPC commands.
 export function createNpcDraftScope(){
  const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet(),studentWeeks=new WeakMap();
- let capacitySnapshot=null;
+ let capacitySnapshot=null,rosterSnapshot=null;
  const scope=(actor,command,metrics=null)=>{
   if(!readOnlyWeekCommands.has(command?.type)){
    if(metrics)metrics.npcFullDraftClones++;
@@ -81,6 +102,32 @@ export function createNpcDraftScope(){
   const valid=validate(week,expected);
   if(valid&&eligible)studentWeeks.set(week,expected);
   return valid;
+ };
+ // Cache a successful static district roster check only within this scope.
+ // Frozen ordinary catalogue records can be compared by reference. For
+ // legacy mutable records compare their current own data values and presence
+ // on every visit; exotic/inherited/accessor records use the original check.
+ // Capacities and residential lookup tables are immutable in district.mjs.
+ scope.validateRoster=(identities,metrics=null)=>{
+  const ordinary=ordinaryRosterPrototype();
+  if(ordinary&&rosterSnapshot&&identities.length===rosterSnapshot.length&&
+   identities.every((identity,i)=>{
+    const prev=rosterSnapshot[i];
+    return identity===prev.identity&&(prev.immutable||sameRosterKey(rosterKey(identity),prev.key));
+   })){
+   if(metrics)metrics.npcRosterCacheHits++;
+   return;
+  }
+  rosterSnapshot=null;
+  if(metrics)metrics.npcRosterChecks++;
+  // Capture before the check. No failed check or unsupported object becomes
+  // a cache entry. The accepted keys contain only ordinary primitive data.
+  const snapshot=ordinary?identities.map(identity=>{
+   const key=rosterKey(identity);
+   return key===null?null:{identity,key,immutable:Object.isFrozen(identity)};
+  }):null;
+  validateDistrictRoster(identities);
+  if(snapshot&&snapshot.every(Boolean))rosterSnapshot=snapshot;
  };
  // Capacity depends only on ordered membership, workplace, and week.
  // Limits are immutable in the current district catalogue. Any unowned
