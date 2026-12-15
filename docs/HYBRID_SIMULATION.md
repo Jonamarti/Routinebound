@@ -552,3 +552,53 @@ Si hay regresión de coste, perfilar las materializaciones,
 la copia de plantillas y los chequeos sociales antes de cambiar
 la cadencia. No extrapolar a 1.000 NPC ni atribuir al motor
 urbano un ahorro no medido.
+
+## H4d — anchors de sueño tranquilo entre fronteras sociales
+
+Auditoría H4c #145, head c7fd4ebf499e36810f2ec5cfa9bd825376e99d6e,
+PR 49669584962 / job 152989800819: en la misma cohorte indexada,
+1.236,323 ms detallado / 483,594 ms mixto por día, ratio emparejado
+0,391 (0,369–0,403), CPU 0,469. RSS pico 1,064, RSS post-GC 1,099 y
+heap post-GC 1,046: aumentos reales, no ahorro de RAM. JSON diagnóstico
+219.723 / 102.544 B. 134.235 de 144.000 actor-minutos compactos, 24
+conversaciones y 9.640 fronteras compactas. Replay de siete días:
+672 fronteras sociales, 313 conversaciones, 414 aristas, 919.605 de
+1.008.000 actor-minutos compactos, 201.600 observaciones de habilidad,
+error máximo 0,005814148/100; paridad canónica de los demás campos,
+informes, planes y percepción. El coste de generar la trayectoria de
+Alex y sus interacciones no está incluido. Gate inicial 765 pasado;
+CI ordinario completo aún en curso al crear esta rama.
+
+Primer recorte de materialización: modo opt-in deferQuietSleep, solo
+registro indexado con aprendizaje reducido. Un sueño estacionario
+compacto sin práctica, secundarias, ingreso, coste ni incidentes
+retiene un anchor y la frontera estricta de fin de actividad,
+medianoche o límite semanal. Solo iniciar si quedan al menos dos
+observaciones interiores; cada frontera emite sus minutos de sueño
+sin recalcular fisiología ni aprendizaje. La geometría continúa
+correcta; el consentimiento descarta el durmiente sin leer necesidades
+obsoletas. Antes de promover, pinzar, leer el estado, cambiar los
+efectos del catálogo o alcanzar la frontera, se proyecta el tiempo
+pendiente con las reglas fisiológicas exactas y decay reducido. Una
+lectura diagnóstica no modifica la representación. Las liquidaciones
+de medianoche y el fin del sueño pasan por el kernel ordinario, sin
+repetir el informe histórico. Si cambia un descriptor, se usa el
+snapshot anterior para el tiempo transcurrido. Los anchors son parte
+de los registros privados, no se guarda un segundo reloj.
+
+Se conserva el rollback de la frontera completa; no se publican
+anchors si otro actor o reserva falla. Cinco pruebas, gate 770:
+lectura/promoción, medianoche y fin, fallo monetario tardío, cambio
+de descriptor, comparación emparejada y replay. El benchmark
+mide el mismo modo mixto, con/ sin anchors; requiere mismos
+planes/contactos/historias/informes/campos no aproximados y diferencias
+de aprendizaje menores que 1e-8 en el día emparejado. Mide despachos,
+deferidos y materializaciones en el avance (no incluye las lecturas
+diagnósticas externas; el tiempo de promoción sí entra en el
+cronómetro). Replay 100/7 días contra el mundo canónico.
+No atribuir ahorro a reducir llamadas sin comprobar CPU/RAM:
+#140 mostró por qué. Sigue habiendo un recorrido de residentes por
+frontera social, no hay todavía cola global persistente de todos
+los NPC ni interacción de Alex/guardado híbrido. No activar el modo
+por defecto. Si no mejora el coste real, aparcar y perfilar antes
+de ampliar a trabajo, viajes u otros efectos.
