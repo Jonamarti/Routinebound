@@ -123,3 +123,50 @@ fronteras de los residentes desconocidos que siguen durmiendo hasta
 minuto 60; compara cada proyección con el motor detallado. No mide una
 ciudad integrada híbrida ni demuestra una mejora de CPU/RAM. Mantener
 las huellas, replays de 28 días y pruebas anteriores sin cambios.
+
+## H2b — agendas compartidas y rutinas compactas autónomas (laboratorio)
+
+Los resultados exactos de H1/H2 (#141, CI 49657201583 y 49657145886)
+fueron 724 pruebas, 134 comprobaciones de sintaxis, 2 LOD1, 0 LOD2,
+98 LOD3 al inicio y 98 despachos compactos frente a 294 visitas de
+15 minutos durante el intervalo aislado de 45 minutos. La rama se
+fusionó sin cambiar el comportamiento del motor activo.
+
+El siguiente laboratorio introduce un pool de agendas inmutables,
+deduplicadas por contenido y codificadas en tramos semanales. Cada
+residente guarda una clave; el pool conserva una única vista densa
+congelada por plantilla para reutilizar el planificador existente.
+No confundir el tamaño serializado de los tramos con RAM real: la
+vista densa compartida y los índices también consumen memoria.
+
+El calendario ejecuta agendas completas de peatones independientes:
+sueño, descanso, trabajo, estudio, entrenamiento, ocio, alimentación,
+aseo, bebida y desplazamientos a pie. Reutiliza el planificador
+canónico para decisiones y rutas; no sustituye viajes por teletransporte.
+Cada evento materializa solo al propietario, hasta fin de actividad,
+medianoche, hidratación o fin del intervalo. La bebida automática
+compatible consume un minuto secundario, no añade tiempo; salario
+por tramo conserva céntimos y resto, comidas se cobran al finalizar,
+y la vivienda se liquida una vez a medianoche. El informe compacta
+movimientos de dinero por causa en vez de guardar recibos por minuto.
+No se calcula aprendizaje detallado ni se inventan contactos.
+
+Los registros compactos son proyecciones explícitas, no nuevos
+guardados canónicos ni una simulación integrada. El laboratorio
+rechaza secundarias activas, incidentes, vehículos, alimentos
+domésticos y operaciones que fallan (por ejemplo overflow).
+No puede saltarse una interrupción o encuentro compartido en una
+futura integración: esa responsabilidad corresponde a H3/H4. Si una
+operación no es compatible, el futuro adaptador deberá materializar
+y usar el motor detallado con rollback; aquí se rechaza la prueba
+sin publicar resultados parciales.
+
+Seis pruebas adicionales: deduplicación y calendario semanal, posición
+en ruta, trabajo/hidratación/medianoche, comida/aseo y continuidad tras
+partir un intervalo, rechazo atómico y un día de 100 individuos reales.
+Para cada residente, comparar con un comando detallado independiente
+las necesidades, actividad, ubicación/posición, slot servido, dinero,
+resto de nómina y totales de tiempo/recursos; no equiparar aprendizaje,
+recibos individuales o encuentros sociales. Gate mínimo 730. El
+registro HYBRID_COMPACT_ROUTINE mide plantillas y despachos de frontera,
+no una aceleración de una ciudad híbrida integrada.
