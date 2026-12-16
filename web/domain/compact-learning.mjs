@@ -5,7 +5,7 @@
 // attention retains the minute recurrence, not fabricated practice.
 // No social encounters, discovery events or progression thresholds here.
 import {validMinute,MAX_MINUTE,MINUTES_PER_WEEK} from './clock.mjs';
-import {advanceMinuteNeeds,readMinuteNeeds,validateMinuteNeeds} from './minute-needs.mjs';
+import {advanceMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,createContinuousNeedsProjection} from './minute-needs.mjs';
 import {learningQuality} from './needs.mjs';
 import {skillKeys,learn,validateMinuteLearning,advanceLearningMinute} from './learning.mjs';
 import {minuteAttention} from './secondary-actions.mjs';
@@ -26,12 +26,15 @@ function idleSkill(next,k,minutes){
  next.skills[k]=clamp(floor+(value-floor)*Math.exp(exponent));
  next.idle[k]=Math.min(MAX_MINUTE,idle+minutes);
 }
-export function advanceReducedIdleLearning(state,minutes){
- validateMinuteLearning(state);
- check(Number.isSafeInteger(minutes)&&minutes>=0&&minutes<=MINUTES_PER_WEEK,'INVALID_REDUCED_LEARNING_SPAN');
+function idleLearningValidated(state,minutes){
  const next=copy(state);
  for(const k of skillKeys)idleSkill(next,k,minutes);
  return next;
+}
+export function advanceReducedIdleLearning(state,minutes){
+ validateMinuteLearning(state);
+ check(Number.isSafeInteger(minutes)&&minutes>=0&&minutes<=MINUTES_PER_WEEK,'INVALID_REDUCED_LEARNING_SPAN');
+ return idleLearningValidated(state,minutes);
 }
 export function advanceReducedLearningSpan(state,needs,activity,descriptor,from,to){
  validateMinuteLearning(state);validateMinuteNeeds(needs);
@@ -42,7 +45,7 @@ export function advanceReducedLearningSpan(state,needs,activity,descriptor,from,
  const skill=descriptor.skill??null,minutes=to-from,p=activity.practicePercent;
  check(skill===null||skillKeys.includes(skill),'INVALID_REDUCED_SKILL');
  const metrics={blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
- if(!minutes||skill===null||p===0)return {learning:advanceReducedIdleLearning(state,minutes),metrics};
+ if(!minutes||skill===null||p===0)return {learning:idleLearningValidated(state,minutes),metrics};
  // All quality samples refer to the pre-minute physiology. A discrete
  // completion or one-minute automatic drink occurs after that sample.
  const quality=n=>learningQuality(readMinuteNeeds(n));
@@ -59,8 +62,11 @@ export function advanceReducedLearningSpan(state,needs,activity,descriptor,from,
  }
  const next=copy(state);
  for(const k of skillKeys)if(k!==skill)idleSkill(next,k,minutes);
- const qualityAt=t=>quality(t===from?needs:advanceMinuteNeeds(needs,
-  {id:activity.id,from,to:t,elapsed:t-from,completed:false},descriptor));
+ // All samples use the same validated anchor and continuous descriptor.
+ // Build lazily: a one-minute practice previously never read need rates.
+ let project=null;
+ const qualityAt=t=>quality(t===from?needs:
+  (project??=createContinuousNeedsProjection(needs,activity.id,descriptor))(t-from));
  // Integrate over the actual executed interval only; absolute block
  // alignment reduces differences when an observation splits a command.
  // Freezing the memory multiplier within a block and trapezoidal
