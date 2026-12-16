@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
+import {Session} from 'node:inspector';
 import {cpus} from 'node:os';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -119,13 +120,88 @@ export function profileIndexedHybrid({npcs=100,mode='deferred',repeats=3}={}){
   limits:'current real fixture supports at most 100 NPCs; no synthetic scaling claim, no cross-mode speedup gate, no attribution inside advanceIndexedSocial'};
 }
 
+// V8 stack sampling of dispatch, separate from the timed phase runs.
+// Sample weights are approximate; unattributed GC/native work is not
+// assigned to a specific application function.
+function frameSource(url){
+ const path=(url??'').replaceAll('\\','/');
+ for(const prefix of ['/web/','/scripts/']){
+  const i=path.lastIndexOf(prefix);
+  if(i>=0)return path.slice(i+1);
+ }
+ return path||'(native or unknown)';
+}
+export function summarizeIndexedDispatchProfile(profile){
+ const byId=new Map(profile.nodes.map(n=>[n.id,n]));
+ const dispatchIds=new Set(),pending=profile.nodes.filter(n=>
+  n.callFrame.functionName==='advanceIndexedSocial'&&
+  frameSource(n.callFrame.url)==='web/application/hybrid-transition-lab.mjs').map(n=>n.id);
+ while(pending.length){
+  const id=pending.pop();
+  if(dispatchIds.has(id))continue;
+  dispatchIds.add(id);
+  pending.push(...(byId.get(id)?.children??[]));
+ }
+ const modules=new Map(),functions=new Map();
+ let dispatchSamples=0,dispatchSampledUs=0,allSampledUs=0;
+ const add=(map,key,fields,us)=>{
+  const e=map.get(key)??{...fields,samples:0,sampledUs:0};
+  e.samples++;e.sampledUs+=us;map.set(key,e);
+ };
+ for(let i=0;i<(profile.samples??[]).length;i++){
+  const id=profile.samples[i],us=profile.timeDeltas?.[i]??0;
+  allSampledUs+=us;
+  if(!dispatchIds.has(id))continue;
+  const frame=byId.get(id)?.callFrame;
+  if(!frame)continue;
+  dispatchSamples++;dispatchSampledUs+=us;
+  const source=frameSource(frame.url),name=frame.functionName||'(anonymous)';
+  add(modules,source,{source},us);
+  add(functions,source+'\0'+name,{source,function:name},us);
+ }
+ const order=(a,b)=>b.sampledUs-a.sampledUs||b.samples-a.samples||a.source.localeCompare(b.source);
+ return {sampleCount:profile.samples?.length??0,durationUs:profile.endTime-profile.startTime,
+  allSampledUs,dispatchSamples,dispatchSampledUs,
+  modules:[...modules.values()].sort(order),functions:[...functions.values()].sort(order),
+  scope:'sampled leaf stacks under advanceIndexedSocial; other phases, root GC and unclassified work excluded; not exact CPU attribution'};
+}
+
+export async function sampleIndexedHybridDispatch({npcs=100,mode='deferred',repeats=3}={}){
+ assert(sizes.includes(npcs),'Unsupported integrated NPC fixture');
+ assert(modes.includes(mode),'Unknown hybrid profile mode');
+ assert(Number.isSafeInteger(repeats)&&repeats>=1&&repeats<=9,'Invalid repeats');
+ const f=fixture(npcs),inputHash=fingerprint([f.world,f.observers]),warm=onePass(f,mode);
+ const session=new Session();session.connect();
+ const post=(method,params={})=>new Promise((resolve,reject)=>
+  session.post(method,params,(err,value)=>err?reject(err):resolve(value)));
+ try{
+  await post('Profiler.enable');await post('Profiler.setSamplingInterval',{interval:1000});
+  await post('Profiler.start');
+  let profile;
+  try{
+   for(let i=0;i<repeats;i++){
+    const r=onePass(f,mode);
+    assert.equal(r.fingerprint,warm.fingerprint);assert.deepEqual(r.metrics,warm.metrics);
+    assert.equal(fingerprint([f.world,f.observers]),inputHash,'Fixture changed');
+   }
+  }finally{({profile}=await post('Profiler.stop'));}
+  return {npcs,mode,repeats,node:process.version,cpuModel:cpus()[0]?.model,
+   fingerprint:warm.fingerprint,...summarizeIndexedDispatchProfile(profile)};
+ }finally{session.disconnect();}
+}
+
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const options={npcs:100,mode:'deferred',repeats:3},seen=new Set();
+ let cpu=false;
  for(const a of process.argv.slice(2)){
+  if(a==='--cpu'){assert(!cpu,'Duplicate --cpu');cpu=true;continue;}
   const m=/^--(npcs|mode|repeats)=(.+)$/.exec(a);
   assert(m,'Invalid profile argument '+a);assert(!seen.has(m[1]),'Duplicate '+m[1]);seen.add(m[1]);
   options[m[1]]=m[1]==='mode'?m[2]:Number(m[2]);
  }
  const selected=options.mode==='all'?modes:[options.mode];
- for(const mode of selected)console.log('HYBRID_PHASE_PROFILE '+JSON.stringify(profileIndexedHybrid({...options,mode})));
+ for(const mode of selected){
+  console.log('HYBRID_PHASE_PROFILE '+JSON.stringify(profileIndexedHybrid({...options,mode})));
+  if(cpu)console.log('HYBRID_DISPATCH_CPU '+JSON.stringify(await sampleIndexedHybridDispatch({...options,mode})));
+ }
 }
