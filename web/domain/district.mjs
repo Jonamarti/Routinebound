@@ -1,6 +1,7 @@
 // #38 L2a: granular district infrastructure. The legacy hourly world is
 // unchanged. Additional nodes are leaves of the old pedestrian graph.
 import {world} from '../world.mjs';
+import {createScaleDistrictPlan} from './scale-district-catalog.mjs';
 const freeze=o=>Object.freeze(o);
 const makeUnits=(id,floors)=>freeze(Array.from({length:floors*4},(_,i)=>
  freeze({id:id+'-'+(i+1),floor:1+Math.floor(i/4),number:1+i%4})));
@@ -44,11 +45,22 @@ export const districtWalkingEdges=freeze([
  freeze(['school2','home5',320]),freeze(['home5','home6',240]),
  freeze(['home5','work7',240]),freeze(['home5','work8',320]),freeze(['home5','school4',320]),freeze(['home5','gym2',400])
 ]);
-const places=new Map(districtPlaces.map(p=>[p.id,p]));
-const buildings=new Map(districtBuildings.map(b=>[b.place,b]));
-const residences=new Map(districtBuildings.flatMap(b=>b.units.map(u=>[u.id,
+// Extended topology is available to the simulation; the legacy catalogue
+// remains the presentation/reference catalogue for existing games.
+const scale=createScaleDistrictPlan(1000);
+const scalePlaces=scale.sectors.flatMap((sector,i)=>sector.places.map(p=>freeze({
+ id:p.id,name:p.id,icon:p.kind==='home'?'⌂':'·',
+ x:130+(i%6)*100+p.xMeters/10,y:30+Math.floor(i/6)*100+p.yMeters/10,
+ description:'Sector experimental '+sector.id
+})));
+export const simulationPlaces=freeze([...districtPlaces,...scalePlaces]);
+export const simulationWalkingEdges=freeze([...districtWalkingEdges,...scale.edges]);
+const places=new Map(simulationPlaces.map(p=>[p.id,p]));
+const buildings=new Map([...districtBuildings,...scale.buildings].map(b=>[b.place,b]));
+const residences=new Map([...districtBuildings,...scale.buildings].flatMap(b=>b.units.map(u=>[u.id,
  freeze({unit:u.id,building:b.id,place:b.place,capacity:2})])));
 const capacities=freeze({
+ ...Object.fromEntries(scale.places.filter(p=>p.capacity!==null).map(p=>[p.id,freeze({label:p.kind,limit:p.capacity})])),
  work:freeze({label:'Puestos de trabajo',limit:10}),
  work2:freeze({label:'Puestos de trabajo',limit:10}),
  work3:freeze({label:'Puestos de trabajo',limit:10}),
@@ -68,6 +80,7 @@ export const residenceForUnit=id=>residences.get(id)??null;
 export const districtPlaceCapacity=id=>Object.hasOwn(capacities,id)?capacities[id]:null;
 const workplaceIds=new Set(['work','work2','work3','work4','work5','work6','work7','work8']),studyPlaceIds=new Set(['school','school2','school3','school4']);
 const socialPlaceIds=new Set(['park','park2']),trainingPlaceIds=new Set(['gym','gym2']);
+for(const p of scale.places){if(p.kind==='work')workplaceIds.add(p.id);if(p.kind==='study')studyPlaceIds.add(p.id);if(p.kind==='social')socialPlaceIds.add(p.id);if(p.kind==='training')trainingPlaceIds.add(p.id);}
 export const socialPlaceCapacity=id=>socialPlaceIds.has(id)?capacities[id].limit:0;
 export const trainingPlaceCapacity=id=>trainingPlaceIds.has(id)?capacities[id].limit:0;
 export const workplaceCapacity=id=>workplaceIds.has(id)?capacities[id].limit:0;
