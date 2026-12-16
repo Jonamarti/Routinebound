@@ -122,6 +122,23 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/compare-indexed-social.mjs --npcs=100 --pairs=5 --repeats=3 --days=7 --deferQuietSleep=true
+  quiet-work-audit:
+    # Isolate paid anchors on top of the validated sleep experiment.
+    if: github.event_name == 'pull_request' && github.head_ref == 'perf/quiet-compact-work-anchors'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare sleep-only vs sleep and paid anchors and replay one week
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/compare-indexed-social.mjs --npcs=100 --pairs=5 --repeats=3 --days=7 --deferQuietSleep=true --deferQuietWork=true
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

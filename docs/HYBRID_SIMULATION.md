@@ -602,3 +602,57 @@ frontera social, no hay todavía cola global persistente de todos
 los NPC ni interacción de Alex/guardado híbrido. No activar el modo
 por defecto. Si no mejora el coste real, aparcar y perfilar antes
 de ampliar a trabajo, viajes u otros efectos.
+
+## H4e — anchors de trabajo remunerado sin duplicar salario
+
+H4d #146 se fusionó en c97f095961cd3817300cd5e1658c97ac22acaf4e
+tras CI 49670352796/49670326856: 770 pruebas, 156 comprobaciones
+de sintaxis, todas las huellas previas iguales. Audit 152992501171,
+mismo motor mixto: 373,139 a 349,742 ms/día, ratio emparejado 0,940
+(0,912–0,956), CPU 0,895, RSS pico 0,983 (rango cruza 1), heap 1,006.
+9.640 a 8.138 despachos compactos MÁS 751 liquidaciones de anchor;
+1.502 slices diferidos. Replay de siete días, 313 conversaciones,
+11.038 slices diferidos y huella común idéntica. No ahorro de RAM
+demostrado, ni activación en partidas. H4c desplegado 32c97486.
+
+H4e añade un opt-in separado deferQuietWork. El trabajo estacionario
+sin habilidad, secundaria, coste ni incidente es incompatible con
+la conversación de ocio autónoma. Se anclan necesidades y
+desentrenamiento, NO el saldo. Cada slice de 15 minutos liquida
+salario y carry mediante settlePaidMinutes, genera su ledger
+exacto y deja el dinero en el minuto de la lease. El minuto del
+registro fisiológico queda anclado; nunca confundir ambos campos
+en inspectRepresentations, que sigue siendo solo diagnóstico.
+Antes de leer, promover o ejecutar una frontera ordinaria se
+materializan necesidades e idle con el descriptor anterior,
+sin volver a pagar. El catálogo debe tener salario positivo,
+lugar de trabajo canónico y efectos escalares válidos.
+
+La frontera estricta incluye fin de actividad, medianoche,
+límite semanal y primera caída de hidratación por debajo de
+30 puntos cuando se activa bebida automática. El kernel
+ordinario ejecuta toda frontera que pueda contener el cruce,
+incluido el minuto de bebida, nunca se anticipa ni se omite.
+Política de hidratación desactivada conserva su semántica.
+Una modificación de tarifa o efectos reconcilia primero la lease
+con su snapshot y el saldo ya abonado. Overflow y otros errores
+descartan todo el lote, conservan saldo, reloj, reservas y anchors
+anteriores; el salario no se anticipa a un evento futuro.
+Ascenso/pin/readActor y vistas públicas proyectan al minuto actual.
+No se permite usar este criterio de disponibilidad en un futuro
+encuentro secundario con Alex sin una barrera de materialización.
+
+Seis pruebas nuevas: fracción salarial con tarifa no divisible,
+promoción y lecturas, cruce estricto de hidratación, medianoche
+y cambio de tarifa/efectos, overflow tardío de un trabajador
+compacto y rechazo de descriptores no soportados, más comparator
+y replay cortos. Gate 776. Audit dedicado 100 NPC / cinco pares
+alternados, tres repeticiones, compara sleep-only contra
+sleep+work, no contra detallado, para aislar el coste incremental.
+Conserva huella de todos los informes/planes/contactos/historias,
+contadores idle y error de aprendizaje <1e-8 entre los dos
+modos reducidos; replay de siete días contra canónico. Contar
+liquidaciones diferidas además de despachos evitados. No activar
+por defecto ni afirmar ahorro antes de la medición. Queda el
+barrido por frontera de 15 min, interacción con jugador,
+persistencia híbrida y escala >100 habitantes.
