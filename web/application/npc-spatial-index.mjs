@@ -5,14 +5,14 @@
 // change feed is mandatory for cancellations, departures and arrivals.
 import {validMinute} from '../domain/clock.mjs';
 import {districtPlace,isResidentialPlace,residenceForUnit} from '../domain/district.mjs';
-import {walkingGraph,validateWalkingPosition,validateWalkingRoute,walkingProgress,samePosition,currentWalkingPosition} from '../domain/walking.mjs';
+import {simulationWalkingGraph,validateWalkingPosition,validateWalkingRoute,walkingProgress,samePosition,currentWalkingPosition} from '../domain/walking.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcPerceptionMeters,pedestrian,streetDistance} from './npc-perception.mjs';
 import {EventQueue} from './event-queue.mjs';
 
 const check=(ok,code)=>{if(!ok)throw new RangeError(code);};
-const edges=new Map(walkingGraph.edges.map(e=>[e.id,e])),incident=new Map();
+const edges=new Map(simulationWalkingGraph.edges.map(e=>[e.id,e])),incident=new Map();
 for(const e of edges.values())for(const node of [e.a,e.b]){
  const list=incident.get(node)??[];list.push(e.id);incident.set(node,list);
 }
