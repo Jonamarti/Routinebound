@@ -146,6 +146,23 @@ jobs:
           for mode in detailed mixed deferred; do
             node scripts/profile-indexed-hybrid.mjs --npcs=100 --mode="$mode" --repeats=3 --cpu
           done
+  hybrid-owned-draft-audit:
+    # Same-mode comparison; candidate never changes the production world.
+    if: github.event_name == 'pull_request' && github.head_ref == 'perf/hybrid-owned-drafts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare ordinary and owned drafts and replay seven days
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/audit-hybrid-owned-drafts.mjs
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
