@@ -61,8 +61,8 @@ function fixture(npcs,days){
  for(let t=interval;t<=days*1440;t+=interval)observers.push(observerStep(observers.at(-1)));
  return {world,ids,roster,observers};
 }
-function labFor(f,deferQuietSleep=false){
- const lab=createHybridTransitionLab({learningMode:'reduced',deferQuietSleep});
+function labFor(f,deferQuietSleep=false,deferQuietWork=false){
+ const lab=createHybridTransitionLab({learningMode:'reduced',deferQuietSleep,deferQuietWork});
  lab.enableIndexedSocial(f.world);
  return {lab,policy:createDynamicHybridDetailPolicy()};
 }
@@ -97,10 +97,10 @@ function addWindow(total,out){
  total.frontierDispatches+=m.frontierDispatches;total.practiceBlocks+=m.learning.blocks;
  total.started+=out.started.length;total.completed+=out.completed.length;total.socialPromotions+=out.promotions.length;
  for(const k of ['geometryChanges','consentChecks','candidateChecks'])total[k]+=out.socialMetrics[k];
- if(m.quietSleep){
-  const q=total.quietSleep??={starts:0,deferredSlices:0,deferredMinutes:0,settlements:0,settledMinutes:0,peakPending:0};
-  for(const k of ['starts','deferredSlices','deferredMinutes','settlements','settledMinutes'])q[k]+=m.quietSleep[k];
-  q.peakPending=Math.max(q.peakPending,m.quietSleep.pending);
+ for(const kind of ['quietSleep','quietWork'])if(m[kind]){
+  const q=total[kind]??={starts:0,deferredSlices:0,deferredMinutes:0,settlements:0,settledMinutes:0,peakPending:0};
+  for(const k of ['starts','deferredSlices','deferredMinutes','settlements','settledMinutes'])q[k]+=m[kind][k];
+  q.peakPending=Math.max(q.peakPending,m[kind].pending);
  }
 }
 function sample(lab,ids){
@@ -127,7 +127,7 @@ function compareLearning(a,b){
  return {samples,maxSkillError,maxMemoryError,meanSkillError:skillSum/samples,meanMemoryError:memorySum/samples};
 }
 function onePass(f,mode){
- const driver=labFor(f,mode==='deferred'),metrics=totals(),trace=createHash('sha256');
+ const driver=labFor(f,mode==='deferred'||mode==='deferred-work',mode==='deferred-work'),metrics=totals(),trace=createHash('sha256');
  let wall=0,cpuMs=0,projectionBytes=0;
  const record=value=>{const raw=encode(value);trace.update(raw);projectionBytes+=Buffer.byteLength(raw);};
  // Includes actual indexed queries, dynamic classification, detail
@@ -156,7 +156,7 @@ function onePass(f,mode){
   saveBytes:projectionBytes,stateBytes,skills:observed.skills};
 }
 function worker({mode,npcs,repeats}){
- validateCohort(npcs);assert(['detailed','mixed','deferred'].includes(mode)&&integer(repeats,1,9));
+ validateCohort(npcs);assert(['detailed','mixed','deferred','deferred-work'].includes(mode)&&integer(repeats,1,9));
  let f=fixture(npcs,1);const inputHash=digest(encode(f.world)),observerHash=digest(encode(f.observers));
  let warm=onePass(f,mode);
  const expected={fingerprint:warm.fingerprint,saveBytes:warm.saveBytes,stateBytes:warm.stateBytes,skills:warm.skills,metrics:warm.metrics,spatial:warm.spatial};
@@ -188,9 +188,13 @@ function ratios(samples,read){
  return {detailedMedian:round(median(base)),mixedMedian:round(median(head)),ratioMedian:round(median(r)),
   ratioRange:[round(Math.min(...r)),round(Math.max(...r))]};
 }
-export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep=false}={}){
- validateCohort(npcs);assert(integer(pairs,1,9)&&integer(repeats,1,9)&&typeof deferQuietSleep==='boolean');
- const baseMode=deferQuietSleep?'mixed':'detailed',headMode=deferQuietSleep?'deferred':'mixed';
+export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep=false,deferQuietWork=false}={}){
+ validateCohort(npcs);assert(integer(pairs,1,9)&&integer(repeats,1,9)&&typeof deferQuietSleep==='boolean'&&
+  typeof deferQuietWork==='boolean'&&(!deferQuietWork||deferQuietSleep));
+ // Work experiment isolates its incremental cost: both sides use the
+ // validated opt-in sleep path, only the candidate uses paid anchors.
+ const baseMode=deferQuietWork?'deferred':deferQuietSleep?'mixed':'detailed';
+ const headMode=deferQuietWork?'deferred-work':deferQuietSleep?'deferred':'mixed';
  const samples=[],learningErrors=[];
  for(let i=0;i<pairs;i++){
   const order=i%2===0?'base-head':'head-base';let base,head;
@@ -202,6 +206,7 @@ export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep
    for(const k of ['compactActorMinutes','detailedActorMinutes','promotions','socialPromotions','demotions','relabels'])
     assert.equal(base.metrics[k],head.metrics[k],k+' differs');
    assert(head.metrics.quietSleep.deferredSlices>0);
+   if(deferQuietWork){assert.deepEqual(base.metrics.quietSleep,head.metrics.quietSleep);assert(head.metrics.quietWork.deferredSlices>0);}
   }else assert.equal(base.metrics.compactActorMinutes,0);
   assert.equal(base.metrics.actorMinutes,head.metrics.actorMinutes);
   for(const k of ['boundaries','observedContacts','started','completed','geometryChanges','consentChecks','candidateChecks'])
@@ -210,7 +215,7 @@ export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep
   const error=compareLearning(base.skills,head.skills);
   // Same reduced model; only mathematically equivalent idle splitting
   // differs. Do not spend the full detailed-vs-reduced error budget.
-  if(deferQuietSleep)assert(error.maxSkillError<1e-8&&error.maxMemoryError<1e-8,'Quiet sleep changed learning model');
+  if(deferQuietSleep)assert(error.maxSkillError<1e-8&&error.maxMemoryError<1e-8,'Quiet anchor changed learning model');
   learningErrors.push(error);
   if(samples.length){
    assert.deepEqual(base.skills,samples[0].base.skills);assert.deepEqual(head.skills,samples[0].head.skills);
@@ -225,16 +230,17 @@ export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep
   postGcRssBytes:ratios(samples,r=>r.memory.postGcRssBytes),postGcHeapUsedBytes:ratios(samples,r=>r.memory.postGcHeapUsedBytes),
   representationBytes:ratios(samples,r=>r.stateBytes),detailedMetrics:samples[0].base.metrics,mixedMetrics:samples[0].head.metrics,
   spatial:samples[0].head.spatial,learningErrors:learningErrors[0],
-  scope:deferQuietSleep?'same mixed indexed NPC-only kernel, eager vs quiet sleep anchors; no player interaction or production integration':
+  scope:deferQuietWork?'same mixed indexed NPC-only kernel, sleep anchors vs sleep and paid work anchors; no player interaction or production integration':
+   deferQuietSleep?'same mixed indexed NPC-only kernel, eager vs quiet sleep anchors; no player interaction or production integration':
    'same indexed NPC-only social kernel; real observer trace and dynamic detail policy; no player interaction or production integration',
   resourceScope:'whole fresh worker; final actual lab/policy/index live; diagnostic JSON includes social state but is not a game save or index serialization'};
 }
 // Independent canonical oracle at every boundary. No reference actor
 // feeds the mixed registry after initialization. The external observer
 // trace is checked against Alex's actual canonical player state.
-export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false}={}){
- assert.equal(typeof deferQuietSleep,'boolean');
- const f=fixture(npcs,days),driver=labFor(f,deferQuietSleep),oracle=createDynamicHybridDetailPolicy(),metrics=totals(),trace=createHash('sha256');
+export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false,deferQuietWork=false}={}){
+ assert.equal(typeof deferQuietSleep,'boolean');assert.equal(typeof deferQuietWork,'boolean');
+ const f=fixture(npcs,days),driver=labFor(f,deferQuietSleep,deferQuietWork),oracle=createDynamicHybridDetailPolicy(),metrics=totals(),trace=createHash('sha256');
  let world=f.world,maxSkillError=0,maxMemoryError=0,samples=0;
  const checkpoints=[];
  function verifyObservation(o){
@@ -269,7 +275,7 @@ export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false
   }
  }
  assert.equal(metrics.actorMinutes,npcs*days*1440);assert.equal(checkpoints.length,days);
- return {npcs,days,deferQuietSleep,...metrics,samples,maxSkillError,maxMemoryError,traceFingerprint:trace.digest('hex'),
+ return {npcs,days,deferQuietSleep,...(deferQuietWork?{deferQuietWork}:{}),...metrics,samples,maxSkillError,maxMemoryError,traceFingerprint:trace.digest('hex'),
   spatial:driver.lab.socialView().spatial,checkpoints,
   scope:'NPC-only indexed social replay against the actual canonical world every 15 minutes; independent mixed state; only canonical reload'};
 }
@@ -280,12 +286,13 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
  }else{
   const o={npcs:100,pairs:5,repeats:3,days:7},seen=new Set();
   for(const a of argv){
-   const m=/^--(npcs|pairs|repeats|days|deferQuietSleep)=(\d+|true|false)$/.exec(a);
+   const m=/^--(npcs|pairs|repeats|days|deferQuietSleep|deferQuietWork)=(\d+|true|false)$/.exec(a);
    assert(m,'Invalid indexed social argument '+a);assert(!seen.has(m[1]));seen.add(m[1]);
-   if(m[1]==='deferQuietSleep'){assert(['true','false'].includes(m[2]));o[m[1]]=m[2]==='true';}
+   if(m[1]==='deferQuietSleep'||m[1]==='deferQuietWork'){assert(['true','false'].includes(m[2]));o[m[1]]=m[2]==='true';}
    else{assert(/^\d+$/.test(m[2]));o[m[1]]=Number(m[2]);}
   }
-  console.log((o.deferQuietSleep?'HYBRID_QUIET_SLEEP_PAIRED ':'HYBRID_INDEXED_PAIRED ')+JSON.stringify(compareIndexedSocial(o)));
-  console.log((o.deferQuietSleep?'HYBRID_QUIET_SLEEP_REPLAY ':'HYBRID_INDEXED_REPLAY ')+JSON.stringify(verifyIndexedSocialReplay(o)));
+  const tag=o.deferQuietWork?'HYBRID_QUIET_WORK':o.deferQuietSleep?'HYBRID_QUIET_SLEEP':'HYBRID_INDEXED';
+  console.log(tag+'_PAIRED '+JSON.stringify(compareIndexedSocial(o)));
+  console.log(tag+'_REPLAY '+JSON.stringify(verifyIndexedSocialReplay(o)));
  }
 }
