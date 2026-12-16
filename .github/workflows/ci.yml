@@ -122,6 +122,30 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/compare-indexed-social.mjs --npcs=100 --pairs=5 --repeats=3 --days=7 --deferQuietSleep=true
+  indexed-hybrid-phase-audit:
+    # Diagnostic timings and CPU samples on a separate runner, outside the
+    # ordinary test suite. No cross-mode speed or correctness claim.
+    if: github.event_name == 'pull_request' && github.head_ref == 'perf/indexed-hybrid-phase-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Profile actual indexed cohort at 25 and 50 residents
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/profile-indexed-hybrid.mjs --npcs=25 --mode=deferred --repeats=3
+          node scripts/profile-indexed-hybrid.mjs --npcs=50 --mode=deferred --repeats=3
+      - name: Profile actual indexed 100-resident cohort in all modes with CPU attribution
+        run: |
+          for mode in detailed mixed deferred; do
+            node scripts/profile-indexed-hybrid.mjs --npcs=100 --mode="$mode" --repeats=3 --cpu
+          done
   package:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
