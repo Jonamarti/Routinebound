@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {profileIndexedHybrid} from '../scripts/profile-indexed-hybrid.mjs';
+
+test('indexed hybrid profile accounts for every real boundary and phase without changing the fixture',()=>{
+ const r=profileIndexedHybrid({npcs:4,mode:'deferred',repeats:1});
+ assert.equal(r.metrics.boundaries,96);
+ assert.equal(r.metrics.actorMinutes,5760);
+ assert.equal(r.metrics.planRows,388);
+ assert.match(r.fingerprint,/^[a-f0-9]{64}$/);
+ const phases=Object.fromEntries(r.phases.map(p=>[p.name,p]));
+ assert.equal(phases.advanceIndexedSocial.calls,96);
+ for(const k of ['socialView','indexedContacts','reconcileDetail','applyDetailPlan'])assert.equal(phases[k].calls,97);
+ assert.equal(phases.setup.calls,1);
+ assert.equal(phases.verification.calls,98);
+ for(const p of r.phases){
+  assert(Number.isFinite(p.wallMedianMs)&&p.wallMedianMs>=0);
+  assert(Number.isFinite(p.cpuMedianMs)&&p.cpuMedianMs>=0);
+ }
+ assert(r.coreWallMedianMs>0);
+ const sum=r.phases.reduce((s,p)=>s+(p.coreWallSharePercent??0),0);
+ assert(Math.abs(sum-100)<.01);
+ console.log('HYBRID_PHASE_PROFILE_SMOKE '+JSON.stringify(r));
+});
+test('indexed hybrid phase profile refuses unsupported real population and invalid options',()=>{
+ assert.throws(()=>profileIndexedHybrid({npcs:250}),/Unsupported/);
+ assert.throws(()=>profileIndexedHybrid({mode:'unknown'}),/Unknown/);
+ assert.throws(()=>profileIndexedHybrid({repeats:0}),/Invalid repeats/);
+});
