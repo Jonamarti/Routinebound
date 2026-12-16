@@ -96,7 +96,7 @@ function tryPrivateDraft(actor){
 // Internal helper; the caller must keep the scope private until the public
 // command commits or fails. Do not retain or expose any intermediate actor.
 // The engine never mutates a week under the allowlisted NPC commands.
-export function createNpcDraftScope(){
+export function createNpcDraftScope({freezeOwnedWeeks=false}={}){
  const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet(),studentWeeks=new WeakMap();
  let capacitySnapshot=null,rosterSnapshot=null;
  const scope=(actor,command,metrics=null)=>{
@@ -118,7 +118,14 @@ export function createNpcDraftScope(){
   }
   if(metrics)metrics.npcFullDraftClones++;
   const draft=structuredClone(actor);
-  if(detachableWeek(draft))ownedWeeks.add(draft.week);
+  if(detachableWeek(draft)){
+   // The experimental hybrid registry may keep a private scope across
+   // committed social boundaries. Freeze only its detached ordinary week,
+   // so even accidental internal mutation cannot invalidate the cache.
+   // Native public projections remain detached and mutable.
+   if(freezeOwnedWeeks){for(const day of draft.week)Object.freeze(day);Object.freeze(draft.week);}
+   ownedWeeks.add(draft.week);
+  }
   return draft;
  };
  // Only detached, ordinary, non-aliased weeks are eligible. The private

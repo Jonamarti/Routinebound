@@ -61,8 +61,8 @@ function fixture(npcs,days){
  for(let t=interval;t<=days*1440;t+=interval)observers.push(observerStep(observers.at(-1)));
  return {world,ids,roster,observers};
 }
-function labFor(f,deferQuietSleep=false){
- const lab=createHybridTransitionLab({learningMode:'reduced',deferQuietSleep});
+function labFor(f,deferQuietSleep=false,reuseDetailedDrafts=false){
+ const lab=createHybridTransitionLab({learningMode:'reduced',deferQuietSleep,reuseDetailedDrafts});
  lab.enableIndexedSocial(f.world);
  return {lab,policy:createDynamicHybridDetailPolicy()};
 }
@@ -97,6 +97,10 @@ function addWindow(total,out){
  total.frontierDispatches+=m.frontierDispatches;total.practiceBlocks+=m.learning.blocks;
  total.started+=out.started.length;total.completed+=out.completed.length;total.socialPromotions+=out.promotions.length;
  for(const k of ['geometryChanges','consentChecks','candidateChecks'])total[k]+=out.socialMetrics[k];
+ if(m.detailedDrafts){
+  const d=total.detailedDrafts??={};
+  for(const [k,v] of Object.entries(m.detailedDrafts))d[k]=(d[k]??0)+v;
+ }
  if(m.quietSleep){
   const q=total.quietSleep??={starts:0,deferredSlices:0,deferredMinutes:0,settlements:0,settledMinutes:0,peakPending:0};
   for(const k of ['starts','deferredSlices','deferredMinutes','settlements','settledMinutes'])q[k]+=m.quietSleep[k];
@@ -127,7 +131,8 @@ function compareLearning(a,b){
  return {samples,maxSkillError,maxMemoryError,meanSkillError:skillSum/samples,meanMemoryError:memorySum/samples};
 }
 function onePass(f,mode){
- const driver=labFor(f,mode==='deferred'),metrics=totals(),trace=createHash('sha256');
+ const owned=mode.endsWith('-owned');mode=mode.replace(/-owned$/,'');
+ const driver=labFor(f,mode==='deferred',owned),metrics=totals(),trace=createHash('sha256');
  let wall=0,cpuMs=0,projectionBytes=0;
  const record=value=>{const raw=encode(value);trace.update(raw);projectionBytes+=Buffer.byteLength(raw);};
  // Includes actual indexed queries, dynamic classification, detail
@@ -156,7 +161,7 @@ function onePass(f,mode){
   saveBytes:projectionBytes,stateBytes,skills:observed.skills};
 }
 function worker({mode,npcs,repeats}){
- validateCohort(npcs);assert(['detailed','mixed','deferred'].includes(mode)&&integer(repeats,1,9));
+ validateCohort(npcs);assert(['detailed','mixed','deferred','detailed-owned','deferred-owned'].includes(mode)&&integer(repeats,1,9));
  let f=fixture(npcs,1);const inputHash=digest(encode(f.world)),observerHash=digest(encode(f.observers));
  let warm=onePass(f,mode);
  const expected={fingerprint:warm.fingerprint,saveBytes:warm.saveBytes,stateBytes:warm.stateBytes,skills:warm.skills,metrics:warm.metrics,spatial:warm.spatial};
@@ -229,12 +234,43 @@ export function compareIndexedSocial({npcs=100,pairs=5,repeats=3,deferQuietSleep
    'same indexed NPC-only social kernel; real observer trace and dynamic detail policy; no player interaction or production integration',
   resourceScope:'whole fresh worker; final actual lab/policy/index live; diagnostic JSON includes social state but is not a game save or index serialization'};
 }
+// Paired exact same-mode comparison. Only the private detailed draft
+// mechanism differs; the reduced learning model and all actor work match.
+export function compareHybridOwnedDrafts({npcs=100,pairs=5,repeats=3,mode='deferred'}={}){
+ validateCohort(npcs);assert(integer(pairs,1,9)&&integer(repeats,1,9)&&['detailed','deferred'].includes(mode));
+ const samples=[],headMode=mode+'-owned';
+ for(let i=0;i<pairs;i++){
+  const order=i%2===0?'base-head':'head-base';let base,head;
+  if(order==='base-head'){base=child(mode,npcs,repeats);head=child(headMode,npcs,repeats);}
+  else{head=child(headMode,npcs,repeats);base=child(mode,npcs,repeats);}
+  assert(base.memory.gcAvailable&&head.memory.gcAvailable);
+  assert.equal(base.mode,mode);assert.equal(head.mode,headMode);
+  const {detailedDrafts,...metrics}=head.metrics;
+  assert(detailedDrafts.npcGuardedDraftClones>0&&detailedDrafts.npcDenseWeekCacheHits>0);
+  assert.deepEqual(metrics,base.metrics);
+  assert.deepEqual(base.skills,head.skills);assert.deepEqual(base.spatial,head.spatial);
+  assert.equal(base.stateBytes,head.stateBytes);assert.equal(base.fingerprint,head.fingerprint);
+  assert.equal(base.saveBytes,head.saveBytes);
+  if(samples.length){
+   assert.deepEqual(base.metrics,samples[0].base.metrics);
+   assert.deepEqual(head.metrics,samples[0].head.metrics);
+   assert.deepEqual(base.skills,samples[0].base.skills);
+  }
+  samples.push({base,head,order});
+ }
+ const {saveBytes:commonProjectionBytes,...paired}=summarizePairs(samples);
+ return {npcs,mode,repeats,...paired,commonProjectionBytes,node:process.version,cpuModel:cpus()[0]?.model,
+  cpuMs:ratios(samples,r=>r.cpuMs),peakRssKiB:ratios(samples,r=>r.memory.peakRssKiB),
+  postGcHeapUsedBytes:ratios(samples,r=>r.memory.postGcHeapUsedBytes),
+  detailedDrafts:samples[0].head.metrics.detailedDrafts,metrics:samples[0].base.metrics,
+  scope:'same indexed NPC-only mode, native detailed drafts vs private frozen agenda reuse; no public engine activation'};
+}
 // Independent canonical oracle at every boundary. No reference actor
 // feeds the mixed registry after initialization. The external observer
 // trace is checked against Alex's actual canonical player state.
-export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false}={}){
+export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false,reuseDetailedDrafts=false}={}){
  assert.equal(typeof deferQuietSleep,'boolean');
- const f=fixture(npcs,days),driver=labFor(f,deferQuietSleep),oracle=createDynamicHybridDetailPolicy(),metrics=totals(),trace=createHash('sha256');
+ const f=fixture(npcs,days),driver=labFor(f,deferQuietSleep,reuseDetailedDrafts),oracle=createDynamicHybridDetailPolicy(),metrics=totals(),trace=createHash('sha256');
  let world=f.world,maxSkillError=0,maxMemoryError=0,samples=0;
  const checkpoints=[];
  function verifyObservation(o){
