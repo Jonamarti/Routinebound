@@ -1,6 +1,6 @@
 // #33 A: explicit pedestrian graph for the fictitious district. Metres are
 // provisional world-scale values, not distances inferred from screen pixels.
-import {districtPlaces,districtWalkingEdges} from './district.mjs';
+import {districtPlaces,districtWalkingEdges,simulationPlaces,simulationWalkingEdges} from './district.mjs';
 import {carRules,carFuelRequired,validateCarFuel} from './car.mjs';
 import {busRules,nextBusService} from './bus-service.mjs';
 import {validMinute,addMinutes,MINUTES_PER_DAY} from './clock.mjs';
@@ -9,14 +9,19 @@ export const walkingMetersPerMinute=80;
 export const bicycleMetersPerMinute=240;
 export const travelSpeeds=Object.freeze({walk:walkingMetersPerMinute,bike:bicycleMetersPerMinute,car:carRules.metersPerMinute});
 export const bicycleRules=Object.freeze({costCents:'12000',purchaseMinutes:10,shop:'work'});
-const nodes=Object.freeze(Object.fromEntries(districtPlaces.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
+const nodes=Object.freeze(Object.fromEntries(simulationPlaces.map(p=>[p.id,Object.freeze({x:p.x,y:p.y})])));
 const edges=Object.freeze([
  ['home','work',960],['home','park',880],['work','gym',880],['park','gym',960],
  ['home','school',640],['work','school',640],['park','school',640],['gym','school',640],
- ...districtWalkingEdges
+ ...simulationWalkingEdges
 ].map(([a,b,meters])=>Object.freeze({id:a+':'+b,a,b,meters})));
-export const walkingGraph=Object.freeze({nodes,edges});
-const edgeById=id=>edges.find(e=>e.id===id);
+const legacyNodes=Object.freeze(Object.fromEntries(districtPlaces.map(p=>[p.id,nodes[p.id]])));
+const legacyEdges=Object.freeze(edges.slice(0,8+districtWalkingEdges.length));
+export const walkingGraph=Object.freeze({nodes:legacyNodes,edges:legacyEdges});
+export const simulationWalkingGraph=Object.freeze({nodes,edges});
+const byId=new Map(edges.map(e=>[e.id,e])),incident=new Map();
+for(const e of edges)for(const n of [e.a,e.b]){const a=incident.get(n)??[];a.push(e);incident.set(n,a);}
+const edgeById=id=>byId.get(id);
 const isNode=id=>typeof id==='string'&&Object.hasOwn(nodes,id);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 export function nodePosition(node){check(isNode(node),'NO_ROUTE');return {node};}
@@ -49,7 +54,7 @@ function shortest(from,to,mode){
   if(seen.has(p.node))continue;
   if(p.node===to)return p.segments;
   seen.add(p.node);
-  for(const e of edges){
+  for(const e of (incident.get(p.node)??[])){
    if(mode==='car'&&!carEdgeAllowed(e))continue;
    if(e.a!==p.node&&e.b!==p.node)continue;
    const forward=e.a===p.node,node=forward?e.b:e.a;
