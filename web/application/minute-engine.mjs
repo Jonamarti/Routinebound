@@ -477,6 +477,21 @@ function validateLabPair(session,pair){
  }
  return duration;
 }
+// Internal experimental registry dispatch. The caller owns the actor graph
+// and keeps its draft scope private. Full standalone ingress validation is
+// unchanged; only the private draft and its output week validation may be
+// reused. No player, public world, or public command takes this path.
+export function advanceHybridOwnedActor(actor,minutes,scope,stats){
+ try{
+  validateMinuteGame(actor);
+  check(!Object.hasOwn(actor,'population')&&!Object.hasOwn(actor,'initiative')&&
+   !Object.hasOwn(actor,'encounters')&&!Object.hasOwn(actor,'npcSocial')&&
+   !Object.hasOwn(actor,'relationships'),'INVALID_HYBRID_OWNED_ACTOR');
+  const draft=(state,command)=>scope(state,command,stats);
+  draft.validateWeek=(week,validate)=>scope.validateWeek(week,validate,stats);
+  return executeMinuteActor(actor,{type:'routine.advance',minutes},actor.automaticHydration===true,false,draft);
+ }catch(e){return failure(actor,e);}
+}
 export function prepareHybridNpcPair(session,pair){
  const duration=validateLabPair(session,pair);
  for(const a of pair)check(a.timeline.minute===session.start&&
