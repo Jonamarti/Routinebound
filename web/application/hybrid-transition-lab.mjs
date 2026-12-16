@@ -6,7 +6,7 @@
 // mode models actual exposure with a calibrated approximation.
 import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair} from './minute-engine.mjs';
+import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -16,6 +16,7 @@ import {applyNpcContact} from './world-relationships.mjs';
 import {proposeIndexedNpcEncounters} from './hybrid-npc-social.mjs';
 import {samePosition} from '../domain/walking.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
+import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
 const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder',
  'residenceUnit','workplace','studyPlace','socialPlace','trainingPlace']);
@@ -67,9 +68,11 @@ function normalizedDetailReport(r){
  return {elapsed:r.elapsed,paid:r.paid,walkedMeters:r.travelMeters.walk,automaticWaterMinutes:r.automaticWaterMinutes??0,
   agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger};
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
+ check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
+ const detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
  const entries=new Map(),pins=new Set();
  let pool=createCompactAgendaPool(minuteDurations),indexed=null;
  const pinned=id=>pins.has(id)||!!indexed?.reserved.has(id);
@@ -130,9 +133,13 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   check(all.every(([,e])=>entryMinute(e)===from)&&until>from&&until-from<=MINUTES_PER_WEEK,'INVALID_HYBRID_WINDOW');
   const compact=all.filter(([,e])=>e.kind==='compact');
   const {staged,reports,metrics}=stageCompact(compact,until),detailedReports=new Map();
+  const draftStats=detailedDraftScope?{npcFullDraftClones:0,npcDetachedWeekDraftClones:0,npcGuardedDraftClones:0,
+   npcGuardedDraftFallbacks:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0}:null;
   for(const [id,e] of all){
    if(e.kind==='compact'){check(!reservedResults.has(id),'HYBRID_SOCIAL_DETAIL_REQUIRED');continue;}
-   const r=reservedResults.get(id)??executeMinuteCommand(e.actor,{type:'routine.advance',minutes:until-from});
+   const r=reservedResults.get(id)??(detailedDraftScope&&indexed
+     ?advanceHybridOwnedActor(e.actor,until-from,detailedDraftScope,draftStats)
+     :executeMinuteCommand(e.actor,{type:'routine.advance',minutes:until-from}));
    check(r.ok,'HYBRID_DETAIL_ADVANCE_FAILED:'+id+':'+r.code);
    check(r.elapsed===until-from&&r.state.timeline.minute===until,'HYBRID_DETAIL_INTERRUPTED:'+id+':'+r.code);
    const {state,...report}=r;
@@ -143,7 +150,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    'HYBRID_POPULATION_CONSERVATION');
   const result={minute:until,reports:Object.fromEntries(all.map(([id])=>[id,reports.get(id)])),
    detailedReports:Object.fromEntries(detailedReports),metrics:{...metrics,residentCount:all.length,
-    detailedCount:all.length-compact.length,compactCount:compact.length}};
+    detailedCount:all.length-compact.length,compactCount:compact.length,...(draftStats&&indexed?{detailedDrafts:draftStats}:{})}};
   return {all,staged,reports,result};
  }
  return Object.freeze({
