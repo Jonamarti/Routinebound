@@ -61,13 +61,15 @@ test('frozen private week is detached, and aliases force whole native fallback',
 });
 test('owned detailed registry rolls back whole boundary on late wage overflow',()=>{
  let world=createMinuteGame({profile:'learning',walking:true,population:true,minute:540});
- let rich=structuredClone(npcActor(world,'f'));rich.place='work';rich.mobility.position={node:'work'};
+ let rich=structuredClone(npcActor(world,'m'));rich.place='work';rich.mobility.position={node:'work'};
  const start=executeMinuteCommand(rich,{type:'activity.start',id:'work',duration:60});
  assert(start.ok,start.code+': '+start.error);rich=start.state;rich.moneyCents=maxMoneyCents;
- world.population=replaceNpcActor(world.population,'f',rich);
+ world.population=replaceNpcActor(world.population,'m',rich);
  const enabled=executeMinuteCommand(world,{type:'npcSocial.configure',enabled:true});
  assert(enabled.ok,enabled.code+': '+enabled.error);
- const l=lab(enabled.state,true),before=l.inspectRepresentations(),social=l.socialView();
- assert.throws(()=>l.advanceIndexedSocial(555),/HYBRID_DETAIL_ADVANCE_FAILED:f:MONEY_OVERFLOW/);
+ const l=lab(enabled.state,true);
+ l.applyDetailPlan(plan(540,activePopulationIds(enabled.state.population),['m']));
+ const before=l.inspectRepresentations(),social=l.socialView();
+ assert.throws(()=>l.advanceIndexedSocial(555),/HYBRID_DETAIL_ADVANCE_FAILED:m:MONEY_OVERFLOW/);
  assert.deepEqual(l.inspectRepresentations(),before);assert.deepEqual(l.socialView(),social);
 });
