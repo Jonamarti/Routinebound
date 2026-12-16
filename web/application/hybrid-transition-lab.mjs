@@ -16,6 +16,7 @@ import {applyNpcContact} from './world-relationships.mjs';
 import {proposeIndexedNpcEncounters} from './hybrid-npc-social.mjs';
 import {samePosition} from '../domain/walking.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
+import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
 const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder',
  'residenceUnit','workplace','studyPlace','socialPlace','trainingPlace']);
 const continuityKeys=new Set(['version','food','modules','skills','memory','idle','event','seen','log','automaticHydration']);
@@ -27,7 +28,7 @@ function detailedAllowed(actor){
 }
 function promoteEntry(entry,pool){
  if(entry.kind==='detailed')return clone(entry.actor);
- const {record,continuity,idleElapsed}=entry;
+ const {record,continuity,idleElapsed}=materializeQuietSleep(entry);
  const actor={...clone(continuity),...clone(record.sites),timeline:{minute:record.minute,activity:clone(record.activity)},
   place:record.place,week:clone(pool.template(record.agendaId).week),servedSlot:record.servedSlot,
   mobility:{version:1,position:clone(record.position)},needs:clone(record.needs),
@@ -42,10 +43,10 @@ function promoteEntry(entry,pool){
  }
  validateMinuteGame(actor);return actor;
 }
-const entryMinute=e=>e.kind==='detailed'?e.actor.timeline.minute:e.record.minute;
+const entryMinute=e=>e.kind==='detailed'?e.actor.timeline.minute:quietSleepMinute(e);
 const entryLod=e=>e.kind==='detailed'?1:e.lod;
 const geometry=e=>e.kind==='detailed'?{timeline:e.actor.timeline,place:e.actor.place,mobility:{position:e.actor.mobility.position}}:
- {timeline:{minute:e.record.minute,activity:e.record.activity},place:e.record.place,mobility:{position:e.record.position}};
+ {timeline:{minute:entryMinute(e),activity:e.record.activity},place:e.record.place,mobility:{position:e.record.position}};
 function sameGeometry(a,b){
  if(a.place!==b.place||!samePosition(a.mobility.position,b.mobility.position))return false;
  const x=a.timeline.activity,y=b.timeline.activity;
@@ -66,8 +67,9 @@ function normalizedDetailReport(r){
  return {elapsed:r.elapsed,paid:r.paid,walkedMeters:r.travelMeters.walk,automaticWaterMinutes:r.automaticWaterMinutes??0,
   agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger};
 }
-export function createHybridTransitionLab({learningMode='exact'}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
+ check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  const entries=new Map(),pins=new Set();
  let pool=createCompactAgendaPool(minuteDurations),indexed=null;
  const pinned=id=>pins.has(id)||!!indexed?.reserved.has(id);
@@ -79,8 +81,26 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
  function stageCompact(compact,until){
   const staged=new Map(),reports=new Map(),metrics={residentCount:compact.length,frontierDispatches:0};
   if(learningMode==='reduced')metrics.learning={spans:0,blocks:0,exactPracticeMinutes:0,practicedMinutes:0};
+  let ready=compact;
+  if(indexed&&deferQuietSleep){
+   const descriptor=quietSleepDescriptor(minuteActivities.sleep);
+   const quiet={starts:0,deferredSlices:0,deferredMinutes:0,settlements:0,settledMinutes:0,pending:0};
+   metrics.quietSleep=quiet;ready=[];
+   for(const [id,e] of compact){
+    const from=entryMinute(e),next=deferSleep(e,until,descriptor,npcSocialRules.interval);
+    if(next){
+     if(!e.sleepLease)quiet.starts++;
+     quiet.deferredSlices++;quiet.deferredMinutes+=until-from;quiet.pending++;
+     staged.set(id,next);reports.set(id,quietSleepReport(until-from));continue;
+    }
+    const current=materializeQuietSleep(e);
+    if(e.sleepLease){quiet.settlements++;quiet.settledMinutes+=from-e.record.minute;}
+    ready.push([id,current]);
+   }
+  }
+  const sources=new Map(ready);
   for(const hydration of [false,true]){
-   const group=compact.filter(([,e])=>(e.continuity.automaticHydration===true)===hydration);
+   const group=ready.filter(([,e])=>(e.continuity.automaticHydration===true)===hydration);
    if(!group.length)continue;
    const learningById=learningMode==='reduced'?new Map(group.filter(([,e])=>e.continuity.modules.learning)
     .map(([id,e])=>[id,e.continuity])):null;
@@ -89,7 +109,7 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
    metrics.frontierDispatches+=out.metrics.frontierDispatches;
    if(out.metrics.learning)for(const k of Object.keys(metrics.learning))metrics.learning[k]+=out.metrics.learning[k];
    for(const record of out.residents){
-    const old=get(record.id),report=out.reports[record.id];
+    const old=sources.get(record.id),report=out.reports[record.id];
     if(learningMode==='exact'&&old.continuity.modules.learning)
      check(!Object.entries(report.activityMinutes).some(([id,n])=>n>0&&minuteActivities[id]?.skill),'HYBRID_LEARNING_DETAIL_REQUIRED');
     const idleElapsed=old.idleElapsed+(learningMode==='exact'&&old.continuity.modules.learning?report.elapsed:0);
@@ -139,7 +159,7 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
   view(id){
    const e=get(id);
    return e.kind==='detailed'?{id,lod:1,pinned:pinned(id),actor:clone(e.actor)}:
-    {id,lod:e.lod,pinned:false,record:clone(e.record),idleElapsed:e.idleElapsed};
+    {id,lod:e.lod,pinned:false,record:clone(materializeQuietSleep(e).record),idleElapsed:e.idleElapsed};
   },
   // Detached diagnostic read, without changing authoritative LOD.
   readActor(id){return promoteEntry(get(id),pool);},
@@ -286,7 +306,9 @@ export function createHybridTransitionLab({learningMode='exact'}={}){
    const next=spatial.reconcile(until,changed,()=>{
     const match=proposeIndexedNpcEncounters(spatial,policy,id=>{
      const e=staged.get(id);
-     return e.kind==='detailed'?e.actor:actorView(e.record,pool);
+     // A leased sleeper is provably unavailable for leisure conversation.
+     // Do not hand a consumer a stale needs vector at a newer minute.
+     return e.kind==='detailed'?e.actor:e.sleepLease?null:actorView(e.record,pool);
     },order,minuteDurations),reserved=new Set(),promotions=[];
     for(const session of match.sessions){
      const pair=session.participants.map(id=>{

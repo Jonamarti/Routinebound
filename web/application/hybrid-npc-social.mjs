@@ -19,6 +19,9 @@ export function proposeIndexedNpcEncounters(index,policy,readActor,order,duratio
   if(available.length<2)continue;
   for(const id of available){
    const actor=readActor(id);consentChecks++;
+   // The internal registry may omit a provably unavailable quiet sleeper.
+   // Count the candidate check, but never read its stale physiology.
+   if(actor===null)continue;
    if(actor.timeline.minute!==now||actor.place!==place)throw new Error('STALE_HYBRID_SOCIAL_CANDIDATE');
    const availableMinutes=autonomousLeisureWindow(actor,activities,durations);
    if(availableMinutes<npcSocialRules.minimumDuration)continue;
