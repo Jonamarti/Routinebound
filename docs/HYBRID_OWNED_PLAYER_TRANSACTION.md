@@ -51,9 +51,43 @@ sociales suman trabajo de las fronteras (no personas únicas) y
 `metrics.boundaryCount` cuenta prefijos. No se retienen todos los mundos.
 
 Los comandos no soportados aún se rechazan antes del staging con
-`unsupported:true`. Sin fallback automático, reintento tras error de
-invariante ni UI. Pendiente: fallback canónico explícito antes del commit,
-materialización selectiva, guardado/recarga y latencia real. La proyección
-O(N) por prefijo y el fork del índice O(N) por ventana son decisiones de
-corrección, no una optimización: no extrapolar Scale C a este adaptador.
-No activar producción.
+`unsupported:true`. La proyección O(N) por prefijo y el fork del índice
+O(N) por ventana son decisiones de corrección: no extrapolar Scale C.
+
+## I3a — punto de guardado canónico y transferencia explícita
+Se elige la materialización explícita permitida por #152, no un segundo
+formato que persista un heap, métricas o anclas privadas. `saveCanonical()`
+proyecta cada actor al minuto ya comprometido (incluidas las leases de sueño),
+valida el mundo propietario, serializa el formato versionado existente
+`minute-lab-2` y verifica la igualdad de hechos tras `loadMinuteGame`.
+No avanza tiempo, genera recibos, cambia LOD ni publica la proyección.
+El JSON diagnóstico de `inspectRepresentations` no es una partida.
+
+`loadHybridPlayerTransactionLab(raw, options)` valida primero el guardado
+canónico completo, reconstruye índice/expiraciones desde la movilidad y
+reserva los participantes de conversaciones activas. Crea un registro nuevo
+con todos los actores en detalle al mismo minuto, incluso entre fronteras,
+con invitación, evento, conversación secundaria o viaje en curso. No vuelve
+a autorizar una reserva ni reproduce salarios. Opciones de LOD y cachés no
+son hechos persistentes. Se conserva exactamente el aprendizaje acumulado,
+incluida la aproximación ya materializada; una continuación con distinto
+LOD no promete identidad bit a bit del aprendizaje futuro. Para evaluar
+replay exacto se usa el mismo epoch materializado/detallado en ambos lados.
+Los guardados canónicos anteriores siguen funcionando en su motor original;
+la reentrada híbrida exige población, relaciones y política NPC habilitada,
+sin activarlas implícitamente. No se altera el cargador público.
+
+`handoffCanonical()` devuelve una partida canónica validada y retira el
+propietario híbrido. `fallbackCanonical(command)` solo admite un conjunto
+explícito de comandos conocidos fuera del alcance híbrido. Ejecuta ese
+comando una vez sobre la proyección privada antes de retirar el dueño; un
+rechazo o fallo anterior al commit conserva íntegramente el registro.
+No hay catch-and-retry de errores de invariante ni fallback automático.
+Tras transferencia, lecturas y comandos del dueño anterior se rechazan.
+El consumidor pasa a usar exclusivamente el estado canónico devuelto.
+
+Pendiente: medición de coste de proyección/recarga, integración de flag y
+persistencia de navegador, materialización selectiva, error de aprendizaje
+en continuaciones largas con LOD dinámico y QA móvil/escritorio. No activar
+producción. El punto de guardado materializado no conserva la representación
+privada ni reclama equivalencia de rendimiento con Scale C.
