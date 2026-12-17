@@ -1,6 +1,6 @@
 // #33 A: explicit pedestrian graph for the fictitious district. Metres are
 // provisional world-scale values, not distances inferred from screen pixels.
-import {districtPlaces,districtWalkingEdges,simulationPlaces,simulationWalkingEdges} from './district.mjs';
+import {districtPlaces,districtWalkingEdges,simulationPlaces,simulationWalkingEdges,actorMayUsePlace,scaleSectorOfPlace} from './district.mjs';
 import {carRules,carFuelRequired,validateCarFuel} from './car.mjs';
 import {busRules,nextBusService} from './bus-service.mjs';
 import {validMinute,addMinutes,MINUTES_PER_DAY} from './clock.mjs';
@@ -23,6 +23,19 @@ const byId=new Map(edges.map(e=>[e.id,e])),incident=new Map();
 for(const e of edges)for(const n of [e.a,e.b]){const a=incident.get(n)??[];a.push(e);incident.set(n,a);}
 const edgeById=id=>byId.get(id);
 const isNode=id=>typeof id==='string'&&Object.hasOwn(nodes,id);
+const mayUseEdge=(actor,id)=>{const e=edgeById(id);return !e||actorMayUsePlace(actor,e.a)&&actorMayUsePlace(actor,e.b);};
+export const actorMayUsePosition=(actor,p)=>!p||(p.node!==undefined?actorMayUsePlace(actor,p.node):mayUseEdge(actor,p.edge));
+// Called at actor ingress and before publication, including saved in-flight
+// journeys and parked vehicles. The raw graph utilities are geometry only.
+export function validateActorScaleAccess(actor){
+ const a=actor.timeline.activity,m=actor.mobility;
+ for(const id of [actor.place,actor.workplace,actor.studyPlace,actor.socialPlace,actor.trainingPlace,a?.destination])
+  check(actorMayUsePlace(actor,id),'SCALE_SITE_FORBIDDEN');
+ for(const p of [m?.position,m?.bicycle?.position,m?.car?.position,a?.route?.origin])
+  check(actorMayUsePosition(actor,p),'SCALE_SITE_FORBIDDEN');
+ if(a?.route)check(a.route.segments.every(s=>mayUseEdge(actor,s.edge)),'SCALE_SITE_FORBIDDEN');
+ return true;
+}
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 export function nodePosition(node){check(isNode(node),'NO_ROUTE');return {node};}
 export function validateWalkingPosition(p){
@@ -47,6 +60,9 @@ function validateCarPosition(p){
  check(p.node!==undefined?carParkingAllowed(p.node):carEdgeAllowed(edgeById(p.edge)),'CAR_ACCESS');return true;
 }
 function shortest(from,to,mode){
+ // Each sector has exactly one attachment to the legacy graph. No shortest
+ // route between endpoints needs to enter an unrelated sector.
+ const fromSector=scaleSectorOfPlace(from),toSector=scaleSectorOfPlace(to);
  const queue=[{node:from,meters:0,segments:[]}],seen=new Set();
  while(queue.length){
   queue.sort((a,b)=>a.meters-b.meters||(a.node<b.node?-1:a.node>b.node?1:0));
@@ -55,6 +71,8 @@ function shortest(from,to,mode){
   if(p.node===to)return p.segments;
   seen.add(p.node);
   for(const e of (incident.get(p.node)??[])){
+   const sector=scaleSectorOfPlace(e.a)??scaleSectorOfPlace(e.b);
+   if(sector!==null&&sector!==fromSector&&sector!==toSector)continue;
    if(mode==='car'&&!carEdgeAllowed(e))continue;
    if(e.a!==p.node&&e.b!==p.node)continue;
    const forward=e.a===p.node,node=forward?e.b:e.a;
@@ -232,6 +250,7 @@ export function canCancelTravel(state){
 }
 export function quotePhysicalTravel(state,destination,mode='walk'){
  check(state.mobility!=null,'MOBILITY_DISABLED');
+ check(actorMayUsePlace(state,destination)&&actorMayUsePosition(state,currentWalkingPosition(state)),'SCALE_SITE_FORBIDDEN');
  if(mode==='bus'){
   const route=planBusTravel(currentWalkingPosition(state),destination,state.timeline.minute);
   check(busFareAffordable(state,route),'INSUFFICIENT_FUNDS');return route;
@@ -274,7 +293,9 @@ export function validateWalkingState(state){
  return true;
 }
 export function travelEstimate(state,destination,from=state.place,legacyDuration=30){
+ check(actorMayUsePlace(state,destination)&&actorMayUsePlace(state,from),'SCALE_SITE_FORBIDDEN');
  if(!state.mobility)return from===destination?0:legacyDuration;
  const origin=from===null?currentWalkingPosition(state):nodePosition(from);
+ check(actorMayUsePosition(state,origin),'SCALE_SITE_FORBIDDEN');
  return planWalking(origin,destination).duration;
 }

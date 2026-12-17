@@ -1,7 +1,8 @@
 // #33 D/F: deterministic transport choices and read-only resource forecasts.
 // Fuel is already paid for: the equivalent cost informs the decision but
 // never creates another debit. Only the engine commits travelled metres.
-import {currentWalkingPosition,currentBicyclePosition,currentCarPosition,nodePosition,samePosition,planTravel,carParkingAllowed,planBusTravel} from './walking.mjs';
+import {currentWalkingPosition,currentBicyclePosition,currentCarPosition,nodePosition,samePosition,planTravel,carParkingAllowed,planBusTravel,actorMayUsePosition} from './walking.mjs';
+import {actorMayUsePlace} from './district.mjs';
 import {carRules,carFuelRequired,consumeCarFuel,microlitresPerLitre,validateCarFuel} from './car.mjs';
 import {validMinute,MAX_MINUTE} from './clock.mjs';
 import {busPolicyRules,automaticFareAllowed,recordAutomaticFare,projectedCash} from './bus-budget.mjs';
@@ -24,9 +25,11 @@ function privateTravelLeg(state,destination,{
 }={}){
  check(maxMinutes===Infinity||(Number.isSafeInteger(maxMinutes)&&maxMinutes>=0),'INVALID_TRAVEL_WINDOW');
  check(typeof urgent==='boolean'&&typeof carDeadline==='boolean','INVALID_TRAVEL_WINDOW');
+ check(actorMayUsePlace(state,destination)&&actorMayUsePlace(state,from),'SCALE_SITE_FORBIDDEN');
  if(!state.mobility)return {destination,mode:'walk',duration:from===destination?0:legacyDuration,meters:0,bicycleAfter:null,carAfter:null,
   fuelMicrolitres:0,fuelCostMicrocents:0,reason:'legacy'};
  const origin=from===null?currentWalkingPosition(state):nodePosition(from);
+ check(actorMayUsePosition(state,origin),'SCALE_SITE_FORBIDDEN');
  const walk=planTravel(origin,destination,'walk');
  const result=(route,reason)=>{
   const fuel=route.mode==='car'?carFuelRequired(route.meters):0;

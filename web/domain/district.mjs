@@ -73,6 +73,16 @@ const capacities=freeze({
  gym:freeze({label:'Participantes',limit:30}),
  park2:freeze({label:'Visitantes',limit:40}),gym2:freeze({label:'Participantes',limit:30})
 });
+// The expanded catalogue is immutable geometry, not permission to visit it.
+// A canonical experimental NPC may use its own assigned sector; ordinary
+// actors and Alex retain the legacy domain even in an expanded world.
+const placeSector=new Map(scale.places.map(p=>[p.id,p.sector]));
+const unitSector=new Map(scale.buildings.flatMap(b=>b.units.map(u=>[u.id,b.sector])));
+export const scaleSectorOfPlace=id=>placeSector.get(id)??null;
+export const actorScaleSector=actor=>unitSector.get(actor.residenceUnit)??null;
+export function actorMayUsePlace(actor,id){
+ const sector=scaleSectorOfPlace(id);return sector===null||actorScaleSector(actor)===sector;
+}
 export const districtPlace=id=>places.get(id)??null;
 export const buildingAtPlace=id=>buildings.get(id)??null;
 export const isResidentialPlace=id=>buildings.has(id);

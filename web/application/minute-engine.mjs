@@ -1,7 +1,7 @@
 // #32 C3: explicit minute-native application laboratory. This is a separate
 // save format, not a second clock attached to a live hourly save.
 import {activities} from '../engine.mjs';
-import {districtPlace,activityAllowedAtPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity,socialPlaceCapacity,trainingPlaceCapacity} from '../domain/district.mjs';
+import {districtPlace,activityAllowedAtPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity,socialPlaceCapacity,trainingPlaceCapacity,actorMayUsePlace} from '../domain/district.mjs';
 import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
@@ -14,13 +14,13 @@ import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
-import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable,walkingProgress,canCancelTravel} from '../domain/walking.mjs';
+import {createWalkingState,currentWalkingPosition,validateWalkingState,quotePhysicalTravel,nodePosition,bicycleRules,travelSpeeds,carAvailable,walkingProgress,canCancelTravel,validateActorScaleAccess} from '../domain/walking.mjs';
 import {validTransportPreference} from '../domain/transport-policy.mjs';
 import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mjs';
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
-import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,expandCityPopulation,expandUrbanPopulation,expandScalePopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
+import {createPopulation,validatePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,expandCityPopulation,expandUrbanPopulation,expandScalePopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters,autonomousLeisureWindow} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
@@ -28,7 +28,7 @@ import {configureNpcSocial,validateNpcSocial,proposeNpcEncounters,reserveNpcEnco
 import {npcIdentity} from '../domain/npc-identities.mjs';
 import {isResidentialPlace} from '../domain/district.mjs';
 import {npcSocialSessions,upgradeNpcSocial} from '../domain/npc-social-state.mjs';
-import {npcDetailPlan} from './npc-detail.mjs';
+import {stagePopulationBoundary} from './population-boundary.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
@@ -83,6 +83,7 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
  check(validWeek&&(s.servedSlot===null||
   (Number.isSafeInteger(s.servedSlot)&&s.servedSlot>=0&&s.servedSlot<=clockParts(s.timeline.minute).legacyHour)),'MINUTE_ROUTINE');
  if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);validateBusPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
+ validateActorScaleAccess(s);
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
  check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
   (s.event===null||(s.modules.events&&s.seen.includes(s.event))),'MINUTE_EVENTS');
@@ -155,7 +156,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     check(!s.timeline.activity,'ACTIVITY_BUSY');
     check(knownActivity(s,cmd.id),'UNKNOWN_ACTIVITY');
     const a=actionFor(s,cmd.id),isFood=foodAction(s,cmd.id),params=isFood?foodParams(cmd.id,cmd):null;
-    if(cmd.id==='travel')check(s.mobility!=null||cmd.mode===undefined||cmd.mode==='walk','MOBILITY_DISABLED');
+    if(cmd.id==='travel'){
+     check(actorMayUsePlace(s,cmd.destination),'SCALE_SITE_FORBIDDEN');
+     check(s.mobility!=null||cmd.mode===undefined||cmd.mode==='walk','MOBILITY_DISABLED');
+    }
     if(cmd.id==='bicycle.buy')check(!s.mobility.bicycle,'BICYCLE_ALREADY_OWNED');
     if(cmd.id==='car.buy')check(!s.mobility.car,'CAR_ALREADY_OWNED');
     if(cmd.id==='car.refuel')check(carAvailable(s),'CAR_UNAVAILABLE');
@@ -635,13 +639,7 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
   const {population,encounters,relationships,npcSocial,...actor}=state;
   const r=executeMinuteActor(actor,command);
   if(!r.ok)return {...r,state};
-  // Classify once at the committed start of this world slice. Exact
-  // horizons remain safe even if an actor becomes visible during it:
-  // every public command/consent boundary has a fully reconciled state.
-  if(metrics){metrics.worldSlices++;if(r.elapsed>1)metrics.detailPlans++;}
-  const remote=r.elapsed>1?new Set(npcDetailPlan(state).lod1):null;
-  const advanced=advancePopulation(population,state.timeline.minute,r.elapsed,(npc,cmd,id)=>
-   executeMinuteActor(npc,cmd,state.automaticHydration===true,remote?.has(id)===true,npcDraft,metrics));
+  const advanced=stagePopulationBoundary(state,r,executeMinuteActor,npcDraft,metrics);
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
   if(encounters){
