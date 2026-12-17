@@ -116,3 +116,31 @@ Si la proyección completa permanece dominante, diseñar una interfaz
 transaccional de observación selectiva con contratos de validación
 explícitos, en lugar de seguir afinando copias marginales. Sin cambio
 en UI ni activación en producción.
+
+## Resultados I3d (17/12/2026)
+
+[Owned local projection audit 50141449713](https://github.com/Jonamarti/Routinebound/actions/runs/50141449713),
+commit `41fd9ba45fbc331a84c9da4b69094da4fbe698b9`. Tres pares
+por cohorte, las tres auditorías verdes y huellas idénticas.
+
+| NPC | Control ms/día | Local/consolidado ms/día | Reducción mediana pareada | p95 candidato ms | RSS pico candidato MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1263.636 | 898.052 | 28.47% | 16.301 | 107.10 |
+| 500 | 7250.965 | 4892.641 | 32.26% | 87.984 | 197.67 |
+| 1000 | 13591.182 | 9050.744 | 34.10% | 171.306 | 263.52 |
+
+1000: proyección 6469.032→1976.434 ms, decisión de iniciativa
+199.602→16.312 ms, despacho NPC 3871.493 ms y validación mundial
+2129.426 ms después. 86,315 comprobaciones individuales consolidadas,
+247 candidatos locales a lo largo del día, 1,440,000 actor-minutos,
+240 contactos completos y guardado de 2,206,735 bytes idénticos.
+La mejora es sustancial, pero la latencia integrada 1000 aún incumple
+objetivos. 500 cumple los límites diarios y p95 en este runner, no
+acredita semana, navegador o móvil.
+
+La CI funcional inicial (50141487973) fue 834/835: el fixture privado
+programaba socializar en casa, pero la rutina canónica conduce al parque;
+ambas variantes correctamente dieron OK sin invitación. Corregir el
+fixture a descanso en casa para exigir la oferta real sin alterar reglas
+ni reducir el test de privacidad. Requiere CI del nuevo SHA antes de merge.
+Se conserva candidato opt-in hasta validación; no activar producción.

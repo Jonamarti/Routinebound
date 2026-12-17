@@ -48,7 +48,12 @@ test('remote stationary actors are not projected for player consent; actual NPC 
  assert(stats(rs[0]).materialized>stats(rs[1]).materialized);
 });
 test('private apartment candidate set matches canonical perception and never reveals other residents',()=>{
- const s=fixture('home','home'),idx=createWorldSpatialIndex(s),home=npcIdentity('p').home;
+ const s=fixture('home','home');
+ // Social is a scheduled activity at the park, so the old fixture
+ // made residents leave home before the invitation boundary. Explicit
+ // leisure at home tests privacy and actual consent, not a false offer.
+ for(const n of Object.values(s.population.actors))n.week=weekOf('rest');
+ const idx=createWorldSpatialIndex(s),home=npcIdentity('p').home;
  const before=idx.metrics(),ids=localNpcContacts(s).filter(c=>c.context==='place').map(c=>c.id);
  assert.deepEqual(idx.stationaryIds(s,home),ids);assert.deepEqual(idx.metrics(),before);
  assert(ids.length>0&&ids.length<4);assert(!ids.includes('n2'));
