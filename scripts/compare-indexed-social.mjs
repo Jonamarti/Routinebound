@@ -20,6 +20,9 @@ import {npcSocialSessions} from '../web/domain/npc-social-state.mjs';
 import {npcSocialRules} from '../web/application/npc-social.mjs';
 import {localNpcContacts} from '../web/application/npc-perception.mjs';
 import {skillKeys} from '../web/domain/learning.mjs';
+import {districtPlaces} from '../web/domain/district.mjs';
+import {createScaleDistrictPlan} from '../web/domain/scale-district-plan.mjs';
+import {captureDistrictOccupancy,createOccupancyAccumulator} from './occupancy-minute.mjs';
 
 const script=fileURLToPath(import.meta.url),interval=npcSocialRules.interval;
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
@@ -130,9 +133,11 @@ function compareLearning(a,b){
  assert(maxSkillError<=.5&&maxMemoryError<=.5,'Indexed cohort exceeded provisional learning tolerance');
  return {samples,maxSkillError,maxMemoryError,meanSkillError:skillSum/samples,meanMemoryError:memorySum/samples};
 }
-function onePass(f,mode){
+function onePass(f,mode,telemetry=null){
  const owned=mode.endsWith('-owned');mode=mode.replace(/-owned$/,'');
+ const init=performance.now();
  const driver=labFor(f,mode==='deferred',owned),metrics=totals(),trace=createHash('sha256');
+ if(telemetry)telemetry.initializationMs=performance.now()-init;
  let wall=0,cpuMs=0,projectionBytes=0;
  const record=value=>{const raw=encode(value);trace.update(raw);projectionBytes+=Buffer.byteLength(raw);};
  // Includes actual indexed queries, dynamic classification, detail
@@ -146,19 +151,57 @@ function onePass(f,mode){
   cpu=process.cpuUsage();start=performance.now();
   const out=driver.lab.advanceIndexedSocial(f.observers[index].timeline.minute);
   o=observe(f,driver,index,mode);
-  wall+=performance.now()-start;spent=process.cpuUsage(cpu);cpuMs+=(spent.user+spent.system)/1000;
+  const boundaryMs=performance.now()-start;
+  wall+=boundaryMs;spent=process.cpuUsage(cpu);cpuMs+=(spent.user+spent.system)/1000;
   addWindow(metrics,out);addPlan(metrics,o);
   record([out.reports,out.started,out.completed,o.contacts,o.requested,o.policy,o.relationships]);
+  if(telemetry){telemetry.boundaryMs.push(boundaryMs);telemetry.sampleMemory();}
  }
- const observed=sample(driver.lab,f.ids);record(observed.fields);
+ const projectionStart=performance.now();
+ const observed=sample(driver.lab,f.ids);
+ if(telemetry)telemetry.materializeMs=performance.now()-projectionStart;
+ record(observed.fields);
+ const diagnosticStart=performance.now();
  const view=driver.lab.socialView(),stateBytes=Buffer.byteLength(JSON.stringify({
   representations:driver.lab.inspectRepresentations(),policy:view.policy,relationships:view.relationships,
   reserved:view.reserved,detail:driver.policy.current()
  }));
+ if(telemetry){telemetry.diagnosticSerializeMs=performance.now()-diagnosticStart;telemetry.sampleMemory();}
  assert.equal(metrics.actorMinutes,f.ids.length*(f.observers.length-1)*interval);
  if(mode!=='detailed')assert(metrics.compactActorMinutes>0&&metrics.detailedActorMinutes>0&&metrics.demotions>0);
  return {driver,metrics,spatial:view.spatial,advanceMs:wall,cpuMs,fingerprint:trace.digest('hex'),
   saveBytes:projectionBytes,stateBytes,skills:observed.skills};
+}
+// A single measured pass. The orchestrator starts one fresh Node process
+// for every repetition. No timing threshold changes simulation semantics.
+export function measureIndexedScaleCase({npcs=100,days=1,mode='deferred'}={}){
+ validateCohort(npcs);assert(integer(days,1,7)&&['detailed','mixed','deferred'].includes(mode));
+ let peakHeapUsedBytes=0;
+ const telemetry={boundaryMs:[],sampleMemory(){peakHeapUsedBytes=Math.max(peakHeapUsedBytes,process.memoryUsage().heapUsed);}};
+ const fixtureStart=performance.now();
+ let f=fixture(npcs,days);
+ const fixtureMs=performance.now()-fixtureStart;
+ const inputHash=digest(encode(f.world)),observerHash=digest(encode(f.observers));
+ telemetry.sampleMemory();
+ if(globalThis.gc)globalThis.gc();
+ const r=onePass(f,mode+'-owned',telemetry);
+ assert.equal(digest(encode(f.world)),inputHash);assert.equal(digest(encode(f.observers)),observerHash);
+ assert.equal(r.metrics.boundaries,days*1440/interval);assert.equal(r.metrics.actorMinutes,npcs*days*1440);
+ const latencies=telemetry.boundaryMs.sort((a,b)=>a-b);
+ const percentile=p=>round(latencies[Math.max(0,Math.ceil(latencies.length*p)-1)]);
+ assert.equal(latencies.length,r.metrics.boundaries);
+ f=null;
+ if(globalThis.gc)globalThis.gc();
+ const mem=process.memoryUsage();
+ assert.equal(r.driver.lab.size,npcs);
+ return {npcs,days,mode,ownedDetailedDrafts:true,fixtureMs:round(fixtureMs),initializationMs:round(telemetry.initializationMs),
+  coreWallMs:round(r.advanceMs),coreCpuMs:round(r.cpuMs),
+  boundaryMs:{p50:percentile(.5),p95:percentile(.95),p99:percentile(.99),max:percentile(1)},
+  materializeMs:round(telemetry.materializeMs),diagnosticSerializeMs:round(telemetry.diagnosticSerializeMs),
+  peakRssKiB:process.resourceUsage().maxRSS,peakSampledHeapBytes:peakHeapUsedBytes,postGcHeapUsedBytes:mem.heapUsed,
+  gcAvailable:typeof globalThis.gc==='function',diagnosticStateBytes:r.stateBytes,commonProjectionBytes:r.saveBytes,
+  fingerprint:r.fingerprint,learningFingerprint:digest(encode(r.skills)),fixtureFingerprint:inputHash,
+  metrics:r.metrics,spatial:r.spatial};
 }
 function worker({mode,npcs,repeats}){
  validateCohort(npcs);assert(['detailed','mixed','deferred','detailed-owned','deferred-owned'].includes(mode)&&integer(repeats,1,9));
@@ -268,11 +311,13 @@ export function compareHybridOwnedDrafts({npcs=100,pairs=5,repeats=3,mode='defer
 // Independent canonical oracle at every boundary. No reference actor
 // feeds the mixed registry after initialization. The external observer
 // trace is checked against Alex's actual canonical player state.
-export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false,reuseDetailedDrafts=false}={}){
+export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false,reuseDetailedDrafts=false,auditScale=false}={}){
  assert.equal(typeof deferQuietSleep,'boolean');
  const f=fixture(npcs,days),driver=labFor(f,deferQuietSleep,reuseDetailedDrafts),oracle=createDynamicHybridDetailPolicy(),metrics=totals(),trace=createHash('sha256');
  let world=f.world,maxSkillError=0,maxMemoryError=0,samples=0;
- const checkpoints=[];
+ const checkpoints=[],persistence=[];
+ const places=auditScale&&npcs>100?[...districtPlaces,...createScaleDistrictPlan(npcs).places]:districtPlaces;
+ const occupancy=auditScale?createOccupancyAccumulator(places,0):null;
  function verifyObservation(o){
   assert.deepEqual(o.contacts,localNpcContacts(world).map(({name,...c})=>c));
   assert.deepEqual(o.requested,oracle.reconcile(world),'Dynamic detail mismatch at '+world.timeline.minute);
@@ -296,17 +341,32 @@ export function verifyIndexedSocialReplay({npcs=100,days=7,deferQuietSleep=false
   const error=compareLearning(reference.skills,actual.skills);samples+=error.samples;
   maxSkillError=Math.max(maxSkillError,error.maxSkillError);maxMemoryError=Math.max(maxMemoryError,error.maxMemoryError);
   const hash=digest(encode([actual.fields,out.reports,o.contacts,o.requested,o.policy,o.relationships]));trace.update(hash);
+  if(occupancy)occupancy.observe(captureDistrictOccupancy(world,places));
   if(world.timeline.minute%1440===0){
    checkpoints.push({day:world.timeline.minute/1440,minute:world.timeline.minute,fingerprint:hash,
     completed:metrics.completed,relationshipEdges:Object.keys(world.relationships.edges).length,
     maxSkillError,maxMemoryError});
    // Canonical save reload only; the mixed registry is not a save format.
-   world=loadMinuteGame(JSON.stringify(world));assert(validateMinuteGame(world));
+   if(auditScale){
+    let t=performance.now();const raw=JSON.stringify(world),saveMs=performance.now()-t;
+    t=performance.now();const loaded=loadMinuteGame(raw),loadMs=performance.now()-t;
+    assert.deepEqual(loaded,world,'Canonical checkpoint reload differs');world=loaded;
+    persistence.push({day:world.timeline.minute/1440,saveBytes:Buffer.byteLength(raw),saveMs:round(saveMs),loadMs:round(loadMs)});
+   }else world=loadMinuteGame(JSON.stringify(world));
+   assert(validateMinuteGame(world));
   }
  }
  assert.equal(metrics.actorMinutes,npcs*days*1440);assert.equal(checkpoints.length,days);
+ let scaleAudit;
+ if(occupancy){
+  const {venues,...counts}=occupancy.summary();
+  assert.equal(counts.samples,days*1440/interval);assert.equal(counts.personSamples,(npcs+1)*counts.samples);
+  const overLimit=venues.filter(v=>v.samplesAboveLimit>0).map(v=>({id:v.id,capacity:v.capacity,metric:v.capacityMetric,peak:v.peakUse,samplesAboveLimit:v.samplesAboveLimit}));
+  scaleAudit={persistence,occupancy:{...counts,venueCount:venues.length,overLimit,withinSampledLimits:overLimit.length===0,
+   scope:'canonical committed state at 15-minute boundaries; capacity metadata, not continuous admission proof'}};
+ }
  return {npcs,days,deferQuietSleep,...metrics,samples,maxSkillError,maxMemoryError,traceFingerprint:trace.digest('hex'),
-  spatial:driver.lab.socialView().spatial,checkpoints,
+  spatial:driver.lab.socialView().spatial,checkpoints,...(auditScale?{scaleAudit}:{}),
   scope:'NPC-only indexed social replay against the actual canonical world every 15 minutes; independent mixed state; only canonical reload'};
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
