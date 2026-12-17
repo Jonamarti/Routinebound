@@ -16,21 +16,25 @@ const percentile=(xs,p)=>[...xs].sort((a,b)=>a-b)[Math.max(0,Math.ceil(xs.length
 const median=xs=>{const a=[...xs].sort((a,b)=>a-b),i=Math.floor(a.length/2);return a.length%2?a[i]:(a[i-1]+a[i])/2;};
 const print=(tag,value)=>console.log(tag+' '+JSON.stringify(value));
 function sha(){try{return execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();}catch{return process.env.GITHUB_SHA??'unknown';}}
-export function measureOwnedProjectionCase({npcs=100,minutes=1440,reuseOwnedProjection=true}={}){
- assert(sizes.includes(npcs)&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&typeof reuseOwnedProjection==='boolean');
+export function measureOwnedProjectionCase({npcs=100,minutes=1440,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false}={}){
+ assert(sizes.includes(npcs)&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&typeof reuseOwnedProjection==='boolean'&&typeof batchOwnedProjection==='boolean'&&typeof profileOwned==='boolean');
  global.gc?.();
  const start=performance.now(),world=benchmarkWorld({npcs,social:true,studentJobs:npcs>=50}),fixtureMs=performance.now()-start;
- const options={deferQuietSleep:true,reuseDetailedDrafts:true,reuseOwnedProjection};
+ const options={deferQuietSleep:true,reuseDetailedDrafts:true,reuseOwnedProjection,batchOwnedProjection,profileOwned};
  const init=performance.now(),lab=createHybridPlayerTransactionLab(world,options);
  const ids=activePopulationIds(world.population);
  lab.applyDetailPlan({minute:world.timeline.minute,lod0:['p'],lod1:ids.slice(0,1),lod2:[],lod3:ids.slice(1),lod4:[]});
  const initializationMs=performance.now()-init,trace=createHash('sha256'),latencies=[],projection={materialized:0,reused:0,skippedScans:0};
+ const phaseMs={};
  let state=world,commandCpuMs=0,commandWallMs=0,peakSampledHeapBytes=process.memoryUsage().heapUsed,actorMinutes=0,offers=0,completed=0;
  function execute(command){
   const cpu=process.cpuUsage(),t=performance.now(),r=lab.execute(command),wall=performance.now()-t,used=process.cpuUsage(cpu);
   assert(r.ok,r.code+': '+r.error);
   commandWallMs+=wall;commandCpuMs+=(used.user+used.system)/1000;latencies.push(wall);
   state=r.state;
+  if(r.ownedProfile){
+   for(const [k,n] of Object.entries({...r.ownedProfile.phases,unattributed:r.ownedProfile.unattributedMs}))phaseMs[k]=(phaseMs[k]??0)+n;
+  }
   const p=r.populationAdvance;
   if(r.elapsed){
    assert.equal(Object.keys(p.reports).length,npcs);
@@ -59,7 +63,8 @@ export function measureOwnedProjectionCase({npcs=100,minutes=1440,reuseOwnedProj
  const loadStart=performance.now(),restored=loadHybridPlayerTransactionLab(raw,options),loadMs=performance.now()-loadStart;
  assert.deepEqual(restored.snapshot(),state);
  assert.equal(restored.saveCanonical(),raw);
- return {npcs,minutes,reuseOwnedProjection,commands:latencies.length,actorMinutes,offers,completed,projection,
+ return {npcs,minutes,reuseOwnedProjection,batchOwnedProjection,profileOwned,commands:latencies.length,actorMinutes,offers,completed,projection,
+  phaseMs:Object.fromEntries(Object.entries(phaseMs).map(([k,v])=>[k,ms(v)])),
   fixtureMs:ms(fixtureMs),initializationMs:ms(initializationMs),commandWallMs:ms(commandWallMs),commandCpuMs:ms(commandCpuMs),
   commandP95Ms:ms(percentile(latencies,.95)),commandMaxMs:ms(Math.max(...latencies)),peakRssKiB:process.resourceUsage().maxRSS,
   peakSampledHeapBytes,saveBytes:Buffer.byteLength(raw),saveMs:ms(saveMs),loadMs:ms(loadMs),
@@ -67,18 +72,21 @@ export function measureOwnedProjectionCase({npcs=100,minutes=1440,reuseOwnedProj
 }
 function main(args){
  if(args[0]==='--worker'){
-  assert.equal(args.length,4);console.log(JSON.stringify(measureOwnedProjectionCase({npcs:Number(args[1]),minutes:Number(args[2]),reuseOwnedProjection:args[3]==='reuse'})));return;
+  assert(args.length===4||args.length===5);const kind=args[4]??'projection';assert(['projection','batch'].includes(kind));
+  console.log(JSON.stringify(measureOwnedProjectionCase({npcs:Number(args[1]),minutes:Number(args[2]),
+   reuseOwnedProjection:kind==='batch'||args[3]==='reuse',batchOwnedProjection:kind==='batch'&&args[3]==='reuse',profileOwned:kind==='batch'})));return;
  }
- const opts={npcs:'all',minutes:'1440',repeats:'3'},seen=new Set();
- for(const a of args){const m=/^--(npcs|minutes|repeats)=(.+)$/.exec(a);assert(m&&!seen.has(m[1]),'Invalid audit argument '+a);seen.add(m[1]);opts[m[1]]=m[2];}
+ const opts={npcs:'all',minutes:'1440',repeats:'3',kind:'projection'},seen=new Set();
+ for(const a of args){const m=/^--(npcs|minutes|repeats|kind)=(.+)$/.exec(a);assert(m&&!seen.has(m[1]),'Invalid audit argument '+a);seen.add(m[1]);opts[m[1]]=m[2];}
+ assert(['projection','batch'].includes(opts.kind));
  const selected=opts.npcs==='all'?[100,250,500,1000]:[Number(opts.npcs)],minutes=Number(opts.minutes),repeats=Number(opts.repeats);
  assert(selected.every(n=>sizes.includes(n))&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&Number.isSafeInteger(repeats)&&repeats>=3&&repeats<=9);
- print('OWNED_ENV',{sha:sha(),node:process.version,platform:process.platform,arch:process.arch,cpuModel:cpus()[0]?.model,logicalCpus:cpus().length,totalMemoryBytes:totalmem(),minutes,repeats,scope:'actual owned-player commands with initiative, materialized response, save and reentry; Node not browser'});
+ print('OWNED_ENV',{sha:sha(),node:process.version,platform:process.platform,arch:process.arch,cpuModel:cpus()[0]?.model,logicalCpus:cpus().length,totalMemoryBytes:totalmem(),minutes,repeats,kind:opts.kind,scope:'actual owned-player commands with initiative, materialized response, save and reentry; Node not browser'});
  for(const npcs of selected){
   const samples={baseline:[],reuse:[]};
   for(let rep=0;rep<repeats;rep++){
    for(const mode of rep%2?['reuse','baseline']:['baseline','reuse']){
-    const child=spawnSync(process.execPath,['--expose-gc',script,'--worker',String(npcs),String(minutes),mode],{encoding:'utf8',timeout:20*60*1000,maxBuffer:2*1024*1024});
+    const child=spawnSync(process.execPath,['--expose-gc',script,'--worker',String(npcs),String(minutes),mode,opts.kind],{encoding:'utf8',timeout:20*60*1000,maxBuffer:2*1024*1024});
     if(child.error)throw child.error;assert.equal(child.status,0,child.stderr||child.stdout);
     const r=JSON.parse(child.stdout),first=samples.baseline[0]??samples.reuse[0];
     if(first){
@@ -92,10 +100,11 @@ function main(args){
    commandWallMs:median(rs.map(r=>r.commandWallMs)),commandCpuMs:median(rs.map(r=>r.commandCpuMs)),
    commandP95Ms:median(rs.map(r=>r.commandP95Ms)),commandMaxMs:Math.max(...rs.map(r=>r.commandMaxMs)),
    peakRssKiB:Math.max(...rs.map(r=>r.peakRssKiB)),peakSampledHeapBytes:Math.max(...rs.map(r=>r.peakSampledHeapBytes)),
+   phaseMs:Object.fromEntries([...new Set(rs.flatMap(r=>Object.keys(r.phaseMs)))].sort().map(k=>[k,median(rs.map(r=>r.phaseMs[k]??0))])),
    saveMs:median(rs.map(r=>r.saveMs)),loadMs:median(rs.map(r=>r.loadMs)),saveBytes:rs[0].saveBytes,projection:rs[0].projection,
    actorMinutes:rs[0].actorMinutes,offers:rs[0].offers,completed:rs[0].completed,fingerprint:rs[0].fingerprint
   }]));
-  print('OWNED_CASE',{npcs,minutes,repeats,...summary,pairedWallRatio:median(samples.reuse.map((r,j)=>r.commandWallMs/samples.baseline[j].commandWallMs)),materializationRatio:summary.reuse.projection.materialized/summary.baseline.projection.materialized});
+  print('OWNED_CASE',{npcs,minutes,repeats,kind:opts.kind,...summary,pairedWallRatio:median(samples.reuse.map((r,j)=>r.commandWallMs/samples.baseline[j].commandWallMs)),materializationRatio:summary.reuse.projection.materialized/summary.baseline.projection.materialized});
  }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main(process.argv.slice(2));

@@ -42,10 +42,18 @@ function detailedAllowed(actor){
  return actor&&Object.keys(actor).every(k=>projected.has(k)||continuityKeys.has(k))&&
   Object.keys(actor.timeline??{}).length===2&&Object.hasOwn(actor.timeline,'minute')&&Object.hasOwn(actor.timeline,'activity');
 }
-function promoteEntry(entry,pool){
+function promoteEntry(entry,pool,batch=false){
  if(entry.kind==='detailed')return clone(entry.actor);
  const {record,continuity,idleElapsed}=materializeQuietSleep(entry);
- const actor={...clone(continuity),...clone(record.sites),timeline:{minute:record.minute,activity:clone(record.activity)},
+ // Only a private world projection opts into one native clone of the
+ // assembled actor instead of seven separate field clones. Clone EACH
+ // actor independently: shared agenda templates must not become mutable
+ // aliases between actors in a returned world. Keep validation unchanged.
+ const actor=batch?clone({...continuity,...record.sites,timeline:{minute:record.minute,activity:record.activity},
+  place:record.place,week:pool.template(record.agendaId).week,servedSlot:record.servedSlot,
+  mobility:{version:1,position:record.position},needs:record.needs,
+  moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder}):
+  {...clone(continuity),...clone(record.sites),timeline:{minute:record.minute,activity:clone(record.activity)},
   place:record.place,week:clone(pool.template(record.agendaId).week),servedSlot:record.servedSlot,
   mobility:{version:1,position:clone(record.position)},needs:clone(record.needs),
   moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder};
@@ -97,14 +105,30 @@ export function loadHybridPlayerTransactionLab(raw,options={}){
  const world=loadMinuteGame(raw);
  return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:true});
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
  check(typeof reuseOwnedProjection==='boolean','INVALID_HYBRID_PROJECTION_MODE');
+ check(typeof batchOwnedProjection==='boolean'&&typeof profileOwned==='boolean','INVALID_HYBRID_PROFILE_MODE');
  let detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
  let entries=new Map();const pins=new Set();
- let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null;
+ let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null,activeProfile=null;
+ // Timings are optional command-local diagnostics, not world facts. No
+ // callbacks escape the transaction; exceptions clear the profiler too.
+ function timed(phase,fn){
+  if(activeProfile===null)return fn();
+  const t=performance.now();
+  try{return fn();}finally{activeProfile[phase]=(activeProfile[phase]??0)+performance.now()-t;}
+ }
+ function profileExecute(...args){
+  check(activeProfile===null,'INVALID_HYBRID_PROFILE_MODE');
+  activeProfile={};const started=performance.now();
+  try{
+   const r=executeOwned(...args),wallMs=performance.now()-started,phases=activeProfile;
+   return {...r,ownedProfile:{wallMs,phases,unattributedMs:Math.max(0,wallMs-Object.values(phases).reduce((a,b)=>a+b,0))}};
+  }finally{activeProfile=null;}
+ }
  const pinned=id=>pins.has(id)||!!indexed?.reserved.has(id);
  function get(id){const e=entries.get(id);check(e,'UNKNOWN_HYBRID_RESIDENT');return e;}
  function promote(id){
@@ -358,7 +382,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  // transfer. Returning a detached snapshot alone never transfers ownership.
  const guard=fn=>(...args)=>{requireOwner();return fn(...args);};
  return Object.freeze({
-  execute:guard(executeOwned),
+  execute:guard(profileOwned?profileExecute:executeOwned),
   snapshot:guard(ownedSnapshot),
   saveCanonical:guard(saveCanonical),
   handoffCanonical:guard(handoffCanonical),
@@ -441,7 +465,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function newProjection(){
   return {records:reuseOwnedProjection?new Map():null,materialized:0,reused:0,skippedScans:0};
  }
- function projectWorld(player,metadata,source,policy,relationships,encounters,projection=null){
+ function projectWorld(...args){return timed('projection',()=>projectWorldRaw(...args));}
+ function projectWorldRaw(player,metadata,source,policy,relationships,encounters,projection=null){
   const actors={},minute=player.timeline.minute,hydration=player.automaticHydration===true;
   for(const id of indexed.order.keys()){
    const entry=source.get(id),previous=projection?.records?.get(id);
@@ -451,7 +476,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    if(previous?.entry===entry&&previous.minute===minute&&previous.hydration===hydration){
     actors[id]=previous.actor;projection.reused++;continue;
    }
-   const {timeline,automaticHydration,...state}=promoteEntry(entry,pool);
+   const {timeline,automaticHydration,...state}=promoteEntry(entry,pool,owned!==null&&batchOwnedProjection);
    check(timeline.minute===minute&&automaticHydration===hydration,'INVALID_HYBRID_PLAYER_SNAPSHOT');
    actors[id]={...state,activity:timeline.activity};
    if(projection){
@@ -464,7 +489,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  }
  function ownedSnapshot(){
   const s=projectWorld(owned.player,owned.metadata,entries,indexed.policy,indexed.relationships,indexed.encounters);
-  validateMinuteGame(s);return s;
+  timed('worldValidation',()=>validateMinuteGame(s));return s;
  }
  // Common zero-minute authorization for both shadow and owned modes.
  // Stage the changes, including every validation and detached response,
@@ -503,7 +528,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   // turn a failed invariant or a rejected command into a fallback attempt.
   if(!advancing&&!zeroTime.includes(type))return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true);
   if(!advancing){
-   const tx=stagePlayerCommand(ownedSnapshot(),command);
+   const candidate=ownedSnapshot();
+   const tx=timed('zeroTimeAuthorization',()=>stagePlayerCommand(candidate,command));
    if(!tx.response.ok)return tx.response;
    const nextOwned=clone(splitWorld(tx.response.state));
    check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
@@ -600,14 +626,14 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   check(deadline!==null&&command.minutes<=deadline-from,'INVALID_HYBRID_SOCIAL_WINDOW');
   // Initiative is world policy, not an actor-local command or clock.
   const {initiative,...actor}=owned.player;
-  const r=advanceHybridPlayerPrefix(actor,command,indexed.encounters?.active??null);
+  const r=timed('playerKernel',()=>advanceHybridPlayerPrefix(actor,command,indexed.encounters?.active??null));
   if(!r.ok)return rejectOwned(r.code);
   if(initiative!==undefined)r.state={...r.state,initiative:clone(initiative)};
   const until=r.state.timeline.minute;
   check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
   const finish=({staged,policy,relationships,encounters,report,projection=newProjection()})=>{
    const s=projectWorld(r.state,owned.metadata,staged,policy,relationships,encounters,projection);
-   validateMinuteGame(s);
+   timed('worldValidation',()=>validateMinuteGame(s));
    // Full world validation remains mandatory even when a detached actor
    // record was reused. Counters describe work, never persistent facts.
    const {materialized,reused,skippedScans}=projection;
@@ -621,9 +647,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
    }
    const nextOwned={player:clone(r.state),metadata:owned.metadata};
-   const response={...clone(r),state:s,populationAdvance:clone(report),
+   const response=timed('detachedResponse',()=>({...clone(r),state:s,populationAdvance:clone(report),
     ...(report.encounterCompleted?{encounterCompleted:clone(report.encounterCompleted)}:{}),
-    ...(report.completed.length?{npcEncountersCompleted:clone(report.completed)}:{})};
+    ...(report.completed.length?{npcEncountersCompleted:clone(report.completed)}:{})}));
    // On a positive prefix this runs INSIDE spatial.reconcile: a late
    // failure restores anchors, expiry queue, clock and metrics as well.
    check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
@@ -675,7 +701,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      completed.push({...session,minutes:session.end-session.start});
     }
    }
-   const {all,staged,result}=stageHybrid(until,reservedResults),changed=[];
+   const {all,staged,result}=timed('npcDispatch',()=>stageHybrid(until,reservedResults)),changed=[];
    // Derive geometry changes from the already staged dispatch results,
    // not an additional population materialization or oracle-world feed.
    for(const [id,old] of all){
@@ -691,19 +717,19 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      if(reuseOwnedProjection&&!invitationScanDue(playerResult.state))projection.skippedScans++;
      else{
       const projectedWorld=projectWorld(playerResult.state,owned.metadata,staged,policy,relationships,encounters,projection);
-      invitation=proposeInvitation(projectedWorld,minuteActivities,minuteDurations);
+      invitation=timed('initiativeDecision',()=>proposeInvitation(projectedWorld,minuteActivities,minuteDurations));
       if(invitation){
        playerResult.state={...playerResult.state,initiative:recordInvitation(playerResult.state.initiative,invitation)};
        playerResult.code='INVITATION_PENDING';
       }
      }
     }
-    const match=allowMatching&&!invitation&&until===deadline?proposeIndexedNpcEncounters(spatial,policy,id=>{
+    const match=allowMatching&&!invitation&&until===deadline?timed('npcMatching',()=>proposeIndexedNpcEncounters(spatial,policy,id=>{
      const e=staged.get(id);
      // A leased sleeper is provably unavailable for leisure conversation.
      // Do not hand a consumer a stale needs vector at a newer minute.
      return e.kind==='detailed'?e.actor:e.sleepLease?null:actorView(e.record,pool);
-    },order,minuteDurations,encounters?.active?.npcId??null):{sessions:[],consentChecks:0,candidateChecks:0,eligible:0,groups:0};
+    },order,minuteDurations,encounters?.active?.npcId??null)):{sessions:[],consentChecks:0,candidateChecks:0,eligible:0,groups:0};
     const reserved=reservedIds(policy,encounters),promotions=[];
     for(const session of match.sessions){
      const pair=session.participants.map(id=>{
