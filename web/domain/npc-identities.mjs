@@ -1,6 +1,7 @@
 // #38 E / #39 E: persistent identity is separate from the player's knowledge.
 // Extra identities belong to the granular prototype, not the legacy hourly UI.
 import {world} from '../world.mjs';
+import {createScaleDistrictPlan} from './scale-district-catalog.mjs';
 import {prospectiveDistrictResidents} from './district-expansion-plan.mjs';
 export const strangerIds=Object.freeze(['n1','n2']);
 const strangers=Object.freeze([
@@ -69,8 +70,12 @@ const generatedV4=Object.freeze(prospectiveDistrictResidents.map((n,i)=>Object.f
  interest:interestsV1[generatedValue(i+46,1)%interestsV1.length],
  appearance:'Persona con '+garmentsV4[Math.floor(i/10)]+' '+coloursV4[i%10],
  response:['reserved','steady','warm'][generatedValue(i+46,2)%3]})));
-const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2,...generatedV3,...generatedV4].map(n=>[n.id,n]));
-export const isGeneratedNpc=id=>generatedIds.includes(id)||districtResidentIds.includes(id)||cityResidentIds.includes(id)||urbanResidentIds.includes(id);
+const scaleResidents=createScaleDistrictPlan(1000).residents;
+export const scaleResidentIds=Object.freeze(scaleResidents.map(n=>n.id));
+const scaleResidentSet=new Set(scaleResidentIds);
+export const isScaleNpc=id=>scaleResidentSet.has(id);
+const identityMap=new Map([...world.npcs,...strangers,...generatedV1,...generatedV2,...generatedV3,...generatedV4,...scaleResidents].map(n=>[n.id,n]));
+export const isGeneratedNpc=id=>isScaleNpc(id)||generatedIds.includes(id)||districtResidentIds.includes(id)||cityResidentIds.includes(id)||urbanResidentIds.includes(id);
 export const identityDiscoveryMinutes=Object.freeze({name:5,job:15,interest:30});
 export const isStranger=id=>strangerIds.includes(id)||isGeneratedNpc(id);
 export function npcIdentity(id){return identityMap.get(id)??null;}
