@@ -521,6 +521,25 @@ export function advanceHybridNpcPair(session,pair,until){
  });
 }
 
+// I2a: internal dispatch of an already authorized player partner.
+// The registry owns the reservation and checks the player's same prefix;
+// no standalone command can create an unmatched conversation.
+export function advanceHybridPlayerPartner(session,actor,until){
+ validateMinuteActor(actor);
+ const from=actor.timeline.minute,secondary=session?.mode==='secondary';
+ const talk=secondary?actor.timeline.activity?.secondary:actor.timeline.activity;
+ check(session&&npcIdentity(session.npcId)&&session.npcId!=='p'&&
+  conversationDurations.includes(session.end-session.start)&&from>=session.start&&from<session.end&&
+  validMinute(until)&&until>from&&until-from<=npcSocialRules.interval&&actor.place===session.place&&
+  talk?.id==='conversation'&&talk.start===session.start&&talk.end===session.end,'INVALID_HYBRID_PLAYER_RESERVATION');
+ const r=executeMinuteActor(actor,{type:'routine.advance',minutes:until-from});
+ check(r.ok,'HYBRID_PLAYER_PARTNER_ADVANCE_FAILED:'+r.code);
+ const shared=secondary?r.secondaryMinutes:r.activityMinutes;
+ check(r.elapsed===until-from&&r.state.timeline.minute===until&&shared?.conversation===Math.min(until,session.end)-from,
+  'HYBRID_PLAYER_TIME_CONSERVATION');
+ return r;
+}
+
 function emptyResult(state){
  return {ok:true,code:'OK',state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],
   activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};
