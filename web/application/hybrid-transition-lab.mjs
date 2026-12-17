@@ -7,7 +7,7 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner} from './minute-engine.mjs';
+import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -81,13 +81,19 @@ function normalizedDetailReport(r){
  return {elapsed:r.elapsed,paid:r.paid,walkedMeters:r.travelMeters.walk,automaticWaterMinutes:r.automaticWaterMinutes??0,
   agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger};
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false}={}){
+// The owned-player factory is opt-in and returns a restricted surface.
+// The NPC-only benchmark and existing external shadow seam remain intact.
+export function createHybridPlayerTransactionLab(world,options={}){
+ check(world&&typeof world==='object','INVALID_HYBRID_PLAYER_SNAPSHOT');
+ return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world});
+}
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
  const detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
  const entries=new Map(),pins=new Set();
- let pool=createCompactAgendaPool(minuteDurations),indexed=null;
+ let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null;
  const pinned=id=>pins.has(id)||!!indexed?.reserved.has(id);
  function get(id){const e=entries.get(id);check(e,'UNKNOWN_HYBRID_RESIDENT');return e;}
  function promote(id){
@@ -167,7 +173,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     detailedCount:all.length-compact.length,compactCount:compact.length,...(draftStats&&indexed?{detailedDrafts:draftStats}:{})}};
   return {all,staged,reports,result};
  }
- return Object.freeze({
+ const api=Object.freeze({
   get size(){return entries.size;},
   get templateCount(){return pool.size;},
   register(id,actor){
@@ -314,35 +320,11 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     active&&(type==='activity.cancel'||type==='secondary.cancel'&&active.mode==='secondary'),'HYBRID_PLAYER_COMMAND_UNSUPPORTED');
    const ids=[...indexed.order.keys()];
    check(sameFact(activePopulationIds(world.population),ids),'HYBRID_ROSTER_CHANGED');
-   const {actors:ignored,...metadata}=world.population,actors={};
-   for(const id of ids){
-    const {timeline,automaticHydration,...state}=promoteEntry(get(id),pool);
-    check(timeline.minute===from&&automaticHydration===(world.automaticHydration===true),'INVALID_HYBRID_PLAYER_SNAPSHOT');
-    actors[id]={...state,activity:timeline.activity};
-   }
-   const candidate={...clone(world),population:{...clone(metadata),actors},npcSocial:clone(indexed.policy),relationships:clone(indexed.relationships)};
-   if(indexed.encounters===undefined)delete candidate.encounters;else candidate.encounters=clone(indexed.encounters);
-   const result=executeMinuteCommand(candidate,command);
-   if(!result.ok)return {...clone(result),promotions:[]};
-   check(result.elapsed===0&&result.state.timeline.minute===from&&sameFact(result.state.npcSocial,indexed.policy),
-    'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
-   // A conversation is a world-owned reservation: validating its isolated
-   // actor as a standalone save would reject the legitimate conversation.
-   // Validate all actor slices AND reservation ownership before staging.
-   validateMinuteGame(result.state);
-   const target=active?.npcId??result.state.encounters?.active?.npcId,staged=new Map(),promotions=[];
-   for(const id of ids){
-    if(sameFact(result.state.population.actors[id],actors[id]))continue;
-    check(id===target,'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
-    const old=get(id),actor={...clone(npcActor(result.state,id)),automaticHydration:world.automaticHydration===true};
-    check(detailedAllowed(actor)&&sameGeometry(geometry(old),actor),'INVALID_HYBRID_PLAYER_GEOMETRY');
-    if(old.kind==='compact')promotions.push(id);
-    staged.set(id,{kind:'detailed',actor});
-   }
-   const encounters=clone(result.state.encounters),relationships=clone(result.state.relationships),reserved=reservedIds(indexed.policy,encounters);
-   for(const id of reserved)check((staged.get(id)??get(id)).kind==='detailed','HYBRID_SOCIAL_DETAIL_REQUIRED');
-   const detached={...clone(result),promotions};
-   publish(staged);indexed={...indexed,encounters,relationships,reserved};return detached;
+   const {player,metadata}=splitWorld(world);
+   const candidate=projectWorld(player,metadata,entries,indexed.policy,indexed.relationships,indexed.encounters);
+   const tx=stagePlayerCommand(candidate,command);
+   if(tx.response.ok){publish(tx.staged);indexed=tx.nextIndexed;}
+   return tx.response;
   },
   // Preserve the original fixed-window benchmark contract. Callers that
   // follow a player transaction must use the explicit shadow seam below.
@@ -370,10 +352,128 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    return advanceIndexed(until,allowMatching,playerResult);
   }
  });
+ // The only authoritative player copy in owned mode excludes all NPC
+ // records. The registry and agenda pool retain their own representations.
+ if(ownedWorld===null)return api;
+ const seed=clone(ownedWorld);
+ check(!Object.hasOwn(seed,'initiative'),'HYBRID_OWNED_INITIATIVE_UNSUPPORTED');
+ api.enableIndexedSocial(seed);
+ owned=splitWorld(seed);
+ return Object.freeze({
+  execute:executeOwned,
+  snapshot:ownedSnapshot,
+  view:api.view,
+  socialView:api.socialView,
+  playerEncounterView:api.playerEncounterView,
+  inspectRepresentations:api.inspectRepresentations,
+  applyDetailPlan:api.applyDetailPlan
+ });
+
+ function splitWorld(world){
+  const {population,npcSocial,relationships,encounters,...player}=world;
+  const {actors:ignored,...metadata}=population;
+  return {player,metadata};
+ }
+ // Private canonical projection, never read actor records from the oracle.
+ // Materialization is deliberately retained for this correctness-first cut.
+ function projectWorld(player,metadata,source,policy,relationships,encounters){
+  const actors={},minute=player.timeline.minute;
+  for(const id of indexed.order.keys()){
+   const {timeline,automaticHydration,...state}=promoteEntry(source.get(id),pool);
+   check(timeline.minute===minute&&automaticHydration===(player.automaticHydration===true),'INVALID_HYBRID_PLAYER_SNAPSHOT');
+   actors[id]={...state,activity:timeline.activity};
+  }
+  return {...clone(player),population:{...clone(metadata),actors},npcSocial:clone(policy),
+   relationships:clone(relationships),...(encounters===undefined?{}:{encounters:clone(encounters)})};
+ }
+ function ownedSnapshot(){
+  const s=projectWorld(owned.player,owned.metadata,entries,indexed.policy,indexed.relationships,indexed.encounters);
+  validateMinuteGame(s);return s;
+ }
+ // Common zero-minute authorization for both shadow and owned modes.
+ // Stage the changes, including every validation and detached response,
+ // before either caller publishes its part of the world.
+ function stagePlayerCommand(candidate,command){
+  const from=indexed.spatial.minute,active=indexed.encounters?.active,actors=candidate.population.actors;
+  const result=executeMinuteCommand(candidate,command);
+  if(!result.ok)return {response:{...clone(result),promotions:[]}};
+  const {metadata}=splitWorld(candidate);
+  check(result.elapsed===0&&result.state.timeline.minute===from&&sameFact(result.state.npcSocial,indexed.policy)&&
+   sameFact(splitWorld(result.state).metadata,metadata),'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
+  // Conversations are world-owned; standalone actor validation would
+  // reject a legitimate participant without its corresponding reservation.
+  validateMinuteGame(result.state);
+  const target=active?.npcId??result.state.encounters?.active?.npcId,staged=new Map(),promotions=[];
+  for(const id of indexed.order.keys()){
+   if(sameFact(result.state.population.actors[id],actors[id]))continue;
+   check(id===target,'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
+   const old=get(id),actor={...clone(npcActor(result.state,id)),automaticHydration:candidate.automaticHydration===true};
+   check(detailedAllowed(actor)&&sameGeometry(geometry(old),actor),'INVALID_HYBRID_PLAYER_GEOMETRY');
+   if(old.kind==='compact')promotions.push(id);
+   staged.set(id,{kind:'detailed',actor});
+  }
+  const encounters=clone(result.state.encounters),relationships=clone(result.state.relationships),reserved=reservedIds(indexed.policy,encounters);
+  for(const id of reserved)check((staged.get(id)??get(id)).kind==='detailed','HYBRID_SOCIAL_DETAIL_REQUIRED');
+  return {staged,nextIndexed:{...indexed,encounters,relationships,reserved},response:{...clone(result),promotions}};
+ }
+ function rejectOwned(code,unsupported=false){
+  return {ok:false,code,elapsed:0,state:ownedSnapshot(),...(unsupported?{unsupported:true}:{})};
+ }
+ function executeOwned(command,{failBeforeCommit=false}={}){
+  check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
+  const type=command?.type,advancing=['advance','routine.advance'].includes(type);
+  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve'];
+  // Unsupported scope is explicit and rejected before any staging. Never
+  // turn a failed invariant or a rejected command into a fallback attempt.
+  if(!advancing&&!zeroTime.includes(type))return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true);
+  if(!advancing){
+   const tx=stagePlayerCommand(ownedSnapshot(),command);
+   if(!tx.response.ok)return tx.response;
+   const nextOwned=clone(splitWorld(tx.response.state));
+   check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
+   publish(tx.staged);indexed=tx.nextIndexed;owned=nextOwned;
+   return tx.response;
+  }
+  const from=owned.player.timeline.minute,deadline=nextBoundary(from,npcSocialRules.interval);
+  check(from===indexed.spatial.minute,'HYBRID_PLAYER_TIME_CONSERVATION');
+  if(!Number.isSafeInteger(command.minutes)||command.minutes<=0||command.minutes>MINUTES_PER_WEEK)return rejectOwned('INVALID_DURATION');
+  if(deadline===null||command.minutes>deadline-from)return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true);
+  const r=advanceHybridPlayerPrefix(owned.player,command,indexed.encounters?.active??null);
+  if(!r.ok)return rejectOwned(r.code);
+  const until=r.state.timeline.minute;
+  check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
+  const finish=({staged,policy,relationships,encounters,report})=>{
+   const s=projectWorld(r.state,owned.metadata,staged,policy,relationships,encounters);
+   validateMinuteGame(s);
+   // Exact ledger conservation, including compact receipts aggregated by
+   // reason. Learning approximation does not waive time or money.
+   if(r.elapsed)for(const [id,entry] of staged){
+    const money=e=>e.kind==='detailed'?e.actor.moneyCents:e.record.moneyCents;
+    const p=report.reports[id];
+    check(p.elapsed===r.elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===r.elapsed,'HYBRID_POPULATION_CONSERVATION');
+    check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
+   }
+   const nextOwned={player:clone(r.state),metadata:owned.metadata};
+   const response={...clone(r),state:s,populationAdvance:clone(report),
+    ...(report.encounterCompleted?{encounterCompleted:clone(report.encounterCompleted)}:{}),
+    ...(report.completed.length?{npcEncountersCompleted:clone(report.completed)}:{})};
+   // On a positive prefix this runs INSIDE spatial.reconcile: a late
+   // failure restores anchors, expiry queue, clock and metrics as well.
+   check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
+   return {nextOwned,response};
+  };
+  if(r.elapsed===0){
+   const tx=finish({staged:entries,policy:indexed.policy,relationships:indexed.relationships,encounters:indexed.encounters,
+    report:{minute:from,reports:{},detailedReports:{},started:[],completed:[],promotions:[]}});
+   owned=tx.nextOwned;return tx.response;
+  }
+  const allowMatching=!r.state.event&&!['EVENT_PENDING','CLOCK_HORIZON'].includes(r.code)&&!isFoodBlock(r.code);
+  return advanceIndexed(until,allowMatching,r,finish);
+ }
  // Complete existing reservations at their actual end, even on a partial
  // prefix. New consent is evaluated only at the absolute social boundary
  // and only if the player transaction did not stop for a higher priority.
- function advanceIndexed(until,allowMatching,playerResult=null){
+ function advanceIndexed(until,allowMatching,playerResult=null,finishOwned=null){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
    const {spatial,order}=indexed,from=spatial.minute;
    const deadline=nextBoundary(from,npcSocialRules.interval);
@@ -392,7 +492,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      encounters=closeEncounter(encounters,playerActive.end);
      relationships=applyWorldContact(relationships,playerActive,playerActive.end);
      encounterCompleted={npcId:playerActive.npcId,minutes:playerActive.end-playerActive.start,minute:playerActive.end,cancelled:false};
-     check(sameFact(playerResult.encounterCompleted,encounterCompleted),'HYBRID_PLAYER_ENCOUNTER_FACT_MISMATCH');
+     if(!finishOwned)check(sameFact(playerResult.encounterCompleted,encounterCompleted),'HYBRID_PLAYER_ENCOUNTER_FACT_MISMATCH');
     }
    }
    for(const session of npcSocialSessions(policy).sort((a,b)=>a.end-b.end)){
@@ -436,11 +536,16 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      });
      policy=openNpcEncounter(policy,session);
     }
-    return {match,reserved,promotions};
+    const output={...result,...(encounterCompleted?{encounterCompleted}:{}),started:clone(match.sessions),completed:clone(completed),promotions:[...promotions],
+     socialMetrics:{geometryChanges:changed.length,consentChecks:match.consentChecks,candidateChecks:match.candidateChecks,
+      eligible:match.eligible,groups:match.groups}};
+    const prepared=finishOwned?finishOwned({staged,policy,relationships,encounters,report:output}):null;
+    return {reserved,output,prepared};
    });
+   // All potentially rejecting work has completed. No callbacks or
+   // materialization between publication of the registry and the player.
    publish(staged);indexed={...indexed,policy,relationships,encounters,reserved:next.reserved};
-   return {...result,...(encounterCompleted?{encounterCompleted}:{}),started:clone(next.match.sessions),completed:clone(completed),promotions:[...next.promotions],
-    socialMetrics:{geometryChanges:changed.length,consentChecks:next.match.consentChecks,candidateChecks:next.match.candidateChecks,
-     eligible:next.match.eligible,groups:next.match.groups}};
+   if(next.prepared){owned=next.prepared.nextOwned;return next.prepared.response;}
+   return next.output;
  }
 }

@@ -540,6 +540,25 @@ export function advanceHybridPlayerPartner(session,actor,until){
  return r;
 }
 
+// I2b: execute ONLY Alex's actual prefix. The experimental owning
+// transaction validates the shared world and publishes it with all NPCs.
+// No canonical NPC dispatch, caller-provided oracle result or second clock.
+export function advanceHybridPlayerPrefix(actor,command,session=null){
+ validateMinuteActor(actor);
+ check(!['population','npcSocial','relationships','encounters','initiative'].some(k=>Object.hasOwn(actor,k))&&
+  ['advance','routine.advance'].includes(command?.type),'INVALID_HYBRID_PLAYER_PREFIX');
+ const a=actor.timeline.activity,secondary=session?.mode==='secondary';
+ const talking=a?.id==='conversation'||a?.secondary?.id==='conversation';
+ check(talking===!!session,'INVALID_HYBRID_PLAYER_RESERVATION');
+ if(session){
+  const talk=secondary?a?.secondary:a,minute=actor.timeline.minute;
+  check(npcIdentity(session.npcId)&&session.npcId!=='p'&&actor.place===session.place&&
+   conversationDurations.includes(session.end-session.start)&&session.start<=minute&&minute<session.end&&
+   talk?.id==='conversation'&&talk.start===session.start&&talk.end===session.end,'INVALID_HYBRID_PLAYER_RESERVATION');
+ }
+ return executeMinuteActor(actor,command);
+}
+
 function emptyResult(state){
  return {ok:true,code:'OK',state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],
   activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};
