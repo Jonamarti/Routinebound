@@ -20,7 +20,7 @@ import {carRules,createCar,consumeCarFuel,quoteCarRefuel} from '../domain/car.mj
 import {validateFuelPolicy,configureFuelPolicy,quoteAutomaticFuel,recordAutomaticFuel} from '../domain/fuel-budget.mjs';
 import {planFuelProvision} from '../domain/minute-fuel-plan.mjs';
 import {validateBusPolicy,configureBusPolicy,automaticFareAllowed,recordAutomaticFare,busPolicyAt} from '../domain/bus-budget.mjs';
-import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,expandCityPopulation,expandUrbanPopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
+import {createPopulation,validatePopulation,advancePopulation,npcActor,replaceNpcActor,expandPopulation,expandGeneratedNeighborhood,expandDistrictPopulation,expandCityPopulation,expandUrbanPopulation,expandScalePopulation,enableStudentEmployment,neighborhoodEnabled} from './minute-population.mjs';
 import {conversationActivity,conversationDurations,quoteEncounter,quoteSecondaryEncounter,openEncounter,closeEncounter,validateEncounters,autonomousLeisureWindow} from './minute-encounters.mjs';
 import {createWorldRelationships,validateWorldRelationships,applyWorldContact,applyNpcContact} from './world-relationships.mjs';
 import {configureInitiative,validateInitiative,nextInitiativeBoundary,proposeInvitation,recordInvitation} from './social-initiative.mjs';
@@ -528,6 +528,12 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // world slice/reservation below validates its output before reuse.
 function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
  try{
+  if(command?.type==='neighborhood.expandScale'){
+   check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
+   check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
+   const next={...structuredClone(state),population:expandScalePopulation(state.population,state.timeline.minute,createMinuteGame,command.target),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
   if(command?.type==='neighborhood.expandUrban'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
