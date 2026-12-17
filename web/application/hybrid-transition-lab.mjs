@@ -326,12 +326,16 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    if(!result.ok)return {...clone(result),promotions:[]};
    check(result.elapsed===0&&result.state.timeline.minute===from&&sameFact(result.state.npcSocial,indexed.policy),
     'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
+   // A conversation is a world-owned reservation: validating its isolated
+   // actor as a standalone save would reject the legitimate conversation.
+   // Validate all actor slices AND reservation ownership before staging.
+   validateMinuteGame(result.state);
    const target=active?.npcId??result.state.encounters?.active?.npcId,staged=new Map(),promotions=[];
    for(const id of ids){
     if(sameFact(result.state.population.actors[id],actors[id]))continue;
     check(id===target,'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
     const old=get(id),actor={...clone(npcActor(result.state,id)),automaticHydration:world.automaticHydration===true};
-    validateMinuteGame(actor);check(sameGeometry(geometry(old),actor),'INVALID_HYBRID_PLAYER_GEOMETRY');
+    check(detailedAllowed(actor)&&sameGeometry(geometry(old),actor),'INVALID_HYBRID_PLAYER_GEOMETRY');
     if(old.kind==='compact')promotions.push(id);
     staged.set(id,{kind:'detailed',actor});
    }

@@ -1,0 +1,35 @@
+name: Scale audit
+on:
+  push:
+    branches: [scale/151-benchmark-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scale-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare all scales on the same runner
+        run: node scripts/audit-scale.mjs --kind=performance --repeats=3
+  oracle:
+    strategy:
+      fail-fast: false
+      matrix:
+        npcs: [100, 250, 500, 1000]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Seven-day canonical oracle with daily reload and sampled occupancy
+        run: node scripts/audit-scale.mjs --kind=oracle --npcs=${{ matrix.npcs }}
