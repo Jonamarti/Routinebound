@@ -22,6 +22,9 @@ de rendimiento de integración. No hay commit único Alex/registro a través
 de comandos arbitrarios ni flag, guardado híbrido o UI. El próximo corte
 debe mover el despacho de Alex, comprobación de oferta, registro/índice,
 pool y publicación bajo una transacción única, sin materializar todos los
-NPC para cada interacción y sin consumir efectos del oráculo. Falta probar
-eventos durante conversación secundaria, encuentros simultáneos y rollback
-tardío del mundo completo. No activar por defecto.
+NPC para cada interacción y sin consumir efectos del oráculo. El gate incorpora casos de evento durante conversación secundaria (pausa,
+recarga canónica y reanudación), final simultáneo de Alex y una pareja NPC,
+y cancelación selectiva con rechazo de un NPC ocupado y copias diagnósticas
+separadas. La CI del nuevo commit debe confirmar estos contratos. Sigue
+pendiente el rollback tardío del mundo completo y el guardado del registro.
+No activar por defecto.

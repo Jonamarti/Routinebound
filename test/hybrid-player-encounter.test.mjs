@@ -95,3 +95,80 @@ test('rejected authorization and forged player prefix cannot publish registry, h
  assert.equal(l.playerEncounterView().active.npcId,'m');compare(l,s);
  l.advanceIndexedBoundary(real);compare(l,real.state);
 });
+
+test('secondary player event pauses the registry at the real minute and resumes the same paid or study interval',()=>{
+ let s=fixture({place:'school',minute:600,id:'study',profile:'full'}),l=makeLab(s);
+ s=run(s,{type:'activity.start',id:'study',duration:60}).state;
+ s=advance(l,s,1).r.state;
+ // Same real project threshold as the canonical secondary-actions contract.
+ s.skills.coding=4.99;s.memory.coding=4.99;
+ s=command(l,s,{type:'encounter.start',npcId:'m',duration:10,mode:'secondary'}).r.state;
+ const part=advance(l,s,10),r=part.r;
+ assert.equal(r.code,'EVENT_PENDING');assert.equal(r.state.event,'project');
+ assert(r.elapsed>0&&r.elapsed<10);
+ assert.equal(l.playerEncounterView().active.end,611);assert(l.view('m').pinned);
+ assert.deepEqual(l.playerEncounterView().history,{});
+ const before=l.inspectRepresentations(),view=l.socialView(),encounters=l.playerEncounterView();
+ const paused=run(reload(r.state),{type:'routine.advance',minutes:17});
+ assert.equal(paused.elapsed,0);assert.deepEqual(l.advanceIndexedBoundary(paused).reports,{});
+ assert.deepEqual(l.inspectRepresentations(),before);assert.deepEqual(l.socialView(),view);
+ assert.deepEqual(l.playerEncounterView(),encounters);assert.deepEqual(paused.state,r.state);
+ const resumed=run(paused.state,{type:'event.resolve',accept:false}).state;
+ const done=advance(l,resumed,10-r.elapsed);
+ assert.equal(done.r.state.timeline.minute,611);assert.equal(done.r.state.timeline.activity.id,'study');
+ assert.equal(done.r.state.encounters.history.m.minutes,10);assert.equal(done.r.state.encounters.history.m.sessions,1);
+ assert.equal(l.playerEncounterView().active,null);assert(!l.view('m').pinned);
+});
+
+function concurrentEncounters(){
+ let s=fixture();
+ // Leave m on rest for Alex. The other three share a real social agenda,
+ // so a competing NPC pair must be generated at the 1215 boundary.
+ for(const id of activePopulationIds(s.population))if(id!=='m')s.population.actors[id].week=weekOf('social');
+ const l=makeLab(s);
+ s=advance(l,s,10).r.state;
+ s=command(l,s,{type:'encounter.start',npcId:'m',duration:15}).r.state;
+ const matched=advance(l,s,5);s=matched.r.state;
+ const sessions=npcSocialSessions(s.npcSocial);
+ assert.equal(sessions.length,1);const pair=sessions[0];
+ assert.equal(pair.start,1215);assert.equal(pair.end,1225);
+ assert(!pair.participants.includes('m'));assert.deepEqual(matched.x.started,sessions);
+ assert.deepEqual(new Set(l.socialView().reserved),new Set(['m',...pair.participants]));
+ for(const id of ['m',...pair.participants])assert(l.view(id).pinned);
+ return {s,l,pair};
+}
+test('player and independent NPC encounter complete at the same minute with separate histories and no duplicate reservation',()=>{
+ let {s,l,pair}=concurrentEncounters();
+ s=advance(l,s,3).r.state;
+ assert.deepEqual(l.playerEncounterView().history,{});
+ assert.equal(npcSocialSessions(l.socialView().policy).length,1);
+ const result=advance(l,reload(s),7);s=result.r.state;
+ assert.equal(s.timeline.minute,1225);
+ assert.equal(s.encounters.history.m.minutes,15);assert.equal(s.encounters.history.m.sessions,1);
+ assert.equal(result.x.encounterCompleted.minute,1225);
+ assert.deepEqual(result.x.completed,[{...pair,minutes:10}]);
+ assert.equal(npcSocialSessions(s.npcSocial).length,0);
+ assert.deepEqual(l.socialView().reserved,[]);
+ const history=structuredClone(s.encounters.history),policy=structuredClone(s.npcSocial);
+ s=advance(l,s,1).r.state;
+ assert.deepEqual(s.encounters.history,history);assert.deepEqual(s.npcSocial,policy);
+});
+test('cancelling Alex releases only his partner, rejects busy NPCs and returns detached diagnostic state',()=>{
+ let {s,l,pair}=concurrentEncounters();
+ const stopped=command(l,s,{type:'encounter.cancel'});s=stopped.r.state;
+ assert.equal(s.encounters.history.m.minutes,5);
+ assert(!l.view('m').pinned);assert.deepEqual(new Set(l.socialView().reserved),new Set(pair.participants));
+ for(const id of pair.participants)assert(l.view(id).pinned);
+ const before=l.inspectRepresentations(),view=l.socialView(),history=l.playerEncounterView();
+ const bad=l.applyIndexedPlayerCommand(s,{type:'encounter.start',npcId:pair.participants[0],duration:5});
+ assert.equal(bad.ok,false);assert.equal(bad.code,'NPC_BUSY');
+ // Neither diagnostic return may be a mutable alias of committed records.
+ stopped.x.state.population.actors[pair.participants[0]].activity=null;
+ stopped.x.state.encounters.history.m.minutes=999;
+ bad.state.population.actors[pair.participants[0]].activity=null;
+ assert.deepEqual(l.inspectRepresentations(),before);assert.deepEqual(l.socialView(),view);
+ assert.deepEqual(l.playerEncounterView(),history);
+ const done=advance(l,s,10);
+ assert.deepEqual(done.x.completed,[{...pair,minutes:10}]);
+ assert.equal(done.r.state.encounters.history.m.minutes,5);assert.deepEqual(l.socialView().reserved,[]);
+});
