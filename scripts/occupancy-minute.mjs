@@ -19,8 +19,8 @@ const fingerprint=x=>createHash('sha256').update(JSON.stringify(sorted(x))).dige
 const hash=()=>createHash('sha256');
 const usageFor=id=>workplaceCapacity(id)>0?'work':studyPlaceCapacity(id)>0?'study':trainingPlaceCapacity(id)>0?'train':'present';
 const newPlace=()=>({present:0,work:0,study:0,train:0,social:0,conversation:0});
-export function captureDistrictOccupancy(state){
- const byPlace=Object.fromEntries(districtPlaces.map(p=>[p.id,newPlace()]));
+export function captureDistrictOccupancy(state,places=districtPlaces){
+ const byPlace=Object.fromEntries(places.map(p=>[p.id,newPlace()]));
  const ids=activePopulationIds(state.population),actors=[state,...ids.map(id=>npcActor(state,id))];
  let offNode=0,travelling=0;
  for(const actor of actors){
@@ -45,8 +45,8 @@ function venueStats(id){
   maxUseAtHour:{weekday:Array(24).fill(0),weekend:Array(24).fill(0)},
   coarse15PeakPresent:peak(),coarse15PeakUse:peak()};
 }
-export function createOccupancyAccumulator(){
- const venues=Object.fromEntries(districtPlaces.map(p=>[p.id,venueStats(p.id)]));
+export function createOccupancyAccumulator(places=districtPlaces,coarsePhase=1){
+ const venues=Object.fromEntries(places.map(p=>[p.id,venueStats(p.id)]));
  let samples=0,coarse15Samples=0,previous=-1,personSamples=0,offNodeSamples=0;
  const peakOffNode=peak(),peakTravelling=peak();
  return {
@@ -55,7 +55,7 @@ export function createOccupancyAccumulator(){
    assert(minute>previous,'Samples must be chronological');
    assert.equal(sum(Object.values(byPlace).map(p=>p.present))+offNode,actors);
    assert(Number.isSafeInteger(travelling)&&travelling>=0&&travelling<=offNode);
-   const p=clockParts(minute),period=p.dayIndex<5?'weekday':'weekend',coarse=(minute-1)%15===0;
+   const p=clockParts(minute),period=p.dayIndex<5?'weekday':'weekend',coarse=(minute-coarsePhase)%15===0;
    previous=minute;samples++;personSamples+=actors;offNodeSamples+=offNode;
    if(coarse)coarse15Samples++;
    bump(peakOffNode,offNode,minute);bump(peakTravelling,travelling,minute);
