@@ -505,7 +505,8 @@ export function prepareHybridNpcPair(session,pair){
 export function advanceHybridNpcPair(session,pair,until){
  validateLabPair(session,pair);
  const from=pair[0].timeline.minute;
- check(from===session.start&&until>=session.end&&until-from<=npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
+ check(validMinute(until)&&from>=session.start&&from<session.end&&until>from&&
+  until<=session.start+npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
  for(const a of pair){
   const talk=a.timeline.activity;
   check(a.timeline.minute===from&&talk?.id==='conversation'&&talk.start===session.start&&talk.end===session.end&&
@@ -515,7 +516,7 @@ export function advanceHybridNpcPair(session,pair,until){
   const r=executeMinuteActor(a,{type:'routine.advance',minutes:until-from});
   check(r.ok,'HYBRID_SOCIAL_ADVANCE_FAILED:'+r.code);
   check(r.elapsed===until-from&&r.state.timeline.minute===until&&
-   r.activityMinutes.conversation===session.end-session.start,'HYBRID_SOCIAL_TIME_CONSERVATION');
+   r.activityMinutes.conversation===Math.min(session.end,until)-from,'HYBRID_SOCIAL_TIME_CONSERVATION');
   return r;
  });
 }
