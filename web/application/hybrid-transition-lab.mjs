@@ -4,7 +4,8 @@
 // or persistent registry.
 // Default exact-continuity mode rejects skill practice. Opt-in reduced
 // mode models actual exposure with a calibrated approximation.
-import {validMinute,MINUTES_PER_WEEK} from '../domain/clock.mjs';
+import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
+import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
@@ -90,7 +91,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    const quiet={starts:0,deferredSlices:0,deferredMinutes:0,settlements:0,settledMinutes:0,pending:0};
    metrics.quietSleep=quiet;ready=[];
    for(const [id,e] of compact){
-    const from=entryMinute(e),next=deferSleep(e,until,descriptor,npcSocialRules.interval);
+    const from=entryMinute(e),next=until-from===npcSocialRules.interval?
+     deferSleep(e,until,descriptor,npcSocialRules.interval):null;
     if(next){
      if(!e.sleepLease)quiet.starts++;
      quiet.deferredSlices++;quiet.deferredMinutes+=until-from;quiet.pending++;
@@ -283,13 +285,38 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   indexedContacts(observer,home){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');return indexed.spatial.query(observer,home);
   },
-  // Fixed canonical 15-minute consent boundaries in this cut. All
-  // resident advances, geometry updates, completed histories and new
-  // reservations are staged before publishing; no player is advanced.
+  // Preserve the original fixed-window benchmark contract. Callers that
+  // follow a player transaction must use the explicit shadow seam below.
   advanceIndexedSocial(until){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
+   const from=indexed.spatial.minute;
+   check(validMinute(until)&&from%npcSocialRules.interval===0&&until===from+npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
+   return advanceIndexed(until,true);
+  },
+  // I1b: the canonical caller supplies ONLY the effective player prefix
+  // and stop disposition. Never seed actor state from the reference result.
+  // This is a shadow API, not a production command or save contract.
+  advanceIndexedBoundary(playerResult){
+   check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
+   const from=indexed.spatial.minute,s=playerResult?.state,until=s?.timeline?.minute,elapsed=playerResult?.elapsed;
+   check(playerResult?.ok===true&&validMinute(until)&&Number.isSafeInteger(elapsed)&&elapsed>=0&&until-from===elapsed,
+    'INVALID_HYBRID_PLAYER_BOUNDARY');
+   check(!s.encounters?.active&&Object.keys(s.encounters?.history??{}).length===0,'HYBRID_PLAYER_ENCOUNTER_UNSUPPORTED');
+   if(elapsed===0)return {minute:from,reports:{},detailedReports:{},started:[],completed:[],promotions:[],
+    metrics:{residentCount:entries.size,detailedCount:0,compactCount:0},
+    socialMetrics:{geometryChanges:0,consentChecks:0,candidateChecks:0,eligible:0,groups:0}};
+   const allowMatching=!s.event&&!s.initiative?.pending&&!['EVENT_PENDING','INVITATION_PENDING','CLOCK_HORIZON'].includes(playerResult.code)&&!isFoodBlock(playerResult.code);
+   return advanceIndexed(until,allowMatching);
+  }
+ });
+ // Complete existing reservations at their actual end, even on a partial
+ // prefix. New consent is evaluated only at the absolute social boundary
+ // and only if the player transaction did not stop for a higher priority.
+ function advanceIndexed(until,allowMatching){
+   check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
    const {spatial,order}=indexed,from=spatial.minute;
-   check(validMinute(until)&&until===from+npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
+   const deadline=nextBoundary(from,npcSocialRules.interval);
+   check(validMinute(until)&&until>from&&deadline!==null&&until<=deadline,'INVALID_HYBRID_SOCIAL_WINDOW');
    let policy=indexed.policy,relationships=indexed.relationships;
    const reservedResults=new Map(),completed=[];
    for(const session of npcSocialSessions(policy).sort((a,b)=>a.end-b.end)){
@@ -300,8 +327,10 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     session.participants.forEach((id,i)=>{
      check(!reservedResults.has(id),'DUPLICATE_HYBRID_RESERVATION');reservedResults.set(id,results[i]);
     });
-    policy=completeNpcEncounter(policy,session);relationships=applyNpcContact(relationships,session);
-    completed.push({...session,minutes:session.end-session.start});
+    if(until>=session.end){
+     policy=completeNpcEncounter(policy,session);relationships=applyNpcContact(relationships,session);
+     completed.push({...session,minutes:session.end-session.start});
+    }
    }
    const {all,staged,result}=stageHybrid(until,reservedResults),changed=[];
    // Derive geometry changes from the already staged dispatch results,
@@ -311,12 +340,13 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     if(!sameGeometry(a,b))changed.push(npcSpatialAnchor(id,b,order.get(id)));
    }
    const next=spatial.reconcile(until,changed,()=>{
-    const match=proposeIndexedNpcEncounters(spatial,policy,id=>{
+    const match=allowMatching&&until===deadline?proposeIndexedNpcEncounters(spatial,policy,id=>{
      const e=staged.get(id);
      // A leased sleeper is provably unavailable for leisure conversation.
      // Do not hand a consumer a stale needs vector at a newer minute.
      return e.kind==='detailed'?e.actor:e.sleepLease?null:actorView(e.record,pool);
-    },order,minuteDurations),reserved=new Set(),promotions=[];
+    },order,minuteDurations):{sessions:[],consentChecks:0,candidateChecks:0,eligible:0,groups:0};
+    const reserved=new Set(npcSocialSessions(policy).flatMap(s=>s.participants)),promotions=[];
     for(const session of match.sessions){
      const pair=session.participants.map(id=>{
       check(!reserved.has(id),'DUPLICATE_HYBRID_RESERVATION');
@@ -336,6 +366,5 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    return {...result,started:clone(next.match.sessions),completed:clone(completed),promotions:[...next.promotions],
     socialMetrics:{geometryChanges:changed.length,consentChecks:next.match.consentChecks,candidateChecks:next.match.candidateChecks,
      eligible:next.match.eligible,groups:next.match.groups}};
-  }
- });
+ }
 }
