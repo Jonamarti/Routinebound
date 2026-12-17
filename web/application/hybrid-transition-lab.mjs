@@ -7,13 +7,14 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor} from './minute-engine.mjs';
+import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcSocialSessions,npcSocialHistories} from '../domain/npc-social-state.mjs';
 import {npcSocialRules,openNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
-import {applyNpcContact} from './world-relationships.mjs';
+import {applyNpcContact,applyWorldContact} from './world-relationships.mjs';
+import {encounterState,closeEncounter} from './minute-encounters.mjs';
 import {proposeIndexedNpcEncounters} from './hybrid-npc-social.mjs';
 import {samePosition} from '../domain/walking.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
@@ -24,6 +25,17 @@ const projected=new Set(['timeline','place','week','servedSlot','mobility','need
 const continuityKeys=new Set(['version','food','modules','skills','memory','idle','event','seen','log','automaticHydration']);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const clone=structuredClone;
+// JSON domain facts, independent of property insertion order after reload.
+function sameFact(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameFact(a[k],b[k]));
+}
+function reservedIds(policy,encounters){
+ const ids=new Set(npcSocialSessions(policy).flatMap(s=>s.participants));
+ if(encounters?.active){check(!ids.has(encounters.active.npcId),'DUPLICATE_HYBRID_RESERVATION');ids.add(encounters.active.npcId);}
+ return ids;
+}
 function detailedAllowed(actor){
  return actor&&Object.keys(actor).every(k=>projected.has(k)||continuityKeys.has(k))&&
   Object.keys(actor.timeline??{}).length===2&&Object.hasOwn(actor.timeline,'minute')&&Object.hasOwn(actor.timeline,'activity');
@@ -273,7 +285,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     initial.set(id,{kind:'detailed',actor});
    }
    const spatial=createNpcSpatialIndex(minute,ids.map(id=>npcSpatialAnchor(id,geometry(initial.get(id)),order.get(id))));
-   indexed={spatial,order,policy:clone(p),relationships:clone(world.relationships),reserved:new Set()};
+   indexed={spatial,order,policy:clone(p),relationships:clone(world.relationships),encounters:clone(world.encounters),reserved:new Set()};
    publish(initial);
    return this.socialView();
   },
@@ -285,12 +297,59 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   indexedContacts(observer,home){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');return indexed.spatial.query(observer,home);
   },
+  playerEncounterView(){
+   check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');return clone(encounterState(indexed));
+  },
+  // I2a: run zero-time encounter commands on a detached canonical
+  // projection made FROM the registry. Never import oracle actor records.
+  // This intentionally expensive shadow adapter is not the final I2 commit.
+  applyIndexedPlayerCommand(world,command){
+   check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
+   const from=indexed.spatial.minute,active=indexed.encounters?.active;
+   check(world?.timeline?.minute===from&&world.population&&sameFact(world.npcSocial,indexed.policy)&&
+    sameFact(world.relationships,indexed.relationships)&&sameFact(encounterState(world),encounterState(indexed)),
+    'INVALID_HYBRID_PLAYER_SNAPSHOT');
+   const type=command?.type;
+   check(['encounter.start','encounter.cancel','initiative.respond'].includes(type)||
+    active&&(type==='activity.cancel'||type==='secondary.cancel'&&active.mode==='secondary'),'HYBRID_PLAYER_COMMAND_UNSUPPORTED');
+   const ids=[...indexed.order.keys()];
+   check(sameFact(activePopulationIds(world.population),ids),'HYBRID_ROSTER_CHANGED');
+   const {actors:ignored,...metadata}=world.population,actors={};
+   for(const id of ids){
+    const {timeline,automaticHydration,...state}=promoteEntry(get(id),pool);
+    check(timeline.minute===from&&automaticHydration===(world.automaticHydration===true),'INVALID_HYBRID_PLAYER_SNAPSHOT');
+    actors[id]={...state,activity:timeline.activity};
+   }
+   const candidate={...clone(world),population:{...clone(metadata),actors},npcSocial:clone(indexed.policy),relationships:clone(indexed.relationships)};
+   if(indexed.encounters===undefined)delete candidate.encounters;else candidate.encounters=clone(indexed.encounters);
+   const result=executeMinuteCommand(candidate,command);
+   if(!result.ok)return {...clone(result),promotions:[]};
+   check(result.elapsed===0&&result.state.timeline.minute===from&&sameFact(result.state.npcSocial,indexed.policy),
+    'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
+   // A conversation is a world-owned reservation: validating its isolated
+   // actor as a standalone save would reject the legitimate conversation.
+   // Validate all actor slices AND reservation ownership before staging.
+   validateMinuteGame(result.state);
+   const target=active?.npcId??result.state.encounters?.active?.npcId,staged=new Map(),promotions=[];
+   for(const id of ids){
+    if(sameFact(result.state.population.actors[id],actors[id]))continue;
+    check(id===target,'INVALID_HYBRID_PLAYER_COMMAND_RESULT');
+    const old=get(id),actor={...clone(npcActor(result.state,id)),automaticHydration:world.automaticHydration===true};
+    check(detailedAllowed(actor)&&sameGeometry(geometry(old),actor),'INVALID_HYBRID_PLAYER_GEOMETRY');
+    if(old.kind==='compact')promotions.push(id);
+    staged.set(id,{kind:'detailed',actor});
+   }
+   const encounters=clone(result.state.encounters),relationships=clone(result.state.relationships),reserved=reservedIds(indexed.policy,encounters);
+   for(const id of reserved)check((staged.get(id)??get(id)).kind==='detailed','HYBRID_SOCIAL_DETAIL_REQUIRED');
+   const detached={...clone(result),promotions};
+   publish(staged);indexed={...indexed,encounters,relationships,reserved};return detached;
+  },
   // Preserve the original fixed-window benchmark contract. Callers that
   // follow a player transaction must use the explicit shadow seam below.
   advanceIndexedSocial(until){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
    const from=indexed.spatial.minute;
-   check(validMinute(until)&&from%npcSocialRules.interval===0&&until===from+npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
+   check(!indexed.encounters?.active&&validMinute(until)&&from%npcSocialRules.interval===0&&until===from+npcSocialRules.interval,'INVALID_HYBRID_SOCIAL_WINDOW');
    return advanceIndexed(until,true);
   },
   // I1b: the canonical caller supplies ONLY the effective player prefix
@@ -301,24 +360,41 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    const from=indexed.spatial.minute,s=playerResult?.state,until=s?.timeline?.minute,elapsed=playerResult?.elapsed;
    check(playerResult?.ok===true&&validMinute(until)&&Number.isSafeInteger(elapsed)&&elapsed>=0&&until-from===elapsed,
     'INVALID_HYBRID_PLAYER_BOUNDARY');
-   check(!s.encounters?.active&&Object.keys(s.encounters?.history??{}).length===0,'HYBRID_PLAYER_ENCOUNTER_UNSUPPORTED');
+   const active=indexed.encounters?.active;
+   const expected=active&&until>=active.end?closeEncounter(indexed.encounters,active.end):encounterState(indexed);
+   check(sameFact(encounterState(s),expected),'HYBRID_PLAYER_ENCOUNTER_UNSUPPORTED');
    if(elapsed===0)return {minute:from,reports:{},detailedReports:{},started:[],completed:[],promotions:[],
     metrics:{residentCount:entries.size,detailedCount:0,compactCount:0},
     socialMetrics:{geometryChanges:0,consentChecks:0,candidateChecks:0,eligible:0,groups:0}};
    const allowMatching=!s.event&&!s.initiative?.pending&&!['EVENT_PENDING','INVITATION_PENDING','CLOCK_HORIZON'].includes(playerResult.code)&&!isFoodBlock(playerResult.code);
-   return advanceIndexed(until,allowMatching);
+   return advanceIndexed(until,allowMatching,playerResult);
   }
  });
  // Complete existing reservations at their actual end, even on a partial
  // prefix. New consent is evaluated only at the absolute social boundary
  // and only if the player transaction did not stop for a higher priority.
- function advanceIndexed(until,allowMatching){
+ function advanceIndexed(until,allowMatching,playerResult=null){
    check(indexed,'HYBRID_INDEXED_SOCIAL_REQUIRED');
    const {spatial,order}=indexed,from=spatial.minute;
    const deadline=nextBoundary(from,npcSocialRules.interval);
    check(validMinute(until)&&until>from&&deadline!==null&&until<=deadline,'INVALID_HYBRID_SOCIAL_WINDOW');
-   let policy=indexed.policy,relationships=indexed.relationships;
+   let policy=indexed.policy,relationships=indexed.relationships,encounters=indexed.encounters;
    const reservedResults=new Map(),completed=[];
+   const playerActive=encounters?.active;
+   let encounterCompleted=null;
+   if(playerActive){
+    const e=get(playerActive.npcId);check(e.kind==='detailed'&&playerResult,'HYBRID_SOCIAL_DETAIL_REQUIRED');
+    const shared=playerActive.mode==='secondary'?playerResult.secondaryMinutes:playerResult.activityMinutes;
+    check(shared?.conversation===Math.min(until,playerActive.end)-from,'HYBRID_PLAYER_TIME_CONSERVATION');
+    reservedResults.set(playerActive.npcId,advanceHybridPlayerPartner(playerActive,e.actor,until));
+    // Canonical order: settle Alex's contact before any NPC pair history.
+    if(until>=playerActive.end){
+     encounters=closeEncounter(encounters,playerActive.end);
+     relationships=applyWorldContact(relationships,playerActive,playerActive.end);
+     encounterCompleted={npcId:playerActive.npcId,minutes:playerActive.end-playerActive.start,minute:playerActive.end,cancelled:false};
+     check(sameFact(playerResult.encounterCompleted,encounterCompleted),'HYBRID_PLAYER_ENCOUNTER_FACT_MISMATCH');
+    }
+   }
    for(const session of npcSocialSessions(policy).sort((a,b)=>a.end-b.end)){
     const pair=session.participants.map(id=>{
      const e=get(id);check(e.kind==='detailed','HYBRID_SOCIAL_DETAIL_REQUIRED');return e.actor;
@@ -345,8 +421,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      // A leased sleeper is provably unavailable for leisure conversation.
      // Do not hand a consumer a stale needs vector at a newer minute.
      return e.kind==='detailed'?e.actor:e.sleepLease?null:actorView(e.record,pool);
-    },order,minuteDurations):{sessions:[],consentChecks:0,candidateChecks:0,eligible:0,groups:0};
-    const reserved=new Set(npcSocialSessions(policy).flatMap(s=>s.participants)),promotions=[];
+    },order,minuteDurations,encounters?.active?.npcId??null):{sessions:[],consentChecks:0,candidateChecks:0,eligible:0,groups:0};
+    const reserved=reservedIds(policy,encounters),promotions=[];
     for(const session of match.sessions){
      const pair=session.participants.map(id=>{
       check(!reserved.has(id),'DUPLICATE_HYBRID_RESERVATION');
@@ -362,8 +438,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     }
     return {match,reserved,promotions};
    });
-   publish(staged);indexed={...indexed,policy,relationships,reserved:next.reserved};
-   return {...result,started:clone(next.match.sessions),completed:clone(completed),promotions:[...next.promotions],
+   publish(staged);indexed={...indexed,policy,relationships,encounters,reserved:next.reserved};
+   return {...result,...(encounterCompleted?{encounterCompleted}:{}),started:clone(next.match.sessions),completed:clone(completed),promotions:[...next.promotions],
     socialMetrics:{geometryChanges:changed.length,consentChecks:next.match.consentChecks,candidateChecks:next.match.candidateChecks,
      eligible:next.match.eligible,groups:next.match.groups}};
  }

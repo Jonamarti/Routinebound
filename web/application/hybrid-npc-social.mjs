@@ -7,11 +7,12 @@ import {matchLocalNpcCandidates} from '../domain/local-npc-matching.mjs';
 import {autonomousLeisureWindow} from './minute-encounters.mjs';
 import {npcSocialRules} from './npc-social.mjs';
 
-export function proposeIndexedNpcEncounters(index,policy,readActor,order,durations){
+export function proposeIndexedNpcEncounters(index,policy,readActor,order,durations,playerPartner=null){
  const now=index.minute;
  const empty={sessions:[],candidateChecks:0,eligible:0,groups:0,consentChecks:0};
  if(!policy?.enabled||now<=policy.startedAt||now%npcSocialRules.interval!==0)return empty;
  const busy=new Set(npcSocialSessions(policy).flatMap(s=>s.participants));
+ if(playerPartner!==null)busy.add(playerPartner);
  const lastContacts=npcLastContactMap(policy),histories=npcHistoryMap(policy),candidates=[];
  let consentChecks=0;
  for(const {location,place,ids} of index.meetingGroups()){
