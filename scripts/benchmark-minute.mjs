@@ -18,14 +18,15 @@ const run=(state,command)=>{
  return r;
 };
 export function benchmarkWorld({npcs=0,social=false,studentJobs=false}={}){
- check([0,2,4,10,25,50,100].includes(npcs)&&(!social||npcs>0)&&typeof studentJobs==='boolean'&&(!studentJobs||npcs>=25)&&(npcs<50||studentJobs),'Invalid world fixture');
+ check([0,2,4,10,25,50,100,250,500,1000].includes(npcs)&&(!social||npcs>0)&&typeof studentJobs==='boolean'&&(!studentJobs||npcs>=25)&&(npcs<50||studentJobs),'Invalid world fixture');
  let s=createMinuteGame({profile:'learning',walking:true,food:true,population:npcs>0});
  if(npcs>=4)s=run(s,{type:'neighborhood.enable'}).state;
  if(npcs>=10)s=run(s,{type:'neighborhood.generate'}).state;
  if(npcs>=25)s=run(s,{type:'neighborhood.expandDistrict'}).state;
  if(studentJobs)s=run(s,{type:'studentEmployment.enable'}).state;
  if(npcs>=50)s=run(s,{type:'neighborhood.expandCity'}).state;
- if(npcs===100)s=run(s,{type:'neighborhood.expandUrban'}).state;
+ if(npcs>=100)s=run(s,{type:'neighborhood.expandUrban'}).state;
+ if(npcs>100)s=run(s,{type:'neighborhood.expandScale',target:npcs}).state;
  s=run(s,{type:'hydration.configure',enabled:true}).state;
  if(social)s=run(s,{type:'npcSocial.configure',enabled:true}).state;
  return s;
