@@ -7,12 +7,14 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix} from './minute-engine.mjs';
+import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcSocialSessions,npcSocialHistories} from '../domain/npc-social-state.mjs';
 import {npcSocialRules,openNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
+import {proposeInvitation,recordInvitation,nextInitiativeBoundary} from './social-initiative.mjs';
+import {createWorldBoundaryPlan} from './event-queue.mjs';
 import {applyNpcContact,applyWorldContact} from './world-relationships.mjs';
 import {encounterState,closeEncounter} from './minute-encounters.mjs';
 import {proposeIndexedNpcEncounters} from './hybrid-npc-social.mjs';
@@ -91,8 +93,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
- const detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
- const entries=new Map(),pins=new Set();
+ let detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
+ let entries=new Map();const pins=new Set();
  let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null;
  const pinned=id=>pins.has(id)||!!indexed?.reserved.has(id);
  function get(id){const e=entries.get(id);check(e,'UNKNOWN_HYBRID_RESIDENT');return e;}
@@ -422,7 +424,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function executeOwned(command,{failBeforeCommit=false}={}){
   check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
   const type=command?.type,advancing=['advance','routine.advance'].includes(type);
-  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve'];
+  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond'];
   // Unsupported scope is explicit and rejected before any staging. Never
   // turn a failed invariant or a rejected command into a fallback attempt.
   if(!advancing&&!zeroTime.includes(type))return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true);
@@ -434,12 +436,98 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    publish(tx.staged);indexed=tx.nextIndexed;owned=nextOwned;
    return tx.response;
   }
-  const from=owned.player.timeline.minute,deadline=nextBoundary(from,npcSocialRules.interval);
+  const from=owned.player.timeline.minute;
   check(from===indexed.spatial.minute,'HYBRID_PLAYER_TIME_CONSERVATION');
   if(!Number.isSafeInteger(command.minutes)||command.minutes<=0||command.minutes>MINUTES_PER_WEEK)return rejectOwned('INVALID_DURATION');
-  if(deadline===null||command.minutes>deadline-from)return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true);
-  const r=advanceHybridPlayerPrefix(owned.player,command,indexed.encounters?.active??null);
+  if(owned.player.initiative?.pending){
+   const response={...emptyHybridAdvanceReport(ownedSnapshot()),code:'INVITATION_PENDING',
+    populationAdvance:{minute:from,reports:{},detailedReports:{},started:[],completed:[],promotions:[]}};
+   check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');return response;
+  }
+  const end=from+command.minutes;
+  if(!validMinute(end))return rejectOwned('CLOCK_OVERFLOW');
+  const deadline=nextInitiativeBoundary(from);
+  check(deadline!==null,'INVALID_HYBRID_SOCIAL_WINDOW');
+  if(end<=deadline)return advanceOwnedSlice(command,failBeforeCommit);
+  return advanceOwnedWindow(command,end,failBeforeCommit);
+ }
+ // Retain only aggregate reports and the last detached world, not a
+ // full population snapshot for each boundary in a long command.
+ function mergePopulationReport(total,part){
+  const out=total??{minute:part.minute,reports:{},detailedReports:{},started:[],completed:[],promotions:[],
+   socialMetrics:{},metrics:{boundaryCount:0}};
+  const firstPositive=Object.keys(out.reports).length===0;
+  if(Object.keys(part.reports).length){
+   if(firstPositive){
+    out.detailedReports=clone(part.detailedReports);
+   }else for(const id of Object.keys(out.detailedReports)){
+    if(part.detailedReports[id])out.detailedReports[id]=mergeHybridAdvanceReport(out.detailedReports[id],part.detailedReports[id]);
+    else delete out.detailedReports[id];
+   }
+  }
+  for(const [id,p] of Object.entries(part.reports)){
+   const r=out.reports[id];
+   if(!r){out.reports[id]=clone(p);continue;}
+   for(const k of ['elapsed','paid','walkedMeters','automaticWaterMinutes','agendaDecisions'])r[k]+=p[k];
+   for(const [k,n] of Object.entries(p.activityMinutes))r.activityMinutes[k]=(r.activityMinutes[k]??0)+n;
+   for(const [k,n] of Object.entries(p.ledger))r.ledger[k]=(BigInt(r.ledger[k]??'0')+BigInt(n)).toString();
+  }
+  for(const k of ['started','completed','promotions'])out[k].push(...part[k]);
+  for(const [k,n] of Object.entries(part.socialMetrics??{}))out.socialMetrics[k]=(out.socialMetrics[k]??0)+n;
+  if(part.encounterCompleted)out.encounterCompleted=part.encounterCompleted;
+  out.minute=part.minute;out.metrics.boundaryCount++;
+  return out;
+ }
+ function advanceOwnedWindow(command,end,failBeforeCommit){
+  const from=owned.player.timeline.minute,before={entries,indexed,owned,detailedDraftScope};
+  const boundaries=createWorldBoundaryPlan(from,end,nextInitiativeBoundary);
+  let committed=false,failure=null,total=null,population=null;
+  try{
+   // Every intermediate publication belongs to a private synchronous
+   // branch. No external callback can see it. The agenda pool is read-only
+   // on these advance paths; all records are staged by the existing kernels.
+   entries=new Map(entries);
+   indexed={...indexed,spatial:indexed.spatial.fork()};
+   detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
+   while(owned.player.timeline.minute<end){
+    const minute=owned.player.timeline.minute,stop=boundaries.nextMinute;
+    const r=advanceOwnedSlice({...command,minutes:stop-minute},false);
+    if(!r.ok){failure=r.code;break;}
+    total=mergeHybridAdvanceReport(total,r);
+    population=mergePopulationReport(population,r.populationAdvance);
+    if(['EVENT_PENDING','INVITATION_PENDING','CLOCK_HORIZON'].includes(r.code)||isFoodBlock(r.code))break;
+    boundaries.reconcile(owned.player.timeline.minute);
+    if(!r.elapsed||command.type==='advance'&&!owned.player.timeline.activity)break;
+   }
+   if(failure===null){
+    check(total&&population&&owned.player.timeline.minute-from===total.elapsed&&population.minute===owned.player.timeline.minute&&
+     Object.values(total.activityMinutes).reduce((a,b)=>a+b,0)===total.elapsed,'HYBRID_PLAYER_TIME_CONSERVATION');
+    check(total.receipts.reduce((n,r)=>n+BigInt(r.deltaCents),0n)===BigInt(owned.player.moneyCents)-BigInt(before.owned.player.moneyCents),'HYBRID_PLAYER_MONEY_CONSERVATION');
+    const money=e=>e.kind==='detailed'?e.actor.moneyCents:e.record.moneyCents;
+    if(total.elapsed)for(const [id,entry] of entries){
+     const p=population.reports[id];
+     check(p.elapsed===total.elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===total.elapsed,'HYBRID_POPULATION_CONSERVATION');
+     check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(before.entries.get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
+    }
+    total.populationAdvance=population;
+    // Fault injected only AFTER all effective prefixes, including the
+    // last reservation/arrival. A failure discards the entire fork.
+    check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
+    committed=true;return total;
+   }
+  }finally{
+   if(!committed){entries=before.entries;indexed=before.indexed;owned=before.owned;detailedDraftScope=before.detailedDraftScope;}
+  }
+  return rejectOwned(failure);
+ }
+ function advanceOwnedSlice(command,failBeforeCommit){
+  const from=owned.player.timeline.minute,deadline=nextInitiativeBoundary(from);
+  check(deadline!==null&&command.minutes<=deadline-from,'INVALID_HYBRID_SOCIAL_WINDOW');
+  // Initiative is world policy, not an actor-local command or clock.
+  const {initiative,...actor}=owned.player;
+  const r=advanceHybridPlayerPrefix(actor,command,indexed.encounters?.active??null);
   if(!r.ok)return rejectOwned(r.code);
+  if(initiative!==undefined)r.state={...r.state,initiative:clone(initiative)};
   const until=r.state.timeline.minute;
   check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
   const finish=({staged,policy,relationships,encounters,report})=>{
@@ -516,7 +604,18 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     if(!sameGeometry(a,b))changed.push(npcSpatialAnchor(id,b,order.get(id)));
    }
    const next=spatial.reconcile(until,changed,()=>{
-    const match=allowMatching&&until===deadline?proposeIndexedNpcEncounters(spatial,policy,id=>{
+    // Same priority as the canonical world: settle existing contact,
+    // offer the player a choice, then (only without an offer) match NPCs.
+    let invitation=null;
+    if(finishOwned&&allowMatching&&until===deadline&&playerResult.state.initiative?.enabled){
+     const projectedWorld=projectWorld(playerResult.state,owned.metadata,staged,policy,relationships,encounters);
+     invitation=proposeInvitation(projectedWorld,minuteActivities,minuteDurations);
+     if(invitation){
+      playerResult.state={...playerResult.state,initiative:recordInvitation(playerResult.state.initiative,invitation)};
+      playerResult.code='INVITATION_PENDING';
+     }
+    }
+    const match=allowMatching&&!invitation&&until===deadline?proposeIndexedNpcEncounters(spatial,policy,id=>{
      const e=staged.get(id);
      // A leased sleeper is provably unavailable for leisure conversation.
      // Do not hand a consumer a stale needs vector at a newer minute.

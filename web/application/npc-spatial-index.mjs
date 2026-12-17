@@ -65,6 +65,11 @@ function prepare(a,minute){
  return {anchor:copy,keys:keysFor(copy)};
 }
 export function createNpcSpatialIndex(minute,anchors){
+ return buildNpcSpatialIndex(minute,anchors);
+}
+// Only a private fork can seed diagnostic counters. Rebuild derived route
+// expiry from detached anchors, retaining the same absolute clock.
+function buildNpcSpatialIndex(minute,anchors,initialMetrics=null){
  check(validMinute(minute)&&Array.isArray(anchors),'INVALID_SPATIAL_MINUTE');
  const entries=new Map(),buckets=new Map(),expiry=new EventQueue(),orders=new Set();
  let now=minute,transacting=false;
@@ -84,7 +89,12 @@ export function createNpcSpatialIndex(minute,anchors){
   check(!entries.has(a.id)&&!orders.has(a.order),'DUPLICATE_SPATIAL_ID');
   orders.add(a.order);add(e);metrics.inserted++;
  }
+ if(initialMetrics)Object.assign(metrics,initialMetrics);
  return Object.freeze({
+  fork(){
+   check(!transacting,'INVALID_SPATIAL_TRANSACTION');
+   return buildNpcSpatialIndex(now,[...entries.values()].map(({anchor})=>({...anchor,minute:now})),metrics);
+  },
   get minute(){return now;},get size(){return entries.size;},get nextArrival(){return expiry.peek()?.minute??null;},
   metrics(){return {...metrics,buckets:buckets.size,activeRoutes:([...buckets.keys()].filter(k=>k.startsWith('edge:'))).length};},
   // No scan for omitted stationary or continuing route anchors. All

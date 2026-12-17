@@ -105,11 +105,82 @@ test('owned player event stops time, rejection is neutral and unsupported reques
  const event=step(l,s,start);s=event.s;assert.equal(event.x.code,'EVENT_PENDING');assert(event.x.elapsed>0&&event.x.elapsed<15);
  const before=checkpoint(l);
  const paused=step(l,s,{type:'routine.advance',minutes:1});assert.equal(paused.x.elapsed,0);assert.deepEqual(checkpoint(l),before);
- for(const command of [{type:'initiative.configure',enabled:true},{type:'routine.advance',minutes:16}]){
+ for(const command of [{type:'hydration.configure',enabled:true},{type:'neighborhood.expandScale',target:250}]){
   const r=l.execute(command);assert.equal(r.ok,false);assert.equal(r.unsupported,true);assert.deepEqual(checkpoint(l),before);
  }
  const rejected=l.execute({type:'encounter.start',npcId:'missing',duration:5});assert.equal(rejected.ok,false);assert(!rejected.unsupported);
  assert.deepEqual(checkpoint(l),before);
  const resolve={type:'event.resolve',accept:true};rollback(l,resolve);const done=step(l,s,resolve);
  assert.equal(done.s.event,null);assert(BigInt(done.s.moneyCents)<BigInt(s.moneyCents));assert.equal(done.x.elapsed,0);
+});
+
+test('one multi-boundary transaction conserves wages and contact across an injected late failure',()=>{
+ let s=fixture({place:'work',minute:540,id:'work'}),l=makeLab(s);
+ s=step(l,s,{type:'activity.start',id:'work',duration:60}).s;
+ s=step(l,s,{type:'routine.advance',minutes:1}).s;
+ s=step(l,s,{type:'encounter.start',npcId:'m',duration:10,mode:'secondary'}).s;
+ const c={type:'routine.advance',minutes:45};
+ rollback(l,c);const done=step(l,s,c);
+ assert.equal(done.x.elapsed,45);assert.equal(done.x.paid,45);
+ assert.equal(done.x.populationAdvance.metrics.boundaryCount,4);
+ assert.equal(done.x.populationAdvance.reports.m.paid,45);
+ assert.equal(done.s.encounters.history.m.minutes,10);assert.equal(done.s.encounters.history.m.sessions,1);
+ assert.equal(done.x.encounterCompleted.minute,551);
+ assert.equal(BigInt(done.s.moneyCents)-BigInt(s.moneyCents),675n);
+});
+
+test('multi-boundary advance respects the real end of a manual activity',()=>{
+ let s=fixture(),l=makeLab(s);
+ s=step(l,s,{type:'activity.start',id:'rest',duration:17}).s;
+ const c={type:'advance',minutes:60};rollback(l,c);
+ const done=step(l,s,c);
+ assert.equal(done.x.elapsed,17);assert.equal(done.x.code,'ACTIVITY_COMPLETE');
+ assert.equal(done.s.timeline.minute,1217);assert.equal(done.s.timeline.activity,null);
+ assert.equal(done.x.populationAdvance.metrics.boundaryCount,2);
+});
+
+function initiativeFixture(){
+ const s=fixture();
+ for(const id of activePopulationIds(s.population))s.population.actors[id].week=weekOf('social');
+ return s;
+}
+test('real initiative preempts competing matching, pauses a bulk advance and accepts atomically',()=>{
+ let s=initiativeFixture(),l=makeLab(s);
+ s=step(l,s,{type:'initiative.configure',enabled:true}).s;
+ const jump={type:'routine.advance',minutes:45};
+ rollback(l,jump);const invited=step(l,s,jump);s=invited.s;
+ assert.equal(invited.x.code,'INVITATION_PENDING');assert.equal(invited.x.elapsed,15);
+ assert.equal(npcSocialSessions(s.npcSocial).length,0);
+ assert.deepEqual(invited.x.populationAdvance.started,[]);
+ const offer=s.initiative.pending;assert(offer);
+ const before=checkpoint(l);const paused=step(l,s,jump);
+ assert.equal(paused.x.elapsed,0);assert.deepEqual(checkpoint(l),before);
+ const respond={type:'initiative.respond',accept:true};rollback(l,respond);
+ s=step(l,s,respond).s;assert(l.view(offer.npcId).pinned);assert.equal(s.initiative.pending,null);
+ const finish=step(l,s,{type:'routine.advance',minutes:30});
+ assert.equal(finish.s.encounters.history[offer.npcId].minutes,offer.duration);
+ assert.equal(finish.s.encounters.history[offer.npcId].sessions,1);
+});
+
+test('declining a real initiative does not invent contact and subsequent NPC matching still occurs',()=>{
+ let s=initiativeFixture(),l=makeLab(s);
+ s=step(l,s,{type:'initiative.configure',enabled:true}).s;
+ s=step(l,s,{type:'routine.advance',minutes:30}).s;
+ assert(s.initiative.pending);
+ const decline={type:'initiative.respond',accept:false};rollback(l,decline);
+ s=step(l,s,decline).s;
+ assert.equal(s.initiative.pending,null);assert.deepEqual(l.playerEncounterView().history,{});
+ const next=step(l,s,{type:'routine.advance',minutes:15});
+ assert(next.x.populationAdvance.started.length>0);
+ assert.deepEqual(l.playerEncounterView().history,{});
+});
+
+test('discarding a multi-boundary fork restores spatial expiry and the original clock after real departures and arrivals',()=>{
+ let s=fixture({minute:540});
+ s.population.actors.m.week=weekOf('work');
+ const l=makeLab(s),c={type:'routine.advance',minutes:60};
+ rollback(l,c);const moved=step(l,s,c);
+ assert.equal(moved.x.elapsed,60);assert.equal(moved.x.populationAdvance.metrics.boundaryCount,4);
+ assert(moved.x.populationAdvance.socialMetrics.geometryChanges>=2);
+ assert.equal(npcActor(moved.s,'m').place,'work');assert.equal(l.socialView().minute,600);
 });

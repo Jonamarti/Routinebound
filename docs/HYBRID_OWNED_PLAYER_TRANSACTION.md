@@ -24,12 +24,36 @@ de un oráculo ni avanzar por fuera del comando propietario.
   no son recibos individuales inventados. No son un formato de guardado
   del registro híbrido ni una garantía de paridad exacta de aprendizaje.
 
-Este corte acepta como máximo una frontera social por comando. Solicitudes
-multifrontera, iniciativa y otros comandos fuera de la lista se rechazan
-antes de staging con `unsupported:true`. No hay fallback automático ni
-reintento después de un error de invariante. La UI todavía no usa esta API.
-Pendiente: multi-frontera atómica, iniciativas, clasificación del fallback
-canónico precommit, materialización selectiva, guardado/recarga híbrida y
-latencia real. El coste O(N) de la proyección por comando y la validación
-mundial son intencionales en esta fase de corrección: no extrapolar la
-auditoría Scale C a este adaptador. No activar producción.
+## I2c — ventana completa e iniciativas
+Los comandos temporales de hasta una semana siguen el plan compartido de
+fronteras. Cuando cruzan una frontera, se bifurcan el mapa privado de
+residentes y el índice espacial (anclas, expiraciones derivadas y métricas),
+con un ámbito de borrador de NPC nuevo. Cada prefijo efectivo publica
+exclusivamente en la bifurcación síncrona; ningún consumidor externo puede
+observarla. Los registros previos y el pool de plantillas (solo lectura
+durante avance) no se alteran. Si un prefijo se rechaza, una validación
+falla o se induce un fallo final, se descarta la bifurcación entera. Se
+verifican además las sumas de tiempo y dinero desde el inicio del comando.
+El avance manual termina en su actividad real; eventos, comida, horizonte
+e invitaciones detienen la ventana.
+
+Se reutilizan las reglas canónicas de iniciativa y el orden: liquidar
+encuentros existentes, ofrecer a Alex, y solo sin oferta iniciar contactos
+NPC. Configurar y responder son comandos de cero minutos; una invitación
+pendiente detiene todos los relojes. No se importa estado del oráculo.
+El mundo inicial sigue siendo fresco y sin política de iniciativa previa.
+
+El informe de una ventana múltiple acumula tiempos y libro mayor por razón,
+eventos y promociones en orden. Los `detailedReports` solo se conservan
+para actores detallados durante todos los prefijos positivos; no se
+fabrican recibos individuales de los intervalos compactos. Las métricas
+sociales suman trabajo de las fronteras (no personas únicas) y
+`metrics.boundaryCount` cuenta prefijos. No se retienen todos los mundos.
+
+Los comandos no soportados aún se rechazan antes del staging con
+`unsupported:true`. Sin fallback automático, reintento tras error de
+invariante ni UI. Pendiente: fallback canónico explícito antes del commit,
+materialización selectiva, guardado/recarga y latencia real. La proyección
+O(N) por prefijo y el fork del índice O(N) por ventana son decisiones de
+corrección, no una optimización: no extrapolar Scale C a este adaptador.
+No activar producción.
