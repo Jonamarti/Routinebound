@@ -741,6 +741,16 @@ function mergeAdvance(total,r){
  if(r.encounterCompleted)total.encounterCompleted=r.encounterCompleted;
  if(r.npcEncountersCompleted)(total.npcEncountersCompleted??=[]).push(...r.npcEncountersCompleted);
 }
+// Experimental owning registry uses the same canonical report combiner,
+// without importing NPC reports from a second engine or an oracle.
+export function emptyHybridAdvanceReport(state){return emptyResult(state);}
+export function mergeHybridAdvanceReport(total,part){
+ check(part?.ok===true&&!part.npcReports,'INVALID_HYBRID_ADVANCE_REPORT');
+ const next=total??emptyResult(part.state);
+ mergeAdvance(next,part);
+ if(!Object.hasOwn(part,'state'))delete next.state;
+ return next;
+}
 // Opt-in transaction-local counters for NPC advancement, never saved state.
 export function measureNpcExecution(state,command){
  const metrics={worldSlices:0,detailPlans:0,npcDispatches:0,npcFullDraftClones:0,npcDetachedWeekDraftClones:0,npcGuardedDraftClones:0,npcGuardedDraftFallbacks:0,
