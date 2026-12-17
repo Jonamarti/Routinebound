@@ -91,3 +91,31 @@ persistencia de navegador, materialización selectiva, error de aprendizaje
 en continuaciones largas con LOD dinámico y QA móvil/escritorio. No activar
 producción. El punto de guardado materializado no conserva la representación
 privada ni reclama equivalencia de rendimiento con Scale C.
+
+## I3b — primera reducción medible de materialización
+La iniciativa del jugador antes necesitaba una proyección completa para
+cada frontera habilitada y otra para publicar. Se comparte el predicado
+barato de `invitationScanDue` (sin población), evitando la primera cuando
+no corresponde escanear. Si corresponde, reutilizar la proyección privada
+solo durante ese prefijo: una oferta no modifica registros NPC; el matching
+sin oferta reemplaza los registros de sus participantes, que se proyectan
+de nuevo. Todos los demás se reutilizan por identidad del objeto de staging
+y mismo minuto/hidratación. No hay caché entre fronteras, tras rollback ni
+fuera del propietario. La validación mundial final no se elimina.
+`reuseOwnedProjection:false` conserva la doble proyección como control
+experimental. Los contadores `populationAdvance.metrics.ownedProjection`
+cuentan materializaciones, reutilizaciones y scans evitados, nunca hechos
+de partida. La agregación multifrontera suma esos contadores.
+
+Medición: `node scripts/audit-owned-projection.mjs --npcs=100 --minutes=1440 --repeats=3`.
+El workflow dedicado usa 100/250/500/1000, un runner por cohorte y tres
+pares de procesos frescos alternando orden. Mide los comandos reales de
+Alex y NPC, con iniciativa activa y respuestas deterministas, incluyendo
+proyección/validación/retorno, CPU, RSS pico, heap muestreado, p95 y máximo
+por comando, tiempo y bytes de guardado y reentrada. Exige igualdad exacta
+de traza/estado y minutos entre variantes; las mediciones de máquina no son
+gates numéricos. La huella y verificaciones quedan fuera del reloj de
+comandos, RSS incluye todo el proceso. No es un benchmark de UI, no
+equivale a Scale C, ni acredita todavía el presupuesto de 1000 NPC jugables.
+Sigue pendiente evitar materializar actores remotos en lecturas, latencia
+del navegador, prueba móvil y flag opt-in; no activar producción.
