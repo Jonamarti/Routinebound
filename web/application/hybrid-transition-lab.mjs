@@ -1,13 +1,13 @@
 // #38 H3a: transaction-local representation transition laboratory.
 // Exactly one authoritative representation per registered individual.
-// Experimental indexed NPC-to-NPC reservations; no integrated player world
-// or persistent registry.
+// Experimental indexed social reservations and opt-in owned player world.
+// Persistence materializes canonical facts, not private registry internals.
 // Default exact-continuity mode rejects skill practice. Opt-in reduced
 // mode models actual exposure with a calibrated approximation.
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -87,9 +87,17 @@ function normalizedDetailReport(r){
 // The NPC-only benchmark and existing external shadow seam remain intact.
 export function createHybridPlayerTransactionLab(world,options={}){
  check(world&&typeof world==='object','INVALID_HYBRID_PLAYER_SNAPSHOT');
- return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world});
+ return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:false});
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null}={}){
+// I3a: the supported portable save is the existing minute-lab-2 world,
+// not a diagnostic representation dump. Reentry starts a new detailed
+// epoch at the same committed minute; no invisible time or receipt.
+export function loadHybridPlayerTransactionLab(raw,options={}){
+ check(typeof raw==='string','INVALID_HYBRID_CANONICAL_SAVE');
+ const world=loadMinuteGame(raw);
+ return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:true});
+}
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
@@ -278,23 +286,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   // population. This first laboratory supports fixed roster, NPC-to-NPC
   // social policy, and no active/past player encounter or invitation.
   enableIndexedSocial(world){
-   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
-   validateMinuteGame(world);
-   const minute=world.timeline.minute,p=world.npcSocial;
-   check(p?.enabled&&p.startedAt===minute&&minute%npcSocialRules.interval===0&&
-    npcSocialSessions(p).length===0&&npcSocialHistories(p).length===0&&world.relationships&&
-    !world.encounters?.active&&Object.keys(world.encounters?.history??{}).length===0&&
-    !world.initiative?.enabled&&!world.initiative?.pending&&!world.event,'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
-   const ids=activePopulationIds(world.population),initial=new Map(),order=new Map(ids.map((id,i)=>[id,i]));
-   check(ids.length>=2,'INVALID_HYBRID_SOCIAL_INITIALIZATION');
-   for(const id of ids){
-    const actor={...clone(npcActor(world,id)),automaticHydration:world.automaticHydration===true};
-    validateMinuteGame(actor);check(detailedAllowed(actor),'HYBRID_UNSUPPORTED_DETAIL');
-    initial.set(id,{kind:'detailed',actor});
-   }
-   const spatial=createNpcSpatialIndex(minute,ids.map(id=>npcSpatialAnchor(id,geometry(initial.get(id)),order.get(id))));
-   indexed={spatial,order,policy:clone(p),relationships:clone(world.relationships),encounters:clone(world.encounters),reserved:new Set()};
-   publish(initial);
+   initializeIndexed(world,false);
    return this.socialView();
   },
   socialView(){
@@ -358,18 +350,85 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  // records. The registry and agenda pool retain their own representations.
  if(ownedWorld===null)return api;
  const seed=clone(ownedWorld);
- check(!Object.hasOwn(seed,'initiative'),'HYBRID_OWNED_INITIATIVE_UNSUPPORTED');
- api.enableIndexedSocial(seed);
+ if(!restoreOwned)check(!Object.hasOwn(seed,'initiative'),'HYBRID_OWNED_INITIATIVE_UNSUPPORTED');
+ initializeIndexed(seed,restoreOwned);
  owned=splitWorld(seed);
+ // All reads and commands are retired after a successful ownership
+ // transfer. Returning a detached snapshot alone never transfers ownership.
+ const guard=fn=>(...args)=>{requireOwner();return fn(...args);};
  return Object.freeze({
-  execute:executeOwned,
-  snapshot:ownedSnapshot,
-  view:api.view,
-  socialView:api.socialView,
-  playerEncounterView:api.playerEncounterView,
-  inspectRepresentations:api.inspectRepresentations,
-  applyDetailPlan:api.applyDetailPlan
+  execute:guard(executeOwned),
+  snapshot:guard(ownedSnapshot),
+  saveCanonical:guard(saveCanonical),
+  handoffCanonical:guard(handoffCanonical),
+  fallbackCanonical:guard(fallbackCanonical),
+  view:guard(api.view),
+  socialView:guard(api.socialView),
+  playerEncounterView:guard(api.playerEncounterView),
+  inspectRepresentations:guard(api.inspectRepresentations),
+  applyDetailPlan:guard(api.applyDetailPlan)
  });
+
+ function initializeIndexed(world,restore){
+  check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
+  validateMinuteGame(world);
+  const minute=world.timeline.minute,p=world.npcSocial;
+  check(world.population&&world.relationships&&p?.enabled,
+   restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
+  if(!restore)check(p.startedAt===minute&&minute%npcSocialRules.interval===0&&
+   npcSocialSessions(p).length===0&&npcSocialHistories(p).length===0&&
+   !world.encounters?.active&&Object.keys(world.encounters?.history??{}).length===0&&
+   !world.initiative?.enabled&&!world.initiative?.pending&&!world.event,'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
+  const ids=activePopulationIds(world.population),initial=new Map(),order=new Map(ids.map((id,i)=>[id,i]));
+  check(ids.length>=2,'INVALID_HYBRID_SOCIAL_INITIALIZATION');
+  const reserved=reservedIds(p,world.encounters);
+  for(const id of ids){
+   const actor={...clone(npcActor(world,id)),automaticHydration:world.automaticHydration===true};
+   // A reserved partner is not a standalone save. The owning canonical
+   // world above has already validated each actor and shared reservation.
+   if(!reserved.has(id))validateMinuteGame(actor);
+   check(detailedAllowed(actor),'HYBRID_UNSUPPORTED_DETAIL');
+   initial.set(id,{kind:'detailed',actor});
+  }
+  const spatial=createNpcSpatialIndex(minute,ids.map(id=>npcSpatialAnchor(id,geometry(initial.get(id)),order.get(id))));
+  indexed={spatial,order,policy:clone(p),relationships:clone(world.relationships),encounters:clone(world.encounters),reserved};
+  publish(initial);
+ }
+ function requireOwner(){
+  check(owned!==null&&indexed!==null,'HYBRID_OWNER_RETIRED');
+ }
+ // Reuse the canonical version and validator. Verify the serialization
+ // round trip rather than silently dropping a fact not representable in JSON.
+ function saveCanonical(){
+  const s=ownedSnapshot(),raw=JSON.stringify(s);
+  check(sameFact(loadMinuteGame(raw),s),'HYBRID_CANONICAL_SAVE_LOSS');
+  return raw;
+ }
+ function retireOwner(){
+  owned=null;indexed=null;entries=new Map();pool=null;detailedDraftScope=null;
+ }
+ function handoffCanonical(){
+  const world=loadMinuteGame(saveCanonical());
+  retireOwner();return world;
+ }
+ // Only explicitly known out-of-scope commands may switch engines.
+ // No catch-and-retry on hybrid failures, no execution against a stale
+ // saved copy. A canonical rejection leaves the hybrid owner untouched.
+ function fallbackCanonical(command,{failBeforeCommit=false}={}){
+  check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
+  const known=['hydration.configure','npcSocial.configure','routine.set','routine.copyWorkdays','routine.restore',
+   'mobility.configure','travel.redirect','food.enable','food.configure','fuel.configure','transit.configure',
+   'neighborhood.enable','neighborhood.generate','neighborhood.expandDistrict','neighborhood.expandCity',
+   'neighborhood.expandUrban','neighborhood.expandScale','studentEmployment.enable'];
+  check(known.includes(command?.type),'HYBRID_FALLBACK_UNSUPPORTED_COMMAND');
+  const before=loadMinuteGame(saveCanonical());
+  const r=executeMinuteCommand(before,command);
+  if(!r.ok)return clone(r);
+  validateMinuteGame(r.state);
+  const response=clone(r);
+  check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');
+  retireOwner();return response;
+ }
 
  function splitWorld(world){
   const {population,npcSocial,relationships,encounters,...player}=world;
