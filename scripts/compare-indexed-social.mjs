@@ -23,7 +23,7 @@ import {skillKeys} from '../web/domain/learning.mjs';
 
 const script=fileURLToPath(import.meta.url),interval=npcSocialRules.interval;
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
-const validateCohort=n=>assert([4,10,25,50,100].includes(n),'Unsupported indexed cohort');
+const validateCohort=n=>assert([4,10,25,50,100,250,500,1000].includes(n),'Unsupported indexed cohort');
 const round=n=>Math.round(n*1000)/1000;
 const median=xs=>{const a=[...xs].sort((a,b)=>a-b),i=Math.floor(a.length/2);return a.length%2?a[i]:(a[i-1]+a[i])/2;};
 const digest=raw=>createHash('sha256').update(raw).digest('hex');

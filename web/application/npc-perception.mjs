@@ -2,7 +2,7 @@
 // A place node is not a warrant to see into another private dwelling.
 import {world} from '../world.mjs';
 import {isResidentialPlace,residenceForUnit} from '../domain/district.mjs';
-import {currentWalkingPosition,walkingGraph} from '../domain/walking.mjs';
+import {currentWalkingPosition,simulationWalkingGraph} from '../domain/walking.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 export const npcPerceptionMeters=80;
@@ -14,7 +14,7 @@ export function streetDistance(a,b){
  if(a.node!==undefined&&b.node!==undefined)return a.node===b.node?0:Infinity;
  if(a.edge&&b.edge)return a.edge===b.edge?Math.abs(a.offset-b.offset):Infinity;
  const node=a.node??b.node,point=a.edge?a:b;
- const e=walkingGraph.edges.find(e=>e.id===point.edge);
+ const e=simulationWalkingGraph.edges.find(e=>e.id===point.edge);
  if(!e)return Infinity;
  return node===e.a?point.offset:node===e.b?e.meters-point.offset:Infinity;
 }
