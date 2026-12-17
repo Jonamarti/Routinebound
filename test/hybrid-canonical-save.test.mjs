@@ -129,11 +129,22 @@ test('event pause and travel expiry are rebuilt from committed state rather than
 test('malformed saves, forged reservations, unsupported old worlds and diagnostic JSON never replace the owner',()=>{
  const l=makeLab(fixture());exec(l,{type:'encounter.start',npcId:'m',duration:10});advance(l,3);
  const raw=save(l),before=checkpoint(l);
- const malformed=[raw.slice(0,-1),JSON.stringify(l.inspectRepresentations()),JSON.stringify(createMinuteGame())];
- for(const mutate of [s=>delete s.encounters,s=>s.population.actors.m.activity.end++,s=>s.population.actors.m.moneyCents='-1',s=>s.version='hybrid-v999']){
-  const forged=JSON.parse(raw);mutate(forged);malformed.push(JSON.stringify(forged));
+ const malformed=[['truncated JSON',raw.slice(0,-1)],['diagnostics',JSON.stringify(l.inspectRepresentations())],['no population',JSON.stringify(createMinuteGame())]];
+ for(const [name,mutate] of [
+  ['orphaned reservation',s=>delete s.encounters],
+  ['mismatched duration',s=>s.population.actors.m.activity.end++],
+  ['noncanonical cents',s=>s.population.actors.m.moneyCents='-01'],
+  ['out of range cents',s=>s.population.actors.m.moneyCents='900719925474099200'],
+  ['unsupported version',s=>s.version='hybrid-v999']
+ ]){
+  const forged=JSON.parse(raw);mutate(forged);malformed.push([name,JSON.stringify(forged)]);
  }
- for(const data of malformed){assert.throws(()=>loadHybridPlayerTransactionLab(data,options));assert.deepEqual(checkpoint(l),before);}
+ for(const [name,data] of malformed){assert.throws(()=>loadHybridPlayerTransactionLab(data,options),name);assert.deepEqual(checkpoint(l),before);}
+ // Canonical money uses SIGNED cents. Housing can create debt: it is
+ // a valid saved fact, not corruption and not a balance to clamp.
+ const debt=JSON.parse(raw);debt.population.actors.m.moneyCents='-1';
+ assert.deepEqual(loadHybridPlayerTransactionLab(JSON.stringify(debt),options).snapshot(),debt);
+ assert.deepEqual(checkpoint(l),before);
  // An older ordinary minute save is still valid in the canonical engine;
  // reentry cannot silently enable an absent/disabled social policy.
  const old=createMinuteGame({walking:true,population:true});
