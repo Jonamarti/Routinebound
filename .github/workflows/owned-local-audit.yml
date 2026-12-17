@@ -1,0 +1,25 @@
+name: Owned local projection audit
+on:
+  push:
+    branches: [integration/152-local-projection]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owned-local-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        npcs: [100, 500, 1000]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare local projection and final owning validation
+        run: node scripts/audit-owned-projection.mjs --kind=lean --npcs=${{ matrix.npcs }} --minutes=1440 --repeats=3

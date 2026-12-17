@@ -137,6 +137,19 @@ function buildNpcSpatialIndex(minute,anchors,initialMetrics=null){
    }
    return result.sort((a,b)=>entries.get(a.ids[0]).anchor.order-entries.get(b.ids[0]).anchor.order);
   },
+  // A read-only stationary candidate set for internal consent decisions.
+  // Never exposes the occupants of a different apartment, moving actors
+  // or other position data. Keep ordinary perception/query counters intact.
+  stationaryIds(observer,home){
+   check(observer?.timeline.minute===now&&observer.mobility,'STALE_SPATIAL_OBSERVATION');
+   if(observer.place===null)return [];
+   const key=placeKey(observer.place,home);
+   if(key===null)return [];
+   return ordered(buckets.get(key)??[]).filter(id=>{
+    const a=entries.get(id).anchor;
+    return a.place===observer.place&&location(a)===key;
+   });
+  },
   query(observer,home){
    check(observer?.timeline.minute===now&&observer.mobility,'STALE_SPATIAL_OBSERVATION');
    metrics.queries++;let keys,origin=null;
