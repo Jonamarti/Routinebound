@@ -2,7 +2,7 @@
 // save format, not a second clock attached to a live hourly save.
 import {activities} from '../engine.mjs';
 import {districtPlace,activityAllowedAtPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity,socialPlaceCapacity,trainingPlaceCapacity,actorMayUsePlace} from '../domain/district.mjs';
-import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts} from '../domain/clock.mjs';
+import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts,validMinute} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';

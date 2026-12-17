@@ -82,7 +82,9 @@ test('actual player invitation precedes NPC matching, zero-time pause is neutral
  let s=createMinuteGame({profile:'learning',walking:true,population:true,place:'park',minute:1200,week:weekOf('rest')});
  s=run(s,{type:'neighborhood.enable'}).state;
  for(const id of activePopulationIds(s.population)){
-  const a=s.population.actors[id];a.place='park';a.mobility.position={node:'park'};a.week=weekOf('rest');
+  const a=s.population.actors[id];// NPC-to-NPC matching needs at least one scheduled social initiator.
+  // Alex remains on rest, allowing a real competing player invitation.
+  a.place='park';a.mobility.position={node:'park'};a.week=weekOf('social');
  }
  s=run(s,{type:'npcSocial.configure',enabled:true}).state;
  const control=run(s,{type:'routine.advance',minutes:15});
