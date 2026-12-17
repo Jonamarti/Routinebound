@@ -1,7 +1,7 @@
 // #38 A: two persistent actors, using the same actor engine as Alex.
 // The world clock is authoritative. A record stores an activity and actor
 // components, never a second current timestamp. Rendering does not advance it.
-import {npcIdentity,strangerIds,generatedIds,districtResidentIds,cityResidentIds,urbanResidentIds,isGeneratedNpc} from '../domain/npc-identities.mjs';
+import {npcIdentity,strangerIds,generatedIds,districtResidentIds,cityResidentIds,urbanResidentIds,scaleResidentIds,isScaleNpc,isGeneratedNpc} from '../domain/npc-identities.mjs';
 import {validMinute,MINUTES_PER_WEEK,clockParts} from '../domain/clock.mjs';
 import {studentShift,studentEmploymentWeek,sameWeek,validateScheduledWorkCapacity} from '../domain/student-employment.mjs';
 import {validateDistrictRoster,residentSiteOptions} from '../domain/district.mjs';
@@ -11,7 +11,9 @@ const expandedIds=Object.freeze([...populationIds,...strangerIds]);
 const generatedCohortIds=Object.freeze([...expandedIds,...generatedIds]);
 const districtCohortIds=Object.freeze([...generatedCohortIds,...districtResidentIds]);
 const cityCohortIds=Object.freeze([...districtCohortIds,...cityResidentIds]);
-const allIds=Object.freeze([...cityCohortIds,...urbanResidentIds]);
+const urbanCohortIds=Object.freeze([...cityCohortIds,...urbanResidentIds]);
+const allIds=Object.freeze([...urbanCohortIds,...scaleResidentIds]);
+const scaleTargets=new Set([250,500,1000]);
 export const activePopulationIds=population=>population?.actors?allIds.filter(id=>Object.hasOwn(population.actors,id)):[];
 export const neighborhoodEnabled=population=>strangerIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const generatedNeighborhoodEnabled=population=>generatedIds.every(id=>Object.hasOwn(population?.actors??{},id));
@@ -19,7 +21,7 @@ export const districtPopulationEnabled=population=>districtResidentIds.every(id=
 export const cityPopulationEnabled=population=>cityResidentIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const urbanPopulationEnabled=population=>urbanResidentIds.every(id=>Object.hasOwn(population?.actors??{},id));
 export const studentEmploymentEnabled=population=>!!population&&Object.hasOwn(population,'studentEmploymentSince');
-export const npcActivationMinute=(population,id)=>urbanResidentIds.includes(id)?population.urbanSince:cityResidentIds.includes(id)?population.citySince:districtResidentIds.includes(id)?population.districtSince:generatedIds.includes(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
+export const npcActivationMinute=(population,id)=>isScaleNpc(id)?population.scaleSince:urbanResidentIds.includes(id)?population.urbanSince:cityResidentIds.includes(id)?population.citySince:districtResidentIds.includes(id)?population.districtSince:generatedIds.includes(id)?population.generatedSince:strangerIds.includes(id)?population.neighborhoodSince:0;
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const elenaWork=['sleep','sleep','sleep','sleep','sleep','sleep','hygiene','eat','travel','work','work','work','work','work','work','work','work','travel','eat','rest','social','travel','eat','sleep'];
 const elenaFree=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','social','social','travel','eat','rest','rest','rest','travel','social','travel','eat','rest','sleep'];
@@ -29,7 +31,7 @@ const ikerWork=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','h
 const noraStudy=['sleep','sleep','sleep','sleep','sleep','sleep','sleep','eat','hygiene','travel','study','study','study','study','travel','eat','rest','travel','train','travel','social','travel','eat','sleep'];
 export function npcWeek(id){
  check(allIds.includes(id),'UNKNOWN_NPC');
- if(urbanResidentIds.includes(id))return prospectiveDistrictWeek(npcIdentity(id));
+ if(isScaleNpc(id)||urbanResidentIds.includes(id))return prospectiveDistrictWeek(npcIdentity(id));
  if(isGeneratedNpc(id)){
   const i=generatedIds.includes(id)?generatedIds.indexOf(id):districtResidentIds.includes(id)?generatedIds.length+districtResidentIds.indexOf(id):generatedIds.length+districtResidentIds.length+cityResidentIds.indexOf(id),student=npcIdentity(id).job==='Estudiante';
   const weekday=student?(i%4===1?saraStudy:noraStudy):(i%4===0?elenaWork:ikerWork);
@@ -130,6 +132,22 @@ export function expandUrbanPopulation(population,minute,createActor){
  validateScheduledWorkCapacity(actors);
  return {...population,version:5,actors,urbanSince:minute};
 }
+// Experimental fresh fixture only: one immutable expansion from 100 NPC.
+export function expandScalePopulation(population,minute,createActor,target){
+ check(urbanPopulationEnabled(population)&&studentEmploymentEnabled(population),'URBAN_POPULATION_REQUIRED');
+ check(!Object.hasOwn(population,'scaleSince')&&scaleTargets.has(target),'INVALID_SCALE_TARGET');
+ check(minute===0,'SCALE_FRESH_WORLD_REQUIRED');
+ const actors={...population.actors};
+ for(const [i,id] of scaleResidentIds.slice(0,target-100).entries()){
+  const identity=npcIdentity(id),shift=studentShift(identity),base=npcWeek(id);
+  const actor=createActor({profile:'learning',minute,walking:true,
+   week:shift?studentEmploymentWeek(base,identity):base,
+   ...residentSiteOptions(identity),...(shift?{workplace:shift.workplace}:{})});
+  actor.moneyCents=String(45000+2500*((i*7+5)%11));actors[id]=pack(actor);
+ }
+ validateScheduledWorkCapacity(actors);
+ return {...population,version:6,actors,scaleSince:minute,scaleTarget:target};
+}
 // Opt-in from a committed boundary. Existing money, identity, activity,
  // needs and relationship history are never rewritten by the new contract.
 export function enableStudentEmployment(population,minute){
@@ -149,8 +167,10 @@ export function enableStudentEmployment(population,minute){
 }
 export function validatePopulation(population,minute,validateActor,scope=null,metrics=null){
  const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population),city=cityPopulationEnabled(population),urban=urbanPopulationEnabled(population),employed=studentEmploymentEnabled(population);
- const expectedIds=urban?allIds:city?cityCohortIds:district?districtCohortIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
- check(population&&population.version===(urban?5:city?4:district?3:generated?2:1)&&Object.keys(population).length===(urban?7:city?6:district?5:generated?4:expanded?3:2)+(employed?1:0)&&
+ const scaled=Object.hasOwn(population??{},'scaleSince');
+ const expectedIds=scaled?allIds.slice(0,population.scaleTarget):urban?urbanCohortIds:city?cityCohortIds:district?districtCohortIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
+ check(population&&population.version===(scaled?6:urban?5:city?4:district?3:generated?2:1)&&Object.keys(population).length===(urban?7:city?6:district?5:generated?4:expanded?3:2)+(employed?1:0)+(scaled?2:0)&&
+  (scaled?urban&&scaleTargets.has(population.scaleTarget)&&population.scaleSince===0&&population.urbanSince===0:!Object.hasOwn(population,'scaleTarget'))&&
   population.actors&&typeof population.actors==='object'&&!Array.isArray(population.actors)&&
   (expanded?validMinute(population.neighborhoodSince)&&population.neighborhoodSince<=minute:!Object.hasOwn(population,'neighborhoodSince'))&&
   (generated?expanded&&validMinute(population.generatedSince)&&population.generatedSince>=population.neighborhoodSince&&population.generatedSince<=minute:!Object.hasOwn(population,'generatedSince'))&&
