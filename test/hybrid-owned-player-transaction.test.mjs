@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
+import {createMinuteGame,executeMinuteCommand} from '../web/application/minute-engine.mjs';
+import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
+import {npcSocialSessions} from '../web/domain/npc-social-state.mjs';
+import {skillKeys} from '../web/domain/learning.mjs';
+
+const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
+const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code+': '+r.error);return r;};
+const player=({population,...rest})=>rest;
+const common=({skills,memory,...rest})=>rest;
+const ledger=receipts=>{const out={};for(const r of receipts)out[r.reason]=(BigInt(out[r.reason]??'0')+BigInt(r.deltaCents)).toString();return out;};
+function fixture({place='park',minute=1200,id='rest',profile='learning'}={}){
+ let s=createMinuteGame({profile,walking:true,population:true,place,minute,week:weekOf(id)});
+ s=run(s,{type:'neighborhood.enable'}).state;
+ for(const n of Object.values(s.population.actors)){n.place=place;n.mobility.position={node:place};n.week=weekOf(id);}
+ return run(s,{type:'npcSocial.configure',enabled:true}).state;
+}
+function makeLab(s){
+ const l=createHybridPlayerTransactionLab(s,{deferQuietSleep:true,reuseDetailedDrafts:true});
+ l.applyDetailPlan({minute:s.timeline.minute,lod0:['p'],lod1:[],lod2:[],lod3:activePopulationIds(s.population),lod4:[]});
+ return l;
+}
+function compare(l,s){
+ const a=l.snapshot();assert.deepEqual(player(a),player(s));
+ for(const id of activePopulationIds(s.population)){
+  const x=npcActor(a,id),y=npcActor(s,id);assert.deepEqual(common(x),common(y),'actor '+id);
+  for(const k of skillKeys){assert(Math.abs(x.skills[k]-y.skills[k])<=.5);assert(Math.abs(x.memory[k]-y.memory[k])<=.5);}
+ }
+}
+function step(l,s,c){
+ const r=run(s,c),x=l.execute(c);assert(x.ok,x.code);assert.equal(x.code,r.code);
+ assert.equal(x.elapsed,r.elapsed);assert.equal(x.paid,r.paid);assert.deepEqual(x.receipts,r.receipts);
+ assert.deepEqual(x.activityMinutes,r.activityMinutes);
+ assert.deepEqual(x.secondaryMinutes??{},r.secondaryMinutes??{});
+ assert.deepEqual(x.encounterCompleted??null,r.encounterCompleted??null);
+ assert.deepEqual(x.npcEncountersCompleted??[],r.npcEncountersCompleted??[]);
+ assert.deepEqual(x.state,l.snapshot());compare(l,r.state);
+ if(r.elapsed)for(const id of activePopulationIds(s.population)){
+  const p=x.populationAdvance.reports[id],q=r.npcReports[id];
+  assert.equal(p.elapsed,q.elapsed);assert.equal(p.paid,q.paid);
+  assert.deepEqual(p.activityMinutes,q.activityMinutes);assert.deepEqual(p.ledger,ledger(q.receipts));
+ }
+ return {s:r.state,x};
+}
+const checkpoint=l=>({world:l.snapshot(),registry:l.inspectRepresentations(),social:l.socialView(),encounters:l.playerEncounterView()});
+function rollback(l,c){
+ const before=checkpoint(l);
+ assert.throws(()=>l.execute(c,{failBeforeCommit:true}),{code:'HYBRID_TEST_PRECOMMIT_FAILURE'});
+ assert.deepEqual(checkpoint(l),before);
+}
+
+test('owned player and NPC reservations publish together; late failure and retry do not duplicate either history',()=>{
+ let s=fixture();
+ for(const id of activePopulationIds(s.population))if(id!=='m')s.population.actors[id].week=weekOf('social');
+ const l=makeLab(s);
+ s=step(l,s,{type:'routine.advance',minutes:10}).s;
+ const start={type:'encounter.start',npcId:'m',duration:15};
+ rollback(l,start);s=step(l,s,start).s;
+ const match={type:'routine.advance',minutes:5};
+ rollback(l,match);s=step(l,s,match).s;
+ const pair=npcSocialSessions(s.npcSocial)[0];assert(pair);assert(!pair.participants.includes('m'));
+ assert.deepEqual(new Set(l.socialView().reserved),new Set(['m',...pair.participants]));
+ const finish={type:'routine.advance',minutes:10};
+ rollback(l,finish);const done=step(l,s,finish);
+ assert.equal(done.s.encounters.history.m.minutes,15);assert.equal(done.s.encounters.history.m.sessions,1);
+ assert.deepEqual(done.x.npcEncountersCompleted,[{...pair,minutes:10}]);
+ assert.deepEqual(l.socialView().reserved,[]);
+});
+
+test('paid secondary contact preserves both wallets and independent cancellation; returned snapshots are detached',()=>{
+ let s=fixture({place:'work',minute:540,id:'work'}),l=makeLab(s);
+ s=step(l,s,{type:'activity.start',id:'work',duration:60}).s;
+ s=step(l,s,{type:'routine.advance',minutes:1}).s;
+ s=step(l,s,{type:'encounter.start',npcId:'m',duration:10,mode:'secondary'}).s;
+ const part={type:'routine.advance',minutes:3};
+ rollback(l,part);const paid=step(l,s,part);s=paid.s;
+ assert.equal(paid.x.paid,3);assert.equal(paid.x.populationAdvance.reports.m.paid,3);
+ assert.equal(BigInt(paid.x.state.moneyCents)-45015n,45n);
+ const cancel={type:'secondary.cancel'};rollback(l,cancel);const stopped=step(l,s,cancel);
+ assert.equal(stopped.s.timeline.activity.id,'work');assert.equal(stopped.s.encounters.history.m.minutes,3);
+ assert(!l.view('m').pinned);
+ const before=checkpoint(l);stopped.x.state.moneyCents='0';stopped.x.state.population.actors.m.moneyCents='0';
+ stopped.x.state.encounters.history.m.minutes=999;
+ assert.deepEqual(checkpoint(l),before);
+});
+
+test('spatial anchor changes, clock and expiry metrics roll back together before a real travel boundary',()=>{
+ let s=fixture({minute:540});
+ s.population.actors.m.week=weekOf('work');
+ const l=makeLab(s),c={type:'routine.advance',minutes:15};
+ const before=l.socialView();rollback(l,c);
+ const moved=step(l,s,c);assert(moved.x.populationAdvance.socialMetrics.geometryChanges>0);
+ assert(l.socialView().spatial.replaced>before.spatial.replaced);
+ assert.equal(l.socialView().minute,555);
+});
+
+test('owned player event stops time, rejection is neutral and unsupported requests are identified before staging',()=>{
+ let s=fixture({place:'school',minute:600,id:'study',profile:'full'});
+ s.skills.coding=4.99;s.memory.coding=4.99;
+ const l=makeLab(s);
+ s=step(l,s,{type:'activity.start',id:'study',duration:60}).s;
+ const start={type:'advance',minutes:15};rollback(l,start);
+ const event=step(l,s,start);s=event.s;assert.equal(event.x.code,'EVENT_PENDING');assert(event.x.elapsed>0&&event.x.elapsed<15);
+ const before=checkpoint(l);
+ const paused=step(l,s,{type:'routine.advance',minutes:1});assert.equal(paused.x.elapsed,0);assert.deepEqual(checkpoint(l),before);
+ for(const command of [{type:'initiative.configure',enabled:true},{type:'routine.advance',minutes:16}]){
+  const r=l.execute(command);assert.equal(r.ok,false);assert.equal(r.unsupported,true);assert.deepEqual(checkpoint(l),before);
+ }
+ const rejected=l.execute({type:'encounter.start',npcId:'missing',duration:5});assert.equal(rejected.ok,false);assert(!rejected.unsupported);
+ assert.deepEqual(checkpoint(l),before);
+ const resolve={type:'event.resolve',accept:true};rollback(l,resolve);const done=step(l,s,resolve);
+ assert.equal(done.s.event,null);assert(BigInt(done.s.moneyCents)<BigInt(s.moneyCents));assert.equal(done.x.elapsed,0);
+});
