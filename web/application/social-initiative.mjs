@@ -71,14 +71,18 @@ function motivation(state,id){
  // may make its first request as soon as both parties are free.
  return last===undefined?1:Math.min(10,(now-last)/gap);
 }
-export function proposeInvitation(state,catalog,durations){
+// Cheap part of the existing invitation predicate: no population reads.
+// Both canonical and owned engines use the same conditions. No new rule.
+export function invitationScanDue(state){
  const p=state.initiative,now=state.timeline.minute;
- if(!p?.enabled||p.pending||now<=p.startedAt||now%initiativeRules.interval!==0)return null;
- if(Object.values(p.lastOffered).some(last=>now-last<initiativeRules.globalCooldown))return null;
- // Player-facing proposals require stationary local perception. Remote
- // actors still advance and may meet each other; they are not candidates
- // for a conversation with Alex at this boundary.
- if(state.place===null)return null;
+ if(!p?.enabled||p.pending||now<=p.startedAt||now%initiativeRules.interval!==0)return false;
+ if(Object.values(p.lastOffered).some(last=>now-last<initiativeRules.globalCooldown))return false;
+ // Player-facing proposals require stationary local perception.
+ return state.place!==null;
+}
+export function proposeInvitation(state,catalog,durations){
+ if(!invitationScanDue(state))return null;
+ const p=state.initiative,now=state.timeline.minute;
  const candidates=[];
  for(const {id,context} of npcDetailPlan(state).local){
   if(context!=='place')continue;

@@ -13,7 +13,7 @@ import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
 import {npcSocialSessions,npcSocialHistories} from '../domain/npc-social-state.mjs';
 import {npcSocialRules,openNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
-import {proposeInvitation,recordInvitation,nextInitiativeBoundary} from './social-initiative.mjs';
+import {proposeInvitation,recordInvitation,nextInitiativeBoundary,invitationScanDue} from './social-initiative.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
 import {applyNpcContact,applyWorldContact} from './world-relationships.mjs';
 import {encounterState,closeEncounter} from './minute-encounters.mjs';
@@ -97,10 +97,11 @@ export function loadHybridPlayerTransactionLab(raw,options={}){
  const world=loadMinuteGame(raw);
  return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:true});
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
+ check(typeof reuseOwnedProjection==='boolean','INVALID_HYBRID_PROJECTION_MODE');
  let detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
  let entries=new Map();const pins=new Set();
  let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null;
@@ -437,12 +438,26 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  }
  // Private canonical projection, never read actor records from the oracle.
  // Materialization is deliberately retained for this correctness-first cut.
- function projectWorld(player,metadata,source,policy,relationships,encounters){
-  const actors={},minute=player.timeline.minute;
+ function newProjection(){
+  return {records:reuseOwnedProjection?new Map():null,materialized:0,reused:0,skippedScans:0};
+ }
+ function projectWorld(player,metadata,source,policy,relationships,encounters,projection=null){
+  const actors={},minute=player.timeline.minute,hydration=player.automaticHydration===true;
   for(const id of indexed.order.keys()){
-   const {timeline,automaticHydration,...state}=promoteEntry(source.get(id),pool);
-   check(timeline.minute===minute&&automaticHydration===(player.automaticHydration===true),'INVALID_HYBRID_PLAYER_SNAPSHOT');
+   const entry=source.get(id),previous=projection?.records?.get(id);
+   // One private prefix only: a match replaces its participants' entry
+   // objects, so their final records MUST be reprojected. Invitation
+   // evaluation is read-only. No cache escapes to the next boundary.
+   if(previous?.entry===entry&&previous.minute===minute&&previous.hydration===hydration){
+    actors[id]=previous.actor;projection.reused++;continue;
+   }
+   const {timeline,automaticHydration,...state}=promoteEntry(entry,pool);
+   check(timeline.minute===minute&&automaticHydration===hydration,'INVALID_HYBRID_PLAYER_SNAPSHOT');
    actors[id]={...state,activity:timeline.activity};
+   if(projection){
+    projection.materialized++;
+    projection.records?.set(id,{entry,minute,hydration,actor:actors[id]});
+   }
   }
   return {...clone(player),population:{...clone(metadata),actors},npcSocial:clone(policy),
    relationships:clone(relationships),...(encounters===undefined?{}:{encounters:clone(encounters)})};
@@ -514,7 +529,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  // full population snapshot for each boundary in a long command.
  function mergePopulationReport(total,part){
   const out=total??{minute:part.minute,reports:{},detailedReports:{},started:[],completed:[],promotions:[],
-   socialMetrics:{},metrics:{boundaryCount:0}};
+   socialMetrics:{},metrics:{boundaryCount:0,ownedProjection:{materialized:0,reused:0,skippedScans:0}}};
   const firstPositive=Object.keys(out.reports).length===0;
   if(Object.keys(part.reports).length){
    if(firstPositive){
@@ -534,6 +549,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   for(const k of ['started','completed','promotions'])out[k].push(...part[k]);
   for(const [k,n] of Object.entries(part.socialMetrics??{}))out.socialMetrics[k]=(out.socialMetrics[k]??0)+n;
   if(part.encounterCompleted)out.encounterCompleted=part.encounterCompleted;
+  for(const [k,n] of Object.entries(part.metrics?.ownedProjection??{}))out.metrics.ownedProjection[k]+=n;
   out.minute=part.minute;out.metrics.boundaryCount++;
   return out;
  }
@@ -589,9 +605,13 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   if(initiative!==undefined)r.state={...r.state,initiative:clone(initiative)};
   const until=r.state.timeline.minute;
   check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
-  const finish=({staged,policy,relationships,encounters,report})=>{
-   const s=projectWorld(r.state,owned.metadata,staged,policy,relationships,encounters);
+  const finish=({staged,policy,relationships,encounters,report,projection=newProjection()})=>{
+   const s=projectWorld(r.state,owned.metadata,staged,policy,relationships,encounters,projection);
    validateMinuteGame(s);
+   // Full world validation remains mandatory even when a detached actor
+   // record was reused. Counters describe work, never persistent facts.
+   const {materialized,reused,skippedScans}=projection;
+   report.metrics={...report.metrics,ownedProjection:{materialized,reused,skippedScans}};
    // Exact ledger conservation, including compact receipts aggregated by
    // reason. Learning approximation does not waive time or money.
    if(r.elapsed)for(const [id,entry] of staged){
@@ -666,12 +686,16 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     // Same priority as the canonical world: settle existing contact,
     // offer the player a choice, then (only without an offer) match NPCs.
     let invitation=null;
+    const projection=finishOwned?newProjection():null;
     if(finishOwned&&allowMatching&&until===deadline&&playerResult.state.initiative?.enabled){
-     const projectedWorld=projectWorld(playerResult.state,owned.metadata,staged,policy,relationships,encounters);
-     invitation=proposeInvitation(projectedWorld,minuteActivities,minuteDurations);
-     if(invitation){
-      playerResult.state={...playerResult.state,initiative:recordInvitation(playerResult.state.initiative,invitation)};
-      playerResult.code='INVITATION_PENDING';
+     if(reuseOwnedProjection&&!invitationScanDue(playerResult.state))projection.skippedScans++;
+     else{
+      const projectedWorld=projectWorld(playerResult.state,owned.metadata,staged,policy,relationships,encounters,projection);
+      invitation=proposeInvitation(projectedWorld,minuteActivities,minuteDurations);
+      if(invitation){
+       playerResult.state={...playerResult.state,initiative:recordInvitation(playerResult.state.initiative,invitation)};
+       playerResult.code='INVITATION_PENDING';
+      }
      }
     }
     const match=allowMatching&&!invitation&&until===deadline?proposeIndexedNpcEncounters(spatial,policy,id=>{
@@ -697,7 +721,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     const output={...result,...(encounterCompleted?{encounterCompleted}:{}),started:clone(match.sessions),completed:clone(completed),promotions:[...promotions],
      socialMetrics:{geometryChanges:changed.length,consentChecks:match.consentChecks,candidateChecks:match.candidateChecks,
       eligible:match.eligible,groups:match.groups}};
-    const prepared=finishOwned?finishOwned({staged,policy,relationships,encounters,report:output}):null;
+    const prepared=finishOwned?finishOwned({staged,policy,relationships,encounters,report:output,projection}):null;
     return {reserved,output,prepared};
    });
    // All potentially rejecting work has completed. No callbacks or
