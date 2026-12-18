@@ -90,6 +90,11 @@ test('100 real resident day reconciles indexed perception and stationary groups 
   index.reconcile(minute,changed);updates+=changed.length;
   const expected=localNpcContacts(world),actual=indexedLocalNpcContacts(world,index);
   assert.deepEqual(actual,expected,'minute '+minute);contacts+=actual.length;observations++;
+  // Independent canonical perception is the oracle, including travel and
+  // apartment privacy. This narrower candidate query adds no facts.
+  const metricsBefore=index.metrics();
+  assert.deepEqual(index.stationaryIds(world,npcIdentity('p').home),expected.filter(c=>c.context==='place').map(c=>c.id),'stationary minute '+minute);
+  assert.deepEqual(index.metrics(),metricsBefore);
   // Reconstruct independent canonical stationary grouping, not a second
   // implementation of social consent or matchmaking.
   const groups=new Map();

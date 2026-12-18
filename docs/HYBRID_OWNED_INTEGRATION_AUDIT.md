@@ -58,3 +58,89 @@ default el candidato ni relajar validaciones sin resultados. Si la
 validación mundial domina, investigar alcance de agendas inmutables,
 verificaciones repetidas y lecturas causales antes de una nueva reducción;
 no convertir el benchmark de Node en evidencia de UI.
+
+## Resultados I3c y decisión
+
+[Owned phase and clone audit 50140358188](https://github.com/Jonamarti/Routinebound/actions/runs/50140358188),
+commit `f0f0e674f9b82d9f76443470163474dc4c6c0d8c`, tres pares por cohorte.
+Todas las huellas, minutos, encuentros, ofertas y tamaños de guardado coinciden.
+
+| NPC | Control I3b ms/día | Copia única ms/día | Reducción mediana pareada | p95 control / candidato ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 1122.131 | 1087.995 | 2.36% | 17.139 / 17.615 |
+| 500 | 5632.898 | 5416.343 | 3.84% | 81.878 / 79.177 |
+| 1000 | 10635.558 | 10423.482 | 2.78% | 162.164 / 157.823 |
+
+Con 1000, en el control I3b del **mismo runner**, proyección 4848.409 ms
+(~45.6% del tiempo de comandos), despacho NPC 2944.327 ms (~27.7%),
+validación mundial 1770.169 ms (~16.6%), decisión de iniciativa 176.477 ms
+y otros costes. Son medianas independientes, no un perfil CPU exclusivo.
+Los runners I3b/I3c no son los mismos; no atribuir su diferencia absoluta
+al candidato. La mejora marginal y el aumento leve de RSS pico no
+justifican hacer default `batchOwnedProjection`. Se mantiene como
+control experimental. El objetivo integrado de 1000 sigue incumplido.
+
+## I3d — proyección local y validación consolidada
+
+Candidato independiente `leanOwnedProjection:true` (por defecto false).
+Al evaluar iniciativas en una frontera reconciliada, el índice deriva
+solo los candidatos estacionarios del lugar/unidad residencial de Alex.
+La lista mantiene el orden de roster y no incluye viajeros ni ocupantes
+de otras viviendas. La vista privada parcial se usa **únicamente** para
+`proposeInvitation`, que vuelve a comprobar percepción, conocimiento,
+motivación, necesidades, reserva, disponibilidad y tiempo; jamás se
+trata como partida válida, ni se pasa a un comando. Los actores leídos
+conservan la validación individual y se reproyectan si cambia su entrada.
+
+La proyección final de un compacto copia las filas de su agenda
+inmutable de 7x24 strings por separado y clona el resto. Solo en
+`projectValidatedWorld` se consolida la validación individual redundante
+en el validador completo del mundo propietario, que sigue obligatorio
+antes de publicar o devolver estado: aplica las mismas reglas de actor
+y las comprobaciones adicionales de roster, agenda laboral, capacidad,
+reserva, identidad, movilidad y relaciones. No se suprime validación
+de promociones, lecturas causales, guardados importados ni comandos
+canónicos. Los informes de tiempo/dinero y rollback no cambian.
+`localCandidates` y `consolidatedChecks` cuentan trabajo, no hechos.
+No hay cachés interfrontera; cada respuesta conserva agendas mutables
+independientes y desprendidas.
+
+Auditoría: `node scripts/audit-owned-projection.mjs --kind=lean --npcs=1000 --minutes=1440 --repeats=3`.
+Control I3b con copia por componente y perfil habilitado frente a I3d
+en el mismo runner. Este corte agrupa selección local y consolidación
+final (no atribuir porcentajes separados sin otro experimento).
+Cinco tests nuevos y comprobación adicional de candidatos estacionarios
+contra percepción canónica en las 97 observaciones del día de 100 NPC
+ya incluidas en CI. Validar paridad y coste antes de cambiar defaults.
+Si la proyección completa permanece dominante, diseñar una interfaz
+transaccional de observación selectiva con contratos de validación
+explícitos, en lugar de seguir afinando copias marginales. Sin cambio
+en UI ni activación en producción.
+
+## Resultados I3d (17/12/2026)
+
+[Owned local projection audit 50141449713](https://github.com/Jonamarti/Routinebound/actions/runs/50141449713),
+commit `41fd9ba45fbc331a84c9da4b69094da4fbe698b9`. Tres pares
+por cohorte, las tres auditorías verdes y huellas idénticas.
+
+| NPC | Control ms/día | Local/consolidado ms/día | Reducción mediana pareada | p95 candidato ms | RSS pico candidato MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1263.636 | 898.052 | 28.47% | 16.301 | 107.10 |
+| 500 | 7250.965 | 4892.641 | 32.26% | 87.984 | 197.67 |
+| 1000 | 13591.182 | 9050.744 | 34.10% | 171.306 | 263.52 |
+
+1000: proyección 6469.032→1976.434 ms, decisión de iniciativa
+199.602→16.312 ms, despacho NPC 3871.493 ms y validación mundial
+2129.426 ms después. 86,315 comprobaciones individuales consolidadas,
+247 candidatos locales a lo largo del día, 1,440,000 actor-minutos,
+240 contactos completos y guardado de 2,206,735 bytes idénticos.
+La mejora es sustancial, pero la latencia integrada 1000 aún incumple
+objetivos. 500 cumple los límites diarios y p95 en este runner, no
+acredita semana, navegador o móvil.
+
+La CI funcional inicial (50141487973) fue 834/835: el fixture privado
+programaba socializar en casa, pero la rutina canónica conduce al parque;
+ambas variantes correctamente dieron OK sin invitación. Corregir el
+fixture a descanso en casa para exigir la oferta real sin alterar reglas
+ni reducir el test de privacidad. Requiere CI del nuevo SHA antes de merge.
+Se conserva candidato opt-in hasta validación; no activar producción.
