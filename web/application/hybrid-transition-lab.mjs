@@ -430,6 +430,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
+  // Cut B is granular-only; never enter a hybrid registry that cannot
+  // preserve monthly payroll through all of its representation changes.
+  check(!Object.hasOwn(world,'monthlyPayroll'),'HYBRID_MONTHLY_PAYROLL_UNSUPPORTED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
