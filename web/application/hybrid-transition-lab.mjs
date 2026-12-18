@@ -445,6 +445,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
+  // The world-owned institution is not an actor field. Until the indexed
+  // owner coordinates bank claims, reject this experimental world at ingress.
+  check(!Object.hasOwn(world,'foodBank'),'HYBRID_FOOD_BANK_UNSUPPORTED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
