@@ -6,6 +6,7 @@
 import {validMinute,addMinutes,nextBoundary,MINUTES_PER_DAY,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {validateTimeline} from '../domain/timeline.mjs';
 import {validMoney,canAfford,settlePaidMinutes,settleMinuteEnd} from '../domain/economy.mjs';
+import {validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
 import {advanceMinuteNeeds,validateMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
 import {secondaryAvailable,automaticHydrationThreshold} from '../domain/secondary-actions.mjs';
 import {planMinuteRoutine} from '../domain/minute-routines.mjs';
@@ -27,7 +28,8 @@ export function actorView(record,pool){
  return {...record.sites,timeline:{minute:record.minute,activity:record.activity},place:record.place,
   mobility:{version:1,position:record.position},food:null,event:null,
   week:pool.template(record.agendaId).week,servedSlot:record.servedSlot,
-  needs:record.needs,moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder};
+  needs:record.needs,moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{})};
 }
 function allowedActivity(a,catalog){
  if(a===null)return true;
@@ -43,6 +45,10 @@ function validateRecord(r,pool,catalog){
   (r.servedSlot===null||integer(r.servedSlot,0,Math.floor(r.minute/60)))&&
   r.sites&&Object.keys(r.sites).every(k=>siteKeys.includes(k))&&allowedActivity(r.activity,catalog),
   'INVALID_COMPACT_RESIDENT');
+ if(Object.hasOwn(r,'monthlyPayroll')){
+  validateMonthlyPayroll(r.monthlyPayroll);
+  check(r.monthlyPayroll.throughMinute===r.minute&&r.payrollRemainder===0,'MONTHLY_PAYROLL_CLOCK');
+ }
  validateTimeline({minute:r.minute,activity:r.activity});validateMinuteNeeds(r.needs);
  const view=actorView(r,pool);validateWalkingState(view);
  if(r.activity)check(activityAllowedAtPlace(view,r.activity.id,catalog[r.activity.id]),'WRONG_LOCATION');
@@ -53,15 +59,14 @@ function validateRecord(r,pool,catalog){
 // lossless save. The caller retains identity, relationships and full
 // detailed history outside this isolated experiment.
 export function compactRoutineResident(id,actor,pool,catalog){
- // Monthly payroll is not represented by compact records in cut B.
- // Reject conversion before interning or dropping any entitlement.
- if(Object.hasOwn(actor,'monthlyPayroll')||actor.food!==null||actor.event!==null||actor.modules?.events!==false||
+ if(actor.food!==null||actor.event!==null||actor.modules?.events!==false||
   !actor.mobility||actor.mobility.version!==1||Object.keys(actor.mobility).length!==2||
   !Object.hasOwn(actor.mobility,'position')||!allowedActivity(actor.timeline.activity,catalog))return null;
  const sites=Object.fromEntries(siteKeys.filter(k=>Object.hasOwn(actor,k)).map(k=>[k,actor[k]]));
  const r={id,agendaId:pool.intern(actor.week),minute:actor.timeline.minute,place:actor.place,
   position:clone(actor.mobility.position),activity:clone(actor.timeline.activity),servedSlot:actor.servedSlot,
-  sites,needs:clone(actor.needs),moneyCents:actor.moneyCents,payrollRemainder:actor.payrollRemainder};
+  sites,needs:clone(actor.needs),moneyCents:actor.moneyCents,payrollRemainder:actor.payrollRemainder,
+  ...(Object.hasOwn(actor,'monthlyPayroll')?{monthlyPayroll:clone(actor.monthlyPayroll)}:{})};
  return validateRecord(r,pool,catalog);
 }
 export function compactRoutinePosition(record){
@@ -111,11 +116,24 @@ function settle(r,to,drink,catalog,report){
  // cost, then midnight housing. The span cannot cross an interior midnight.
  const needs=advanceMinuteNeeds(r.needs,{id:a.id,from,to,elapsed,completed},descriptor,
   drink?{id:'water',activity:catalog.water}:null);
- const pay=settlePaidMinutes(r.moneyCents,{elapsedMinutes:elapsed,paidMinutes,practiceMinutes:0,
-  hourlyRateCents:descriptor.incomeCents??'0',remainder:r.payrollRemainder});
- const end=settleMinuteEnd(pay.balance,a.id,descriptor,to,completed);
- r.needs=needs;r.moneyCents=end.balance;r.payrollRemainder=pay.remainder;r.minute=to;
- addLedger(report,pay.entries);addLedger(report,end.entries);
+ let balance=r.moneyCents;
+ if(r.monthlyPayroll){
+  // Midnight is already a span frontier, so no monthly due date can
+  // lie inside this interval. Use exactly the granular payroll kernel.
+  const pay=advanceMonthlyPayroll(r.monthlyPayroll,balance,{from,to,paidMinutes,practiceMinutes:0,
+   hourlyRateCents:descriptor.incomeCents??'0'});
+  r.monthlyPayroll=pay.state;balance=pay.liquidCents;addLedger(report,pay.cashEntries);
+  const p=report.payroll??={accruedCents:'0',paidCents:'0'};
+  p.accruedCents=(BigInt(p.accruedCents)+BigInt(pay.accrual?.amountCents??'0')).toString();
+  p.paidCents=(BigInt(p.paidCents)+BigInt(pay.receipt?.amountCents??'0')).toString();
+ }else{
+  const pay=settlePaidMinutes(balance,{elapsedMinutes:elapsed,paidMinutes,practiceMinutes:0,
+   hourlyRateCents:descriptor.incomeCents??'0',remainder:r.payrollRemainder});
+  balance=pay.balance;r.payrollRemainder=pay.remainder;addLedger(report,pay.entries);
+ }
+ const end=settleMinuteEnd(balance,a.id,descriptor,to,completed);
+ r.needs=needs;r.moneyCents=end.balance;r.minute=to;
+ addLedger(report,end.entries);
  report.elapsed+=elapsed;report.paid+=paidMinutes;
  report.activityMinutes[a.id]=(report.activityMinutes[a.id]??0)+elapsed;
  if(drink)report.automaticWaterMinutes++;
@@ -185,6 +203,11 @@ export function advanceCompactRoutines(initial,pool,catalog,durations,until,{aut
    Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===report.elapsed,'COMPACT_TIME_CONSERVATION');
   check(Object.values(report.ledger).reduce((a,b)=>a+BigInt(b),0n)===BigInt(r.moneyCents)-BigInt(source.moneyCents),
    'COMPACT_MONEY_CONSERVATION');
+  if(r.monthlyPayroll){
+   const p=report.payroll??{accruedCents:'0',paidCents:'0'};
+   check(BigInt(r.monthlyPayroll.pendingCents)-BigInt(source.monthlyPayroll.pendingCents)===BigInt(p.accruedCents)-BigInt(p.paidCents)&&
+    BigInt(report.ledger['payroll.payment']??'0')===BigInt(p.paidCents),'COMPACT_PAYROLL_CONSERVATION');
+  }
   metrics.agendaDecisions+=report.agendaDecisions;
  }
  return {minute:until,residents:[...residents.values()],reports:Object.fromEntries(reports),metrics,
