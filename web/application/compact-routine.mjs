@@ -53,7 +53,9 @@ function validateRecord(r,pool,catalog){
 // lossless save. The caller retains identity, relationships and full
 // detailed history outside this isolated experiment.
 export function compactRoutineResident(id,actor,pool,catalog){
- if(actor.food!==null||actor.event!==null||actor.modules?.events!==false||
+ // Monthly payroll is not represented by compact records in cut B.
+ // Reject conversion before interning or dropping any entitlement.
+ if(Object.hasOwn(actor,'monthlyPayroll')||actor.food!==null||actor.event!==null||actor.modules?.events!==false||
   !actor.mobility||actor.mobility.version!==1||Object.keys(actor.mobility).length!==2||
   !Object.hasOwn(actor.mobility,'position')||!allowedActivity(actor.timeline.activity,catalog))return null;
  const sites=Object.fromEntries(siteKeys.filter(k=>Object.hasOwn(actor,k)).map(k=>[k,actor[k]]));

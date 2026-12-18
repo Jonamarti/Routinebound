@@ -8,6 +8,7 @@ import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds
 import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
+import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
@@ -56,6 +57,13 @@ const validPlace=id=>!!districtPlace(id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60);}
+// Explicit, one-way lab activation. Transfer only the unpaid fractional
+// carry; cash already credited under the old policy is never recreated.
+function activateMonthly(actor,minute,payDay){
+ check(!Object.hasOwn(actor,'monthlyPayroll'),'MONTHLY_PAYROLL_ALREADY_ENABLED');
+ actor.monthlyPayroll=createMonthlyPayroll({minute,payDay,remainder:actor.payrollRemainder});
+ actor.payrollRemainder=0;return actor;
+}
 export function createMinuteGame({profile='full',residenceUnit,workplace,studyPlace,socialPlace,trainingPlace,place=actorHomePlace({residenceUnit}),minute=0,week=defaultWeek(),food=false,walking=false,population=false}={}){
  const zero=()=>Object.fromEntries(skillKeys.map(k=>[k,0]));
  const s={version:'minute-lab-2',timeline:createTimeline(minute),place,
@@ -85,6 +93,10 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
  if(s.mobility!=null){validateWalkingState(s);validateFuelPolicy(s);validateBusPolicy(s);}else check(validPlace(s.place),'MINUTE_PLACE');
  validateActorScaleAccess(s);
  check(validMoney(s.moneyCents)&&Number.isInteger(s.payrollRemainder)&&s.payrollRemainder>=0&&s.payrollRemainder<60,'MINUTE_STATE');
+ if(Object.hasOwn(s,'monthlyPayroll')){
+  validateMonthlyPayroll(s.monthlyPayroll);
+  check(s.monthlyPayroll.throughMinute===s.timeline.minute&&s.payrollRemainder===0,'MONTHLY_PAYROLL_CLOCK');
+ }
  check(Array.isArray(s.seen)&&s.seen.every(id=>eventIds.includes(id))&&new Set(s.seen).size===s.seen.length&&
   (s.event===null||(s.modules.events&&s.seen.includes(s.event))),'MINUTE_EVENTS');
  check(Array.isArray(s.log)&&s.log.every(x=>typeof x==='string')&&s.log.length<=60,'MINUTE_LOG');
@@ -139,7 +151,7 @@ function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
   validatePopulation(s.population,s.timeline.minute,metrics||npcDraft?actor=>{
    if(metrics)metrics.npcWorldSliceValidations++;
    return validateMinuteActor(actor,npcDraft,metrics);
-  }:validateMinuteActor,npcDraft,metrics);
+  }:validateMinuteActor,npcDraft,metrics,s.monthlyPayroll??null);
   if(neighborhoodEnabled(s.population))check(s.relationships,'RELATIONSHIPS_REQUIRED');
  }
  validateEncounters(s);validateNpcSocial(s);validateWorldRelationships(s);validateInitiative(s,activities,minuteDurations);
@@ -157,6 +169,14 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   if(metrics){metrics.npcDispatches++;if(!npcDraft)metrics.npcFullDraftClones++;}
   let s=npcDraft?npcDraft(state,command,metrics):structuredClone(state),code='OK';
   const receipts=[];let elapsed=0,paid=0,practice=0,completed=false;
+  const payrollAccruals=[],payrollPayments=[];
+  function settleMonthly(from,to,paidMinutes,practiceMinutes,hourlyRateCents){
+   const p=advanceMonthlyPayroll(s.monthlyPayroll,s.moneyCents,{from,to,paidMinutes,practiceMinutes,hourlyRateCents});
+   s.monthlyPayroll=p.state;s.moneyCents=p.liquidCents;receipts.push(...p.cashEntries);
+   if(p.accrual)payrollAccruals.push(p.accrual);
+   if(p.receipt)payrollPayments.push(p.receipt);
+   return {paidMinutes,practiceMinutes};
+  }
   const secondaryMinutes={};let secondaryPractice=0,automaticWaterMinutes=0;
   const activityMinutes={},decisions=[],foodMovements=[],travelMeters={walk:0,bike:0,car:0,bus:0},transitMinutes={walk:0,wait:0,ride:0};
   function begin(cmd,routine=false){
@@ -243,17 +263,20 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
       s.needs=advanceMinuteNeeds(s.needs,{id:primary.id,from,to,elapsed:span,completed:done},a);
       if(s.modules.learning)Object.assign(s,advanceIdleLearningMinutes(s,span));
       if(kind==='paid'){
-       // Preserve one receipt per actual paid minute, including fractional
-       // carry and intermediate overflow before the midnight debit.
        const offset=from-primary.start,p=primary.practicePercent;
-       practice+=Math.floor((offset+span)*p/100)-Math.floor(offset*p/100);
-       for(let i=0;i<span;i++){
-        const pay=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:1,practiceMinutes:0,
-         hourlyRateCents:a.incomeCents,remainder:s.payrollRemainder});
-        s.moneyCents=pay.balance;s.payrollRemainder=pay.remainder;receipts.push(...pay.entries);
+       const actualPractice=Math.floor((offset+span)*p/100)-Math.floor(offset*p/100);
+       practice+=actualPractice;
+       if(s.monthlyPayroll)settleMonthly(from,to,span,actualPractice,a.incomeCents);
+       else{
+        // Preserve the legacy per-minute cash receipts and overflow checks.
+        for(let i=0;i<span;i++){
+         const pay=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:1,practiceMinutes:0,
+          hourlyRateCents:a.incomeCents,remainder:s.payrollRemainder});
+         s.moneyCents=pay.balance;s.payrollRemainder=pay.remainder;receipts.push(...pay.entries);
+        }
        }
        paid+=span;
-      }
+      }else if(s.monthlyPayroll)settleMonthly(from,to,0,0,'0');
       const e=settleMinuteEnd(s.moneyCents,primary.id,a,to,done);
       s.moneyCents=e.balance;receipts.push(...e.entries);
       if(s.food!=null)s.food=nextFood;
@@ -316,9 +339,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
       if(secondaryDone&&!slice.completed)delete primary.secondary;
      }
      if(s.modules.learning)Object.assign(s,advanceLearningMinute(s,actualSkill,quality));
-     const p=settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
-      practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
-     s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);
+     const p=s.monthlyPayroll?settleMonthly(from,to,a.incomeCents?1:0,practising?1:0,a.incomeCents??'0'):
+      settlePaidMinutes(s.moneyCents,{elapsedMinutes:1,paidMinutes:a.incomeCents?1:0,
+       practiceMinutes:practising?1:0,hourlyRateCents:a.incomeCents??'0',remainder:s.payrollRemainder});
+     if(!s.monthlyPayroll){s.moneyCents=p.balance;s.payrollRemainder=p.remainder;receipts.push(...p.entries);}
      const e=settleMinuteEnd(s.moneyCents,active.id,foodResult?{...a,costCents:foodResult.costCents}:a,slice.to,slice.completed);
      s.moneyCents=e.balance;
      receipts.push(...e.entries.map(entry=>active.automaticFuel&&entry.reason==='vehicle.fuel'?{...entry,automatic:true}:entry));
@@ -456,6 +480,13 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   validateMinuteActor(s,npcDraft,metrics);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+  if(s.monthlyPayroll){
+   const accrued=payrollAccruals.reduce((n,r)=>n+BigInt(r.amountCents),0n);
+   const settled=payrollPayments.reduce((n,r)=>n+BigInt(r.amountCents),0n);
+   check(BigInt(s.monthlyPayroll.pendingCents)-BigInt(state.monthlyPayroll.pendingCents)===accrued-settled&&
+    receipts.filter(r=>r.reason==='payroll.payment').reduce((n,r)=>n+BigInt(r.deltaCents),0n)===settled&&
+    payrollAccruals.reduce((n,r)=>n+r.paidMinutes,0)===paid,'PAYROLL_CONSERVATION');
+  }
   check(Object.values(activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'ACTIVITY_TIME_CONSERVATION');
   check((s.mobility?.car?.usedMicrolitres??0)-(state.mobility?.car?.usedMicrolitres??0)===travelMeters.car*carRules.consumptionPerMeter,'CAR_DISTANCE_CONSERVATION');
   const fuelDebits=receipts.filter(e=>e.reason==='vehicle.fuel').reduce((n,e)=>n-BigInt(e.deltaCents),0n);
@@ -464,7 +495,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   check(Object.values(transitMinutes).reduce((n,m)=>n+m,0)<=(activityMinutes.travel??0),'TRANSIT_TIME_CONSERVATION');
   check(automaticWaterMinutes<=(secondaryMinutes.water??0),'HYDRATION_CONSERVATION');
   check(Object.values(secondaryMinutes).reduce((a,b)=>a+b,0)<=elapsed&&practice+secondaryPractice<=elapsed,'ATTENTION_CONSERVATION');
-  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{}),...(automaticWaterMinutes?{automaticWaterMinutes}:{})};
+  return {ok:true,code,state:s,elapsed,paid,practice,completed,receipts,activityMinutes,decisions,foodMovements,travelMeters,transitMinutes,...(s.monthlyPayroll?{payrollAccruals,payrollPayments}:{}),...(Object.keys(secondaryMinutes).length?{secondaryMinutes,secondaryPractice}:{}),...(automaticWaterMinutes?{automaticWaterMinutes}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -579,22 +610,25 @@ function failure(state,e){return {...emptyResult(state),ok:false,code:e.code??'M
 // world slice/reservation below validates its output before reuse.
 function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
  try{
+  // New residents inherit the experimental policy at their real creation
+  // minute, never from Alex's earlier activation date.
+  const createResident=state.monthlyPayroll?options=>activateMonthly(createMinuteGame(options),options.minute,state.monthlyPayroll.payDay):createMinuteGame;
   if(command?.type==='neighborhood.expandScale'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandScalePopulation(state.population,state.timeline.minute,createMinuteGame,command.target),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandScalePopulation(state.population,state.timeline.minute,createResident,command.target),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='neighborhood.expandUrban'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandUrbanPopulation(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandUrbanPopulation(state.population,state.timeline.minute,createResident),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='neighborhood.expandCity'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandCityPopulation(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandCityPopulation(state.population,state.timeline.minute,createResident),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='studentEmployment.enable'){
@@ -606,19 +640,19 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
   if(command?.type==='neighborhood.expandDistrict'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandDistrictPopulation(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandDistrictPopulation(state.population,state.timeline.minute,createResident),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='neighborhood.generate'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandGeneratedNeighborhood(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandGeneratedNeighborhood(state.population,state.timeline.minute,createResident),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='neighborhood.enable'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');check(!state.event,'EVENT_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
-   const next={...structuredClone(state),population:expandPopulation(state.population,state.timeline.minute,createMinuteGame),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
+   const next={...structuredClone(state),population:expandPopulation(state.population,state.timeline.minute,createResident),...(state.npcSocial?{npcSocial:upgradeNpcSocial(state.npcSocial)}:{})};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='npcSocial.configure'){
@@ -634,7 +668,7 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
    check(state.mobility!=null,'MOBILITY_DISABLED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
    check(!Object.hasOwn(state,'population'),'POPULATION_ALREADY_ENABLED');
-   const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createMinuteGame),relationships:createWorldRelationships(state.timeline.minute)};
+   const next={...structuredClone(state),population:createPopulation(state.timeline.minute,createResident),relationships:createWorldRelationships(state.timeline.minute)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
   }
   if(command?.type==='relationships.enable'){
@@ -727,6 +761,7 @@ function mergeAdvance(total,r){
  for(const k of ['elapsed','paid','practice'])total[k]+=r[k];
  total.completed=total.completed||r.completed;
  for(const k of ['receipts','decisions','foodMovements'])total[k].push(...r[k]);
+ for(const k of ['payrollAccruals','payrollPayments'])if(r[k])(total[k]??=[]).push(...r[k]);
  for(const k of ['activityMinutes','travelMeters','transitMinutes']){
   for(const [id,n] of Object.entries(r[k]))total[k][id]=(total[k][id]??0)+n;
  }
@@ -734,6 +769,7 @@ function mergeAdvance(total,r){
   const p=total.npcReports[id]??={elapsed:0,paid:0,practice:0,walkedMeters:0,receipts:[],decisions:[],activityMinutes:{}};
   for(const k of ['elapsed','paid','practice','walkedMeters'])p[k]+=part[k];
   p.receipts.push(...part.receipts);p.decisions.push(...part.decisions);
+  for(const k of ['payrollAccruals','payrollPayments'])if(part[k])(p[k]??=[]).push(...part[k]);
   for(const [activity,n] of Object.entries(part.activityMinutes))p.activityMinutes[activity]=(p.activityMinutes[activity]??0)+n;
  }
  if(r.automaticWaterMinutes)total.automaticWaterMinutes=(total.automaticWaterMinutes??0)+r.automaticWaterMinutes;
@@ -771,6 +807,13 @@ export function executeMinuteCommand(state,command){return executeMinuteCommandI
 function executeMinuteCommandInternal(state,command,metrics=null){
  try{
   validateMinuteGame(state);
+  if(command?.type==='payroll.monthly.enable'){
+   check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   const minute=state.timeline.minute,next=activateMonthly(structuredClone(state),minute,command.payDay===undefined?1:command.payDay);
+   if(next.population)for(const record of Object.values(next.population.actors))activateMonthly(record,minute,next.monthlyPayroll.payDay);
+   validateMinuteGame(next);return {...emptyResult(next),...(next.population?{npcReports:{}}:{})};
+  }
   if(command?.type==='initiative.configure'){
    const next={...structuredClone(state),initiative:configureInitiative(state,command.enabled,command.duringActivities)};
    validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
