@@ -22,6 +22,7 @@ import {samePosition} from '../domain/walking.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
+import {hybridDetailPlan} from './hybrid-detail-policy.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
 const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder',
  'residenceUnit','workplace','studyPlace','socialPlace','trainingPlace']);
@@ -414,6 +415,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   execute:guard((command,options)=>(profileOwned?profileExecute:executeOwned)(command,options,false)),
   executeObserved:guard((command,options)=>publicObservedResult((profileOwned?profileExecute:executeOwned)(command,options,true))),
   observe:guard(ownedObservation),
+  reconcilePlayerDetail:guard(reconcilePlayerDetail),
   snapshot:guard(ownedSnapshot),
   saveCanonical:guard(saveCanonical),
   handoffCanonical:guard(handoffCanonical),
@@ -560,6 +562,19 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   return {kind:'hybrid-observation-v1',minute:player.timeline.minute,player:clone(player),
    encounters:clone(encounters??{active:null,history:{}}),
    contacts:contacts.map(({id,position,context})=>({id,name:perceivedNpcName(knowledge,id),position:clone(position),context}))};
+ }
+ // A browser pilot may reconcile detail at a committed command boundary
+ // without requesting or exposing the private canonical actor store.
+ // Membership placeholders suffice for the existing policy: actual local
+ // contacts come from the reconciled spatial index, not invented readings.
+ // Stateless policy in this cut; the dynamic grace policy is future QA.
+ function reconcilePlayerDetail(){
+  const local=indexed.spatial.query(owned.player,npcIdentity('p').home,{track:false});
+  const actors=Object.fromEntries([...indexed.order.keys()].map(id=>[id,true]));
+  const plan=hybridDetailPlan({...owned.player,population:{...owned.metadata,actors},
+   relationships:indexed.relationships,npcSocial:indexed.policy,encounters:indexed.encounters},{localContacts:local});
+  const actual=api.applyDetailPlan(plan);
+  return {minute:actual.minute,detailed:actual.lod1.length,compact:actual.lod2.length+actual.lod3.length,blocked:actual.blocked.length};
  }
  function ownedObservation(){
   return observationFrom(owned.player,indexed.encounters,indexed.spatial);

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routinebound · Laboratorio híbrido</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="hybrid-pilot.css"></head>
+<body><main class="hybrid-pilot">
+<header class="panel"><h1>Routinebound · Laboratorio híbrido</h1>
+<p>Experimental. Partida independiente: no modifica tu partida granular ni horaria. El aprendizaje compacto es aproximado.</p>
+<p><a href="minute.html">Volver a la partida normal</a></p>
+<div class="pilot-controls"><label>NPC <select id="p-size"></select></label><button id="p-start">Nueva prueba</button><button id="p-save" disabled>Guardar prueba</button></div>
+<p id="p-storage" role="status"></p><p id="p-status" role="status" aria-live="polite">Selecciona una población.</p></header>
+<section id="p-world" hidden>
+<section class="panel"><h2>Alex</h2><p id="p-clock"></p><p id="p-place"></p><p id="p-money"></p><p id="p-activity"></p><p id="p-needs"></p>
+<div class="pilot-controls"><button id="p-plus1" data-advance="1">+1 min</button><button id="p-plus5" data-advance="5">+5 min</button><button id="p-plus15" data-advance="15">+15 min</button><button id="p-hour" data-advance="60">+1 h</button><button id="p-day" data-advance="1440">+24 h</button><button id="p-pause">Pausa</button></div>
+<p>Los saltos se dividen en bloques de hasta 15 minutos. Se detienen ante decisiones y bloqueos; cada bloque confirmado permanece.</p>
+<div id="p-event" hidden><p id="p-event-text"></p><button id="p-event-accept">Aceptar</button><button id="p-event-reject">Rechazar</button></div>
+<div id="p-invitation" hidden><p id="p-invitation-text"></p><button id="p-invitation-accept">Conversar</button><button id="p-invitation-reject">Ahora no</button></div>
+</section>
+<section class="panel"><h2>Acciones</h2><div class="pilot-controls"><label>Actividad <select id="p-action"></select></label><button id="p-action-start">Iniciar</button><button id="p-cancel">Cancelar actividad</button><button id="p-water">Beber agua</button><button id="p-secondary-cancel">Terminar acción secundaria</button></div>
+<div class="pilot-controls"><label>Destino a pie <select id="p-destination"></select></label><button id="p-travel">Desplazarse</button></div>
+<div class="pilot-controls"><button id="p-initiative">Activar propuestas</button></div></section>
+<section class="panel"><h2>Personas percibidas</h2><p>Solo contactos visibles para Alex. El motor autoriza cada conversación.</p><div id="p-contacts"></div>
+<div class="pilot-controls"><label>Interlocutor <select id="p-npc"></select></label><label>Duración <select id="p-duration"><option>5</option><option>10</option><option>15</option></select></label><label>Tipo <select id="p-mode"><option value="exclusive">Solo conversación</option><option value="secondary">Durante otra actividad</option></select></label><button id="p-talk">Conversar</button></div>
+<p id="p-history"></p></section>
+<section class="panel"><h2>Diagnóstico de esta prueba</h2><p id="p-detail"></p><p id="p-timing"></p><p id="p-render"></p><p id="p-save-timing"></p><p>Los tiempos son muestras locales del motor, reconciliación y actualización DOM. No equivalen por sí solos a tiempo de presentación ni a un benchmark de un día completo.</p></section>
+</section>
+</main><script type="module" src="hybrid-pilot-entry.mjs"></script></body></html>
