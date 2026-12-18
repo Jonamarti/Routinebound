@@ -2,7 +2,7 @@
 // activity time and physiology; this layer settles the shared institution.
 // Initial integration supports Alex's manual visit only, with NPCs advancing
 // normally beside him. Autonomous NPC claims will join this same frontier.
-import {addMinutes} from '../domain/clock.mjs';
+import {addMinutes,MINUTES_PER_DAY} from '../domain/clock.mjs';
 import {createFoodBank,advanceFoodBank,validateFoodBank,foodBankRules,settleFoodAidVisit} from '../domain/food-bank.mjs';
 import {forecastMinuteFood} from '../domain/minute-food.mjs';
 
@@ -22,6 +22,11 @@ export function validateWorldFoodBank(s){
   b.rules.visitMinutes===foodBankRules.visitMinutes&&b.throughMinute===s.timeline.minute,'AID_WORLD_STATE');
  // This cut deliberately rejects any unaccounted external withdrawal.
  // Extend to sum the packed NPC inventories once they own real food.
+ check(Object.values(s.population?.actors??{}).every(n=>!Object.hasOwn(n,'foodBank')&&n.activity?.id!==aidActivityId&&
+  ['rice','vegetables'].every(p=>received(n.food,p)===0)),'AID_PRIVATE_BANK_FORBIDDEN');
+ if(active?.id===aidActivityId)check(active.start>=b.activatedAt&&active.end-active.start===b.rules.visitMinutes&&
+  Math.floor(active.start/MINUTES_PER_DAY)===Math.floor(active.end/MINUTES_PER_DAY)&&
+  active.start%MINUTES_PER_DAY>=b.rules.openMinute&&active.end%MINUTES_PER_DAY<=b.rules.closeMinute,'AID_VISIT_TIME');
  check(Object.keys(b.lastVisitByActor).every(id=>id==='p')&&
   ['rice','vegetables'].every(p=>b.given[p]===received(s.food,p)),'AID_WORLD_CONSERVATION');
  return true;
@@ -33,7 +38,7 @@ export function enableWorldFoodBank(s){
  check(!s.event&&!s.initiative?.pending,'AID_DECISION_PENDING');
  check(!s.timeline.activity,'ACTIVITY_BUSY');
  const created=createFoodBank({minute:s.timeline.minute});
- const next={...s,foodBank:created.bank};
+ const next={...structuredClone(s),foodBank:created.bank};
  validateWorldFoodBank(next);
  return {state:next,aidReceipts:created.receipts};
 }
