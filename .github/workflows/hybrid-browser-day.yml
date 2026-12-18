@@ -1,0 +1,54 @@
+name: Hybrid browser day audit
+on:
+  push:
+    branches: [integration/152-browser-day-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - size: 100
+            viewport: mobile
+          - size: 250
+            viewport: desktop
+          - size: 500
+            viewport: desktop
+          - size: 1000
+            viewport: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Audit full simulated weekday in real browser
+        env:
+          SIZE: ${{ matrix.size }}
+          VIEWPORT: ${{ matrix.viewport }}
+        run: |
+          node server.mjs > pilot-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/hybrid-pilot.html >/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$VIEWPORT" = mobile ]; then
+            node scripts/audit-hybrid-browser-day.mjs --size="$SIZE" --mobile
+          else
+            node scripts/audit-hybrid-browser-day.mjs --size="$SIZE"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-browser-day-${{ matrix.viewport }}-${{ matrix.size }}
+          path: |
+            browser-results/
+            pilot-server.log
