@@ -1,0 +1,39 @@
+name: Hybrid browser pilot
+on:
+  push:
+    branches: [integration/152-browser-pilot]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Run actual browser smoke
+        run: |
+          node server.mjs > pilot-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/hybrid-pilot.html >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/smoke-hybrid-browser.mjs --${{ matrix.viewport }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-browser-${{ matrix.viewport }}
+          path: |
+            browser-results/
+            pilot-server.log

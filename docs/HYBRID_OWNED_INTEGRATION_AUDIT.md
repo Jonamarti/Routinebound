@@ -230,3 +230,54 @@ completo y percepción independientes fuera del cronómetro de ambas;
 huellas y contadores de trabajo idénticos obligatorios. Los resultados
 OWNED_VALIDATION_CASE decidirán si conservar esta opción. No declarar
 mejora, no activar producción ni reducir controles dinámicos.
+
+## I3f — resultados verificados (18/12/2026)
+
+CI exacta 50252280383: 845/845, 179 sintaxis. Ocho SOAK_PARITY,
+88 registros de ocupación y cuatro resúmenes idénticos a I3e.
+Auditoría 50252253126 (tres pares frescos por tamaño):
+
+| NPC | Observado ms/día | Caché ms/día | Mejora pareada | p95 control/caché ms |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 1112.168 | 1063.801 | 5.54% | 22.134 / 20.402 |
+| 500 | 2954.780 | 2792.422 | 6.14% | 52.958 / 53.859 |
+| 1000 | 7818.363 | 7314.444 | 7.34% | 147.571 / 147.836 |
+
+1000: validación 2340.924→1993.524 ms, RSS pico 239868 KiB.
+Huellas exactas y mismos hechos. Mejora moderada sin reducción
+consistente de p95; conservar opt-in, no cambiar el default ni extrapolar
+tiempos entre runners. #166 fusionada en f80e8f6. Pasar a piloto UI
+en vez de optimizaciones marginales indefinidas.
+
+## I4a — piloto de navegador aislado
+
+`hybrid-pilot.html` es un acceso manual desde Más de la partida granular.
+No modifica entrada, claves ni motor de las partidas normales. Cohortes
+4/10/25/50/100/250/500/1000, nueva partida explícita, perfil completo,
+propietario híbrido y observación desprendida. Solo comandos admitidos
+por el propietario; sin fallback automático. La política de detalle
+existente se aplica a contactos reales del índice y relaciones privadas
+en fronteras ya confirmadas; la respuesta solo contiene recuentos.
+En este corte es estática (sin gracia dinámica). Si falla la conversión
+de detalle, el bloque ya confirmado permanece y el piloto se detiene:
+no se informa falsamente de rollback ni se reejecuta.
+
+Saltos UI de hasta 24 h se despachan en bloques de hasta 15 min con
+cesión entre bloques, detención por invitación/evento/comida/error y
+pausa manual. No es una transacción de 24 h indivisible. Guardado
+manual en `routinebound-hybrid-pilot-v1` (JSON canónico validado);
+no se serializa la población por render o por avance. Reentrada
+reconcilia al mismo minuto; errores de lectura/escritura conservan
+los bytes anteriores. Se avisa de cambios sin guardar; no se confía
+en unload de Android para persistir. La configuración de prueba usa
+las optimizaciones opt-in validadas, no cambia defaults públicos.
+
+El piloto no reemplaza el mapa/agenda/economía completos; habilita
+acciones, viajes a pie, contactos, decisiones, reloj y persistencia.
+El workflow Hybrid browser pilot usa Chromium real, escritorio (1000)
+y viewport/touch emulado (100), captura pantalla y prueba ocho bloques,
+guardado, recarga y aislamiento. No es un día integrado ni un Android
+físico, ni una prueba de latencia de presentación. El coste DOM y
+reconciliación se reporta aparte. Pendientes: CI exacta, smoke y pruebas
+de interacción/pausas reales más amplias, medición diaria/semanal en
+navegador, dispositivo físico y decisión de UX/autoguardado/worker.

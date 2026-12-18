@@ -1,0 +1,9 @@
+.hybrid-pilot{max-width:900px;margin:0 auto;padding:12px;box-sizing:border-box}
+.hybrid-pilot .panel{margin:0 0 12px;padding:16px;box-sizing:border-box}
+.pilot-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:12px 0}
+.pilot-controls label{display:flex;flex-direction:column;gap:4px;max-width:100%}
+.hybrid-pilot button,.hybrid-pilot select{min-height:44px;max-width:100%;font-size:1rem}
+.hybrid-pilot p{overflow-wrap:anywhere}
+.hybrid-pilot [hidden]{display:none!important}
+#p-storage,#p-status{min-height:1.3em}
+@media(max-width:480px){.hybrid-pilot{padding:8px}.hybrid-pilot .panel{padding:12px}.pilot-controls{align-items:stretch}.pilot-controls label{flex:1 1 140px}}
