@@ -5,6 +5,7 @@ import {districtPlaces} from '../domain/district.mjs';
 import {clockParts} from '../domain/clock.mjs';
 import {readMinuteNeeds} from '../domain/minute-needs.mjs';
 import {formatEuros,economyRules} from '../domain/economy.mjs';
+import {monthlyPayrollLines} from './monthly-payroll-view.mjs';
 export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
  const $=id=>doc.getElementById('p-'+id),el=(tag,text)=>{const n=doc.createElement(tag);n.textContent=text;return n;};
  let storage=null;try{storage=win.localStorage;}catch{}
@@ -30,7 +31,7 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
   const p=o.player,c=clockParts(o.minute),activity=p.timeline.activity;
   $('clock').dataset.minute=String(o.minute);$('clock').textContent='Día '+(c.day+1)+' · '+String(c.hour).padStart(2,'0')+':'+String(c.minute).padStart(2,'0');
   $('place').textContent='Ubicación: '+(districtPlaces.find(x=>x.id===p.place)?.name??'En desplazamiento');
-  $('money').textContent='Saldo: '+formatEuros(p.moneyCents)+' €';
+  $('money').textContent=['Saldo disponible: '+formatEuros(p.moneyCents)+' €',...monthlyPayrollLines(p)].join(' · ');
   $('activity').textContent=activity?'Actividad: '+(minuteActivities[activity.id]?.label??activity.id)+' · '+(activity.end-o.minute)+' min restantes':'Sin actividad en curso';
   const n=readMinuteNeeds(p.needs);$('needs').textContent='Energía '+n.energy.toFixed(1)+' · Saciedad '+n.satiety.toFixed(1)+' · Hidratación '+n.hydration.toFixed(1)+' · Salud '+n.health.toFixed(1);
   const event=p.event,offer=p.initiative?.pending;
