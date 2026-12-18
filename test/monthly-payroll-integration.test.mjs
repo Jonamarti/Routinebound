@@ -150,13 +150,16 @@ test('payment overflow rolls back time, accrued rights and all other actors',()=
  assert.equal(JSON.stringify(a),before);
 });
 
-test('monthly saves cannot be compacted or loaded into the unsupported hybrid registry',()=>{
+test('monthly saves preserve rights through compact conversion and hybrid reload',()=>{
  const base=createMinuteGame({profile:'basic',walking:true,population:true});
  const social=run(run(base,{type:'neighborhood.enable'}).state,{type:'npcSocial.configure',enabled:true}).state;
  const s=enable(social),p=createCompactAgendaPool(minuteDurations),actor=npcActor(s,'m');
- assert.equal(compactRoutineResident('m',actor,p,minuteActivities),null);
- assert.equal(p.size,0);
- assert.throws(()=>createHybridPlayerTransactionLab(s),{code:'HYBRID_MONTHLY_PAYROLL_UNSUPPORTED'});
- assert.throws(()=>loadHybridPlayerTransactionLab(JSON.stringify(s)),{code:'HYBRID_MONTHLY_PAYROLL_UNSUPPORTED'});
- assert.deepEqual(reload(s),s);
+ const record=compactRoutineResident('m',actor,p,minuteActivities);
+ assert.deepEqual(record.monthlyPayroll,actor.monthlyPayroll);
+ assert.notEqual(record.monthlyPayroll,actor.monthlyPayroll);
+ const l=createHybridPlayerTransactionLab(s);
+ l.applyDetailPlan({minute:0,lod0:['p'],lod1:[],lod2:[],lod3:activePopulationIds(s.population),lod4:[]});
+ assert.equal(l.view('m').lod,3);
+ assert.deepEqual(l.snapshot(),s);
+ assert.deepEqual(loadHybridPlayerTransactionLab(l.saveCanonical()).snapshot(),s);
 });
