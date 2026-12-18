@@ -165,7 +165,7 @@ export function enableStudentEmployment(population,minute){
  validateScheduledWorkCapacity(actors);
  return {...population,actors,studentEmploymentSince:minute};
 }
-export function validatePopulation(population,minute,validateActor,scope=null,metrics=null){
+export function validatePopulation(population,minute,validateActor,scope=null,metrics=null,monthlyPayroll=undefined){
  const expanded=neighborhoodEnabled(population),generated=generatedNeighborhoodEnabled(population),district=districtPopulationEnabled(population),city=cityPopulationEnabled(population),urban=urbanPopulationEnabled(population),employed=studentEmploymentEnabled(population);
  const scaled=Object.hasOwn(population??{},'scaleSince');
  const expectedIds=scaled?allIds.slice(0,population.scaleTarget):urban?urbanCohortIds:city?cityCohortIds:district?districtCohortIds:generated?generatedCohortIds:expanded?expandedIds:populationIds;
@@ -188,6 +188,13 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
   const identity=identities[index],record=population.actors[id];
   check(identity&&record&&Object.hasOwn(record,'activity')&&
    !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
+  if(monthlyPayroll!==undefined){
+   check(monthlyPayroll===null?!Object.hasOwn(record,'monthlyPayroll'):
+    record.monthlyPayroll?.payDay===monthlyPayroll.payDay&&
+    record.monthlyPayroll.activatedAt>=monthlyPayroll.activatedAt&&
+    record.monthlyPayroll.activatedAt>=npcActivationMinute(population,id),
+    'NPC_PAYROLL_POLICY_MISMATCH');
+  }
   const actor=unpackNpc(record,minute);
   const shift=employed?studentShift(identity):null;
   const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};
@@ -229,6 +236,7 @@ export function replaceNpcActor(population,id,actor){
 function mergeReport(report,r){
  report.elapsed+=r.elapsed;report.paid+=r.paid;report.practice+=r.practice;
  report.receipts.push(...r.receipts);report.decisions.push(...r.decisions);
+ for(const k of ['payrollAccruals','payrollPayments'])if(r[k])(report[k]??=[]).push(...r[k]);
  for(const [id,n] of Object.entries(r.activityMinutes))report.activityMinutes[id]=(report.activityMinutes[id]??0)+n;
  report.walkedMeters+=r.travelMeters.walk;
  if(r.automaticWaterMinutes)report.automaticWaterMinutes=(report.automaticWaterMinutes??0)+r.automaticWaterMinutes;
@@ -244,7 +252,7 @@ export function advancePopulation(population,from,elapsed,executeActor){
  // independent. Process in stable identity order, not per rendered frame.
  for(const id of activePopulationIds(population)){
   let actor=unpackNpc(population.actors[id],from);
-  const initialMoney=actor.moneyCents;
+  const initialMoney=actor.moneyCents,initialPending=actor.monthlyPayroll?.pendingCents;
   const report={elapsed:0,paid:0,practice:0,walkedMeters:0,receipts:[],decisions:[],activityMinutes:{}};
   const execute=command=>{
    const r=executeActor(actor,command,id);
@@ -272,6 +280,13 @@ export function advancePopulation(population,from,elapsed,executeActor){
   check((report.automaticWaterMinutes??0)<=(report.secondaryMinutes?.water??0),'NPC_HYDRATION_CONSERVATION');
   check(Object.values(report.secondaryMinutes??{}).reduce((a,b)=>a+b,0)<=elapsed&&report.practice+(report.secondaryPractice??0)<=elapsed,'NPC_ATTENTION_CONSERVATION');
   check(report.receipts.reduce((n,e)=>n+BigInt(e.deltaCents),0n)===BigInt(actor.moneyCents)-BigInt(initialMoney),'NPC_MONEY_CONSERVATION');
+  if(actor.monthlyPayroll){
+   const accrued=(report.payrollAccruals??[]).reduce((n,r)=>n+BigInt(r.amountCents),0n);
+   const settled=(report.payrollPayments??[]).reduce((n,r)=>n+BigInt(r.amountCents),0n);
+   check(BigInt(actor.monthlyPayroll.pendingCents)-BigInt(initialPending)===accrued-settled&&
+    report.receipts.filter(r=>r.reason==='payroll.payment').reduce((n,r)=>n+BigInt(r.deltaCents),0n)===settled&&
+    (report.payrollAccruals??[]).reduce((n,r)=>n+r.paidMinutes,0)===report.paid,'NPC_PAYROLL_CONSERVATION');
+  }
   actors[id]=pack(actor);reports[id]=report;
  }
  return {population:{...population,actors},reports};
