@@ -1,7 +1,9 @@
-.hybrid-pilot{max-width:900px;margin:0 auto;padding:12px;box-sizing:border-box}
+.hybrid-pilot{display:block;width:100%;max-width:900px;margin:0 auto;padding:12px;box-sizing:border-box}
+.hybrid-pilot header{display:block}
+.hybrid-pilot section,.hybrid-pilot .panel{min-width:0}
 .hybrid-pilot .panel{margin:0 0 12px;padding:16px;box-sizing:border-box}
 .pilot-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:12px 0}
-.pilot-controls label{display:flex;flex-direction:column;gap:4px;max-width:100%}
+.pilot-controls label{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
 .hybrid-pilot button,.hybrid-pilot select{min-height:44px;max-width:100%;font-size:1rem}
 .hybrid-pilot p{overflow-wrap:anywhere}
 .hybrid-pilot [hidden]{display:none!important}

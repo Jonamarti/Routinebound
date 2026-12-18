@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHybridPilotSession,createHybridPilotWorld,hybridPilotSaveKey,hybridPilotStops} from '../web/application/hybrid-pilot-session.mjs';
 import {createHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 import {loadMinuteGame} from '../web/application/minute-engine.mjs';
+import {pilotEncounterFixture} from '../scripts/hybrid-pilot-fixture.mjs';
 import {activePopulationIds} from '../web/application/minute-population.mjs';
 import {minuteSaveKey} from '../web/minute-lab.mjs';
 const store=(initial={})=>{
@@ -59,7 +60,16 @@ test('owner detail reconciliation changes no canonical facts and returns aggrega
  const world=createHybridPilotWorld(10),lab=createHybridPlayerTransactionLab(world,{deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true});
  const before=lab.saveCanonical(),obs=lab.observe(),detail=lab.reconcilePlayerDetail();
  assert.deepEqual(Object.keys(detail),['minute','detailed','compact','blocked']);
- assert.equal(detail.detailed+detail.compact,10);assert.equal(lab.saveCanonical(),before);assert.deepEqual(lab.observe(),obs);
+ assert.equal(detail.detailed+detail.compact,10);assert(detail.compact>0);
+ // Compact projection assembles canonical fields in a different insertion
+ // order. The save contract is EXACT facts, not identical JSON key order
+ // across LOD transitions. Keep full validated deep equality, no tolerance.
+ const after=lab.saveCanonical();
+ assert.deepEqual(loadMinuteGame(after),loadMinuteGame(before));
+ assert.equal(lab.saveCanonical(),after);
+ assert.deepEqual(lab.observe(),obs);
+ const repeated=lab.reconcilePlayerDetail();
+ assert.deepEqual(repeated,detail);assert.equal(lab.saveCanonical(),after);
  assert(!hybridPilotStops({ok:true,elapsed:15,code:'OK'}));
  for(const code of ['EVENT_PENDING','INVITATION_PENDING','CLOCK_HORIZON'])assert(hybridPilotStops({ok:true,elapsed:3,code}));
  assert(hybridPilotStops({ok:true,elapsed:3,code:'OK',detailWarning:'error'}));
@@ -70,4 +80,23 @@ test('browser pilot is an explicit separate entry, normal granular entry remains
  assert.match(read('minute.html'),/src="minute-lab-entry\.mjs"/);
  assert.match(read('minute.html'),/href="hybrid-pilot\.html"/);
  assert.doesNotMatch(read('game-entry.mjs'),/hybrid-pilot/);
+});
+
+test('pilot real conversation survives partial advance and explicit checkpoint without duplicate contact',()=>{
+ const initial=pilotEncounterFixture(),storage=store({[hybridPilotSaveKey]:JSON.stringify(initial)}),s=createHybridPilotSession({storage});
+ assert(s.view().ready);assert.equal(s.view().observation.minute,1200);
+ assert(s.view().observation.contacts.some(c=>c.id==='m'&&c.context==='place'));
+ const started=s.execute({type:'encounter.start',npcId:'m',duration:10});
+ assert(started.ok,started.code);assert.equal(started.observation.encounters.active.npcId,'m');
+ const first=s.execute({type:'routine.advance',minutes:5});assert(first.ok,first.code);
+ assert.equal(first.observation.minute,1205);assert.equal(first.observation.encounters.history.m,undefined);
+ assert(s.save().ok);
+ const reloaded=createHybridPilotSession({storage});
+ assert.deepEqual(reloaded.view().observation,s.view().observation);
+ const end=reloaded.execute({type:'routine.advance',minutes:5});assert(end.ok,end.code);
+ assert.equal(end.observation.minute,1210);assert.equal(end.observation.encounters.active,null);
+ assert.equal(end.observation.encounters.history.m.minutes,10);assert.equal(end.observation.encounters.history.m.sessions,1);
+ assert(reloaded.save().ok);
+ const saved=loadMinuteGame(storage.data.get(hybridPilotSaveKey));
+ assert.equal(saved.encounters.history.m.minutes,10);assert.equal(saved.timeline.minute,1210);
 });

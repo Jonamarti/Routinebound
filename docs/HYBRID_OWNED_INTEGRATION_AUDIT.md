@@ -281,3 +281,23 @@ físico, ni una prueba de latencia de presentación. El coste DOM y
 reconciliación se reporta aparte. Pendientes: CI exacta, smoke y pruebas
 de interacción/pausas reales más amplias, medición diaria/semanal en
 navegador, dispositivo físico y decisión de UX/autoguardado/worker.
+
+### I4a — primera CI y corrección
+
+CI 50253992488: 851/852. La prueba de reconciliación comparaba JSON
+literal; el primer cambio del diff es el orden de campos de n1 después
+de pasar a compacto. El contrato de I3a es igualdad exacta de hechos
+al cargar, no orden de propiedades entre representaciones. Se exige
+deepEqual del mundo validado completo, sin tolerancias, y se comprueba
+que guardar/reconciliar de nuevo sin cambios es estable byte a byte.
+No se modifica el algoritmo ni el validador para hacer pasar la prueba.
+
+Smoke 50253966721 no llegó a abrir el navegador: Playwright 1.51.1
+rechazó Ubuntu 26.04 de ubuntu-latest. Se fija Ubuntu 24.04 para estos
+jobs y se acota el CSS del piloto para no heredar el grid de dos
+columnas ni header flex de la página normal. Se amplía la prueba
+con pausa tras un prefijo confirmado, conversación real de diez
+minutos, guardado/recarga a mitad de encuentro, historial único y
+captura de fallo. El fixture de interacción solo se usa en QA;
+no se modifica la partida de usuario. Gate 853. Pendientes CI y
+Chromium del nuevo SHA; todavía no hay evidencia visual ni p95 real.
