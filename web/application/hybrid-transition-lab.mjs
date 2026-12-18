@@ -7,7 +7,7 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -131,12 +131,15 @@ export function loadHybridPlayerTransactionLab(raw,options={}){
  const world=loadMinuteGame(raw);
  return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:true});
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false,leanOwnedProjection=false}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false,leanOwnedProjection=false,cacheOwnedValidation=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
  check(typeof reuseOwnedProjection==='boolean','INVALID_HYBRID_PROJECTION_MODE');
- check(typeof batchOwnedProjection==='boolean'&&typeof profileOwned==='boolean'&&typeof leanOwnedProjection==='boolean','INVALID_HYBRID_PROFILE_MODE');
+ check(typeof batchOwnedProjection==='boolean'&&typeof profileOwned==='boolean'&&typeof leanOwnedProjection==='boolean'&&typeof cacheOwnedValidation==='boolean','INVALID_HYBRID_PROFILE_MODE');
+ // This scope owns no simulation state, only proofs of immutable facts.
+ // It is safe across rejected private forks: no dynamic facts are cached.
+ const validateObservedWorld=cacheOwnedValidation?createHybridWorldValidator():validateMinuteGame;
  let detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
  let entries=new Map();const pins=new Set();
  let pool=createCompactAgendaPool(minuteDurations),indexed=null,owned=null,activeProfile=null;
@@ -547,7 +550,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    return {...player,population:{...metadata,actors},npcSocial:policy,relationships,
     ...(encounters===undefined?{}:{encounters})};
   });
-  timed('worldValidation',()=>validateMinuteGame(s));
+  timed('worldValidation',()=>validateObservedWorld(s));
  }
  function observationFrom(player,encounters,spatial){
   // The committed index supplies only perceived positions. Naming uses

@@ -1,0 +1,25 @@
+name: Owned static validation audit
+on:
+  push:
+    branches: [integration/152-static-validation-cache]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owned-validation-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        npcs: [100, 500, 1000]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare observed commands with and without static validation cache
+        run: node scripts/audit-owned-observation.mjs --comparison=validation --npcs=${{ matrix.npcs }} --minutes=1440 --repeats=3

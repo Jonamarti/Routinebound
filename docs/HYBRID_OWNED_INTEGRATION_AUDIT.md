@@ -189,3 +189,44 @@ No se ha conectado la interfaz real, ni se promete latencia móvil.
 No activar producción. Después de medir: decidir si merece la pena
 una nueva optimización de agendas/validación o pasar a un adaptador UI
 experimental con pruebas end-to-end.
+
+## I3e — resultados verificados (18/12/2026)
+
+#165 fusionada en 4a94c36ee2a5f4a07565acf31580e39116ed6cc6.
+CI exacta 50180408969: 841/841, 178 sintaxis; 8 SOAK_PARITY,
+88 OCCUPANCY_VENUE y 4 huellas de resumen idénticas a main I3d.
+Auditoría 50180372822, tres pares frescos por tamaño:
+
+| NPC | Full + observe ms/día | Observado ms/día | Mejora pareada | p95 observado ms |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 1182.941 | 1087.660 | 7.60% | 20.629 |
+| 500 | 4615.901 | 3762.854 | 18.48% | 67.229 |
+| 1000 | 7160.875 | 5971.829 | 16.60% | 113.507 |
+
+1000: RSS pico 241668 KiB, despacho 2944.509 ms, validación
+mundial 1885.465 ms, proyección 414.155 ms. 98 comandos, 1,440,000
+actor-minutos, 240 encuentros NPC completos, guardado 2,206,735 bytes.
+Huellas exactas dentro de cada cohorte. El presupuesto de memoria se cumple;
+el día y p95 integrados de 1000 aún no. Node no sustituye QA de navegador.
+
+## I3f — candidato de validación estática
+
+`cacheOwnedValidation:true` (false por defecto) exclusivamente en la
+vista privada de `executeObserved`. Reutiliza el scope de validación
+existente para agendas densas de datos propios profundamente congeladas,
+plantillas esperadas congeladas, roster y capacidad programada solo si
+las claves conservan identidad y valores requeridos. Las agendas mutables,
+filas con getters y cualquier cambio relevante conservan el camino normal.
+Las referencias tomadas prestadas no se convierten en agendas propias de
+los borradores. No se cachean dinero, necesidades, tiempo, ubicación,
+actividad, activación, atención, relaciones, consentimiento o reservas.
+La carga, guardado, respuesta completa y autorización canónica conservan
+su validación habitual. El scope solo retiene pruebas estáticas; un rollback
+no publica ningún hecho, incluso si una prueba estática ya fue calculada.
+
+`node scripts/audit-owned-observation.mjs --comparison=validation --npcs=1000 --minutes=1440 --repeats=3`
+compara dos variantes observadas idénticas salvo este candidato. Checkpoint
+completo y percepción independientes fuera del cronómetro de ambas;
+huellas y contadores de trabajo idénticos obligatorios. Los resultados
+OWNED_VALIDATION_CASE decidirán si conservar esta opción. No declarar
+mejora, no activar producción ni reducir controles dinámicos.
