@@ -150,9 +150,11 @@ function buildNpcSpatialIndex(minute,anchors,initialMetrics=null){
     return a.place===observer.place&&location(a)===key;
    });
   },
-  query(observer,home){
+  query(observer,home,{track=true}={}){
    check(observer?.timeline.minute===now&&observer.mobility,'STALE_SPATIAL_OBSERVATION');
-   metrics.queries++;let keys,origin=null;
+   check(typeof track==='boolean','INVALID_SPATIAL_QUERY_MODE');
+   if(track)metrics.queries++;
+   let keys,origin=null;
    if(observer.place!==null){const k=placeKey(observer.place,home);keys=k?[k]:[];}
    else if(!pedestrian(observer))return [];
    else{origin=currentWalkingPosition(observer);keys=queryKeys(origin);}
@@ -160,13 +162,13 @@ function buildNpcSpatialIndex(minute,anchors,initialMetrics=null){
    for(const key of keys)for(const id of buckets.get(key)??[])candidates.add(id);
    const contacts=[];
    for(const id of ordered(candidates)){
-    const a=entries.get(id).anchor;metrics.candidateChecks++;
+    const a=entries.get(id).anchor;if(track)metrics.candidateChecks++;
     if(origin===null){
      if(a.place===observer.place&&location(a)===keys[0])contacts.push({id,position:{...a.position},context:'place'});
      continue;
     }
     if(a.place!==null||a.travel&&a.travel.route.mode!=='walk')continue;
-    if(a.travel)metrics.routeProjections++;
+    if(track&&a.travel)metrics.routeProjections++;
     const position=currentPosition(a,now);
     if(streetDistance(origin,position)<=npcPerceptionMeters)contacts.push({id,position,context:'street'});
    }

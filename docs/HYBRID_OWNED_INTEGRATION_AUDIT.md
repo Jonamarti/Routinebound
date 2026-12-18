@@ -144,3 +144,48 @@ ambas variantes correctamente dieron OK sin invitación. Corregir el
 fixture a descanso en casa para exigir la oferta real sin alterar reglas
 ni reducir el test de privacidad. Requiere CI del nuevo SHA antes de merge.
 Se conserva candidato opt-in hasta validación; no activar producción.
+
+## I3e — interfaz observada del propietario (18/12/2026)
+
+Se separa la lectura del jugador de la representación completa usada en
+debug y guardado. `execute(command)` sigue con su respuesta canónica;
+`executeObserved(command)` es una nueva entrada opt-in, no el default.
+Devuelve los efectos y recibos del propio Alex y una
+`observation: {kind:'hybrid-observation-v1', minute, player, encounters,
+contacts}` desprendida. No incluye `state` canónico, registros remotos,
+economía privada de NPC, agenda de terceros, contactos NPC-NPC, relaciones
+globales ni informes diagnósticos de población. `observe()` hace la misma
+lectura del minuto comprometido, sin avanzar, cambiar representación o
+contadores del índice; usa geometría local y la regla de descubrimiento
+existente para nombres. Los identificadores de contactos tienen la misma
+semántica que la percepción canónica. No confundir observación con partida.
+
+En un avance observado se monta una vista COMPLETA privada para el
+validador ordinario, con la misma materialización fisiológica y de
+aprendizaje (incluidas leases), pero sin clonar en profundidad los
+registros ni agendas de los NPC para devolverlos al consumidor.
+La vista toma prestados componentes privados exclusivamente en el
+alcance síncrono de validadores de solo lectura; nunca se devuelve ni se
+usa para ejecutar comandos. Se conserva cada comprobación de actores,
+roster, capacidad, reloj, movilidad, dinero y reservas. La observación
+y los informes se preparan antes de publicar, dentro de la reconciliación
+o fork multifrontera. El informe interno de toda la población todavía
+permite conservación total y rollback; la respuesta pública lo omite.
+Cero minutos conserva la autorización canónica completa. El guardado,
+handoff, reentrada y debug siguen materializando y validando el mundo.
+
+`node scripts/audit-owned-observation.mjs --npcs=1000 --minutes=1440 --repeats=3`
+compara control I3d (execute completo + observe) con executeObserved,
+ambos con el mismo LOD y proyección local. Un checkpoint independiente
+de TODO el mundo tras cada comando, más la comparación de percepción
+canónica, verifica identidad exacta de hechos y traza del jugador.
+El checkpoint se cronometra por separado en AMBAS variantes
+(`auditSnapshotMs`); las huellas son un protocolo nuevo y no se comparan
+con los hashes anteriores que incluían todos los informes NPC.
+RSS incluye las comprobaciones y serialización de auditoría. El coste
+de verificación puede influir en GC de ambas variantes. La medición
+de comandos no pretende incluir un guardado ni render por comando.
+No se ha conectado la interfaz real, ni se promete latencia móvil.
+No activar producción. Después de medir: decidir si merece la pena
+una nueva optimización de agendas/validación o pasar a un adaptador UI
+experimental con pruebas end-to-end.
