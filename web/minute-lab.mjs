@@ -1,6 +1,8 @@
 // Browser adapter for the minute laboratory. All gameplay mutations use
 // executeMinuteCommand; timers schedule commands but never own game time.
-import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
+import {executeMinuteCommand,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
+import {createPlayableMinuteGame,loadPlayableMinuteGame} from './application/playable-minute-game.mjs';
+import {monthlyPayrollLines} from './ui/monthly-payroll-view.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
 import {quotePhysicalTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition,carAvailable,currentCarPosition,canCancelTravel} from './domain/walking.mjs';
 import {busRules} from './domain/bus-service.mjs';
@@ -39,13 +41,13 @@ const labels={CITY_POPULATION_REQUIRED:'Amplía primero el distrito a 50 NPC.',U
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
  confirmReset=()=>globalThis.confirm('¿Reiniciar únicamente la partida granular?'),
- confirmRoutine=message=>globalThis.confirm(message)}={}){
+ confirmRoutine=message=>globalThis.confirm(message),loadGame=loadPlayableMinuteGame}={}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
- let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
+ let state=createPlayableMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
  try{
   const raw=storage.getItem(minuteSaveKey);
-  if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
+  if(raw!==null){try{state=loadGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
  }catch{storageWarning='No se ha podido leer el almacenamiento local.';}
  function save(){
   try{storage.setItem(minuteSaveKey,JSON.stringify(state));storageWarning='';}
@@ -284,7 +286,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
   $('world-plan').textContent=$('plan').textContent;
   const food=state.food;
-  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),el('p','Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p',food?'Las raciones preparadas no tienen un coste adicional al consumirlas.':'Comida de coste directo: '+formatEuros(economyRules.mealCost)+' € por ración.'));
+  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),...monthlyPayrollLines(state).map(line=>el('p',line)),el('p','Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p',food?'Las raciones preparadas no tienen un coste adicional al consumirlas.':'Comida de coste directo: '+formatEuros(economyRules.mealCost)+' € por ración.'));
   $('food-enable').hidden=!!food;$('food-enable').disabled=busy||!!a||!!food;
   $('food-config').hidden=!food;$('food-save').disabled=busy||!!a||!food;
   $('food-target').disabled=$('food-budget').disabled=$('food-mode').disabled=busy||!!a||!food;
@@ -366,7 +368,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('food-buy').onclick=()=>manual({type:'activity.start',id:'domestic.buy',quantities:{rice:Number($('food-rice').value),vegetables:Number($('food-vegetables').value)}},{clearTarget:true});
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});
- $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
+ $('reset').onclick=()=>{if(!confirmReset())return;stop();state=createPlayableMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
  render();
  return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
 }

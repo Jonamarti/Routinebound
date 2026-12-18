@@ -1,6 +1,7 @@
 // Explicit browser pilot. No production save key, automatic handoff, or
 // retry on failure. Only the hybrid owner can advance the committed clock.
-import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from './minute-engine.mjs';
+import {executeMinuteCommand} from './minute-engine.mjs';
+import {createPlayableMinuteGame,loadPlayableMinuteGame} from './playable-minute-game.mjs';
 import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from './hybrid-transition-lab.mjs';
 import {activePopulationIds} from './minute-population.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
@@ -15,7 +16,7 @@ export function hybridPilotStops(result){
 }
 export function createHybridPilotWorld(npcs){
  check(hybridPilotSizes.includes(npcs),'PILOT_INVALID_POPULATION');
- let s=createMinuteGame({profile:'full',food:true,walking:true,population:true});
+ let s=createPlayableMinuteGame({profile:'full',food:true,walking:true,population:true});
  const run=command=>{const r=executeMinuteCommand(s,command);check(r.ok,r.code);s=r.state;};
  run({type:'neighborhood.enable'});
  if(npcs>=10)run({type:'neighborhood.generate'});
@@ -41,7 +42,7 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
   const raw=storage.getItem(hybridPilotSaveKey);
   if(raw!==null){
    replaceRequired=true;
-   const s=loadMinuteGame(raw),count=activePopulationIds(s.population).length;
+   const s=loadPlayableMinuteGame(raw),count=activePopulationIds(s.population).length;
    check(hybridPilotSizes.includes(count),'PILOT_INVALID_POPULATION');
    install(loadHybridPlayerTransactionLab(raw,options),count);
   }

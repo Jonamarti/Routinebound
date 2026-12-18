@@ -23,7 +23,7 @@ class Element{
  focus(){this.focused=true;}
  click(){if(!this.disabled)this.onclick?.();}
 }
-function session({state,data,failWrite=false,confirmReset=()=>true}={}){
+function session({state,data,failWrite=false,confirmReset=()=>true,production=false}={}){
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
  function find(node,id){if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
  const doc={getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>new Element()};
@@ -31,7 +31,7 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  if(state)data.set(minuteSaveKey,JSON.stringify(state));
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Error('quota');data.set(k,v);}};
  let serial=0;const queue=new Map();
- const app=mountMinuteLab({doc,storage,confirmReset,confirmRoutine:()=>true,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
+ const app=mountMinuteLab({doc,storage,confirmReset,confirmRoutine:()=>true,...(production?{}:{loadGame:loadMinuteGame}),schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
  const get=id=>doc.getElementById('m-'+id);
  function step(){
   const item=queue.entries().next().value;
@@ -41,6 +41,26 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
  return {app,get,data,queue,step,drain,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
+test('new playable browser games and resets use monthly wages; old test fixtures do not enter production',()=>{
+ const x=session({production:true});
+ try{
+  assert.equal(x.state().monthlyPayroll.payDay,1);
+  assert.equal(x.state().monthlyPayroll.pendingCents,'0');
+  assert.match(x.get('economy-info').textContent,/Salario devengado \(no disponible\)/);
+  assert.match(x.get('economy-info').textContent,/01\/02\/2030/);
+  x.click('plus5');x.drain();
+  assert.equal(x.state().monthlyPayroll.throughMinute,5);
+  const y=session({data:x.data,production:true});
+  try{assert.deepEqual(y.state(),x.state());}finally{y.dispose();}
+  x.click('tab-settings');x.click('reset');
+  assert.equal(x.state().timeline.minute,0);assert.equal(x.state().monthlyPayroll.throughMinute,0);
+ }finally{x.dispose();}
+ const legacy=session({state:createMinuteGame(),production:true});
+ try{
+  assert.equal(legacy.get('plus1').disabled,true);
+  assert.match(legacy.get('storage-warning').textContent,/no es válido/);
+ }finally{legacy.dispose();}
+});
 test('granular browser page has unique controls, entry and a link from hourly prototype',()=>{
  assert.equal(new Set(ids).size,ids.length);
  for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){

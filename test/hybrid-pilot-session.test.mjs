@@ -15,9 +15,11 @@ test('pilot creation uses real canonical cohort and keeps normal storage isolate
  const storage=store({[minuteSaveKey]:'normal-sentinel','routinebound-v1':'hourly-sentinel'});
  const session=createHybridPilotSession({storage});assert(!session.view().ready);
  assert.deepEqual(storage.reads,[hybridPilotSaveKey]);
- const v=session.start(4);assert(v.ready&&v.dirty);assert.equal(v.npcs,4);assert.equal(v.observation.minute,0);
+ const v=session.start(4);assert(v.ready&&v.dirty);assert.equal(v.npcs,4);assert.equal(v.observation.minute,0);assert.equal(v.observation.player.monthlyPayroll.payDay,1);
  assert.equal(v.detail.detailed+v.detail.compact,4);assert.equal(storage.writes.length,0);
- assert.equal(activePopulationIds(createHybridPilotWorld(250).population).length,250);
+ const cohort=createHybridPilotWorld(250);
+ assert.equal(activePopulationIds(cohort.population).length,250);
+ assert(Object.values(cohort.population.actors).every(n=>n.monthlyPayroll?.payDay===1));
  assert.equal(storage.data.get(minuteSaveKey),'normal-sentinel');
  assert.throws(()=>session.start(10),{code:'PILOT_REPLACE_CONFIRMATION_REQUIRED'});
 });

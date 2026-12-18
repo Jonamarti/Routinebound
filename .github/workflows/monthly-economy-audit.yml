@@ -1,0 +1,53 @@
+name: Monthly economy audit
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'economy/123-monthly-payroll-default'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: granular
+            npcs: 100
+            scenario: default
+          - mode: hybrid
+            npcs: 100
+            scenario: default
+          - mode: hybrid
+            npcs: 500
+            scenario: default
+          - mode: hybrid
+            npcs: 100
+            scenario: stress
+          - mode: granular
+            npcs: 100
+            scenario: stress
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Simulate three calendar months without artificial resources
+        env:
+          MODE: ${{ matrix.mode }}
+          NPCS: ${{ matrix.npcs }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/audit-monthly-economy.mjs --mode="$MODE" --npcs="$NPCS" --scenario="$SCENARIO" --days=90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monthly-economy-${{ matrix.mode }}-${{ matrix.npcs }}-${{ matrix.scenario }}
+          path: monthly-economy-results/
+          if-no-files-found: warn
