@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium,devices} from 'playwright';
 import {loadMinuteGame} from '../web/application/minute-engine.mjs';
-import {activePopulationIds} from '../web/application/minute-population.mjs';
+import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 
 const size=Number(process.argv.find(a=>a.startsWith('--size='))?.split('=')[1]);
 const mobile=process.argv.includes('--mobile');
@@ -140,7 +140,18 @@ try{
  assert.equal(world.timeline.minute,goal);
  const ids=activePopulationIds(world.population);
  assert.equal(ids.length,size);
- for(const id of ids)assert.equal(world.population.actors[id].timeline.minute,goal,'NPC clock '+id);
+ // Packed NPC records intentionally omit a second clock. The canonical
+ // save path verifies each private entry minute before packing; the loader
+ // validates every record against the shared clock. Check the public
+ // reconstruction contract, not an invented stored timeline.
+ for(const id of ids){
+  const record=world.population.actors[id];
+  assert(Object.hasOwn(record,'activity')&&!Object.hasOwn(record,'timeline'),'Invalid packed NPC '+id);
+  const actor=npcActor(world,id);
+  assert(actor,'Missing NPC '+id);
+  assert.equal(actor.timeline.minute,goal,'Shared NPC clock '+id);
+  assert.deepEqual(actor.timeline.activity,record.activity,'NPC activity reconstruction '+id);
+ }
  report.final={minute:goal,population:ids.length,playerMoneyCents:world.moneyCents,playerPlace:world.place};
  await page.screenshot({path:dir+'/'+label+'.png',fullPage:true});
  const reload=performance.now();
