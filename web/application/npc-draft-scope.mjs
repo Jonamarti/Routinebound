@@ -31,6 +31,21 @@ function ordinaryArray(a,length){
 // input data, normalized ordinary property descriptors and preserved aliases.
 // Exotic graphs, additional agenda properties, and repeated or cyclic
 // objects outside the week use the complete-clone fallback.
+// I3f: a borrowed validation-only template must have immutable own data
+// at BOTH levels. A frozen outer array or a frozen getter is insufficient.
+// These facts are independent of actor time, identity and mutable needs.
+function immutableDenseWeek(week){
+ if(!ordinaryArray(week,7)||!Object.isFrozen(week))return false;
+ for(let d=0;d<7;d++){
+  const row=Object.getOwnPropertyDescriptor(week,String(d)),day=row?.value;
+  if(!row||!Object.hasOwn(row,'value')||!ordinaryArray(day,24)||!Object.isFrozen(day))return false;
+  for(let h=0;h<24;h++){
+   const cell=Object.getOwnPropertyDescriptor(day,String(h));
+   if(!cell||!Object.hasOwn(cell,'value')||typeof cell.value!=='string')return false;
+  }
+ }
+ return true;
+}
 function detachableWeek(actor){
  const week=actor.week;
  if(!ordinaryArray(week,7))return false;
@@ -96,8 +111,9 @@ function tryPrivateDraft(actor){
 // Internal helper; the caller must keep the scope private until the public
 // command commits or fails. Do not retain or expose any intermediate actor.
 // The engine never mutates a week under the allowlisted NPC commands.
-export function createNpcDraftScope({freezeOwnedWeeks=false}={}){
- const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet(),studentWeeks=new WeakMap();
+export function createNpcDraftScope({freezeOwnedWeeks=false,reuseFrozenValidationWeeks=false}={}){
+ const ownedWeeks=new WeakSet(),validatedWeeks=new WeakSet(),studentWeeks=new WeakMap(),immutableWeeks=new WeakSet();
+ const eligibleWeek=week=>ownedWeeks.has(week)||immutableWeeks.has(week);
  let capacitySnapshot=null,rosterSnapshot=null;
  const scope=(actor,command,metrics=null)=>{
   if(!readOnlyWeekCommands.has(command?.type)){
@@ -131,19 +147,20 @@ export function createNpcDraftScope({freezeOwnedWeeks=false}={}){
  // Only detached, ordinary, non-aliased weeks are eligible. The private
  // scope never escapes the transaction; all eligible commands preserve weeks.
  scope.validateWeek=(week,validate,metrics=null)=>{
-  if(ownedWeeks.has(week)&&validatedWeeks.has(week)){
+  if(reuseFrozenValidationWeeks&&!eligibleWeek(week)&&immutableDenseWeek(week))immutableWeeks.add(week);
+  if(eligibleWeek(week)&&validatedWeeks.has(week)){
    if(metrics)metrics.npcDenseWeekCacheHits++;
    return true;
   }
   if(metrics)metrics.npcDenseWeekChecks++;
   const valid=validate(week);
-  if(valid&&ownedWeeks.has(week))validatedWeeks.add(week);
+  if(valid&&eligibleWeek(week))validatedWeeks.add(week);
   return valid;
  };
  // The expected reference must be the same frozen canonical template;
  // mutable legacy identity templates deliberately miss this cache.
  scope.validateStudentWeek=(week,expected,validate,metrics=null)=>{
-  const eligible=ownedWeeks.has(week)&&Object.isFrozen(expected);
+  const eligible=eligibleWeek(week)&&Object.isFrozen(expected);
   if(eligible&&studentWeeks.get(week)===expected){
    if(metrics)metrics.npcStudentWeekCacheHits++;
    return true;
@@ -184,7 +201,7 @@ export function createNpcDraftScope({freezeOwnedWeeks=false}={}){
  // week prevents reuse of the entire result, not just its contribution.
  scope.validateWorkCapacity=(actors,validate,metrics=null)=>{
   const entries=Object.entries(actors);
-  const eligible=entries.every(([,actor])=>ownedWeeks.has(actor.week));
+  const eligible=entries.every(([,actor])=>eligibleWeek(actor.week));
   if(eligible&&capacitySnapshot&&entries.length===capacitySnapshot.length&&
    entries.every(([id,actor],i)=>{const prev=capacitySnapshot[i];return id===prev.id&&actor.week===prev.week&&actor.workplace===prev.workplace;})){
    if(metrics)metrics.npcWorkCapacityCacheHits++;

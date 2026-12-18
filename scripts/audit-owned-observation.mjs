@@ -24,11 +24,11 @@ function canonicalObservation(s){
  const {population,npcSocial,relationships,encounters,...player}=s;
  return {kind:'hybrid-observation-v1',minute:s.timeline.minute,player,encounters:encounters??{active:null,history:{}},contacts:localNpcContacts(s)};
 }
-export function measureOwnedObservationCase({npcs=100,minutes=1440,observed=true}={}){
- assert(sizes.includes(npcs)&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&typeof observed==='boolean');
+export function measureOwnedObservationCase({npcs=100,minutes=1440,observed=true,cacheOwnedValidation=false}={}){
+ assert(sizes.includes(npcs)&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&typeof observed==='boolean'&&typeof cacheOwnedValidation==='boolean'&&(!cacheOwnedValidation||observed));
  global.gc?.();
  const t0=performance.now(),world=benchmarkWorld({npcs,social:true,studentJobs:npcs>=50}),fixtureMs=performance.now()-t0;
- const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,profileOwned:true};
+ const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,profileOwned:true,cacheOwnedValidation};
  const start=performance.now(),lab=createHybridPlayerTransactionLab(world,options),ids=activePopulationIds(world.population);
  lab.applyDetailPlan({minute:world.timeline.minute,lod0:['p'],lod1:ids.slice(0,1),lod2:[],lod3:ids.slice(1),lod4:[]});
  const initializationMs=performance.now()-start,trace=createHash('sha256'),latencies=[],phaseMs={};
@@ -65,7 +65,7 @@ export function measureOwnedObservationCase({npcs=100,minutes=1440,observed=true
  const saveStart=performance.now(),raw=lab.saveCanonical(),saveMs=performance.now()-saveStart;
  const loadStart=performance.now(),restored=loadHybridPlayerTransactionLab(raw,options),loadMs=performance.now()-loadStart;
  assert.deepEqual(restored.snapshot(),state);assert.equal(restored.saveCanonical(),raw);
- return {npcs,minutes,observed,commands:latencies.length,actorMinutes,offers,completed:npcSocialHistories(state.npcSocial).reduce((n,h)=>n+h.sessions,0),
+ return {npcs,minutes,observed,cacheOwnedValidation,commands:latencies.length,actorMinutes,offers,completed:npcSocialHistories(state.npcSocial).reduce((n,h)=>n+h.sessions,0),
   phaseMs:Object.fromEntries(Object.entries(phaseMs).map(([k,v])=>[k,ms(v)])),fixtureMs:ms(fixtureMs),initializationMs:ms(initializationMs),
   commandWallMs:ms(commandWallMs),commandCpuMs:ms(commandCpuMs),auditSnapshotMs:ms(auditSnapshotMs),
   commandP95Ms:ms(percentile(latencies,.95)),commandMaxMs:ms(Math.max(...latencies)),peakRssKiB:process.resourceUsage().maxRSS,
@@ -73,23 +73,26 @@ export function measureOwnedObservationCase({npcs=100,minutes=1440,observed=true
 }
 function main(args){
  if(args[0]==='--worker'){
-  assert.equal(args.length,4);assert(['full','observed'].includes(args[3]));
-  console.log(JSON.stringify(measureOwnedObservationCase({npcs:Number(args[1]),minutes:Number(args[2]),observed:args[3]==='observed'})));return;
+  assert.equal(args.length,4);assert(['full','observed','cached'].includes(args[3]));
+  console.log(JSON.stringify(measureOwnedObservationCase({npcs:Number(args[1]),minutes:Number(args[2]),observed:args[3]!=='full',cacheOwnedValidation:args[3]==='cached'})));return;
  }
- const opts={npcs:'all',minutes:'1440',repeats:'3'},seen=new Set();
- for(const a of args){const m=/^--(npcs|minutes|repeats)=(.+)$/.exec(a);assert(m&&!seen.has(m[1]),'Invalid audit argument '+a);seen.add(m[1]);opts[m[1]]=m[2];}
+ const opts={npcs:'all',minutes:'1440',repeats:'3',comparison:'observation'},seen=new Set();
+ for(const a of args){const m=/^--(npcs|minutes|repeats|comparison)=(.+)$/.exec(a);assert(m&&!seen.has(m[1]),'Invalid audit argument '+a);seen.add(m[1]);opts[m[1]]=m[2];}
  const selected=opts.npcs==='all'?[100,500,1000]:[Number(opts.npcs)],minutes=Number(opts.minutes),repeats=Number(opts.repeats);
  assert(selected.every(n=>sizes.includes(n))&&Number.isSafeInteger(minutes)&&minutes>0&&minutes<=10080&&Number.isSafeInteger(repeats)&&repeats>=3&&repeats<=9);
- print('OWNED_OBSERVATION_ENV',{sha:sha(),node:process.version,platform:process.platform,arch:process.arch,cpuModel:cpus()[0]?.model,logicalCpus:cpus().length,totalMemoryBytes:totalmem(),minutes,repeats,scope:'full response + observe vs executeObserved; independent full checkpoint timed separately in both; Node, not browser'});
+ assert(['observation','validation'].includes(opts.comparison));
+ const cache=opts.comparison==='validation',control=cache?'observed':'full',candidate=cache?'cached':'observed';
+ const tag=cache?'OWNED_VALIDATION':'OWNED_OBSERVATION';
+ print(tag+'_ENV',{sha:sha(),node:process.version,platform:process.platform,arch:process.arch,cpuModel:cpus()[0]?.model,logicalCpus:cpus().length,totalMemoryBytes:totalmem(),minutes,repeats,scope:(cache?'executeObserved without vs with immutable static validation cache':'full response + observe vs executeObserved')+'; independent full checkpoint timed separately in both; Node, not browser'});
  for(const npcs of selected){
-  const samples={full:[],observed:[]};
+  const samples={[control]:[],[candidate]:[]};
   for(let rep=0;rep<repeats;rep++){
-   for(const mode of rep%2?['observed','full']:['full','observed']){
+   for(const mode of rep%2?[candidate,control]:[control,candidate]){
     const child=spawnSync(process.execPath,['--expose-gc',script,'--worker',String(npcs),String(minutes),mode],{encoding:'utf8',timeout:20*60*1000,maxBuffer:2*1024*1024});
     if(child.error)throw child.error;assert.equal(child.status,0,child.stderr||child.stdout);
-    const r=JSON.parse(child.stdout),first=samples.full[0]??samples.observed[0];
+    const r=JSON.parse(child.stdout),first=samples[control][0]??samples[candidate][0];
     if(first)for(const k of ['fingerprint','finalFingerprint','actorMinutes','offers','completed','commands','saveBytes'])assert.equal(r[k],first[k],k+' differs');
-    samples[mode].push(r);print('OWNED_OBSERVATION_SAMPLE',{rep:rep+1,mode,...r});
+    samples[mode].push(r);print(tag+'_SAMPLE',{rep:rep+1,mode,...r});
    }
   }
   const summary=Object.fromEntries(Object.entries(samples).map(([mode,rs])=>[mode,{
@@ -100,7 +103,7 @@ function main(args){
    saveMs:median(rs.map(r=>r.saveMs)),loadMs:median(rs.map(r=>r.loadMs)),saveBytes:rs[0].saveBytes,
    actorMinutes:rs[0].actorMinutes,offers:rs[0].offers,completed:rs[0].completed,fingerprint:rs[0].fingerprint
   }]));
-  print('OWNED_OBSERVATION_CASE',{npcs,minutes,repeats,...summary,pairedWallRatio:median(samples.observed.map((r,j)=>r.commandWallMs/samples.full[j].commandWallMs))});
+  print(tag+'_CASE',{npcs,minutes,repeats,...summary,pairedWallRatio:median(samples[candidate].map((r,j)=>r.commandWallMs/samples[control][j].commandWallMs))});
  }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main(process.argv.slice(2));

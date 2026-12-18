@@ -123,6 +123,14 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
  return true;
 }
 export function validateMinuteGame(s){return validateMinuteGameInternal(s);}
+// Internal experimental read-only validator, never accepts a caller's
+// replacement validator or scope. The same canonical checks run; only
+// proven static immutable agendas and roster/capacity facts may be reused.
+// Mutable agendas always take the ordinary path. Public loading is unchanged.
+export function createHybridWorldValidator(){
+ const scope=createNpcDraftScope({reuseFrozenValidationWeeks:true});
+ return state=>validateMinuteGameInternal(state,null,scope);
+}
 function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
  validateMinuteActor(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
