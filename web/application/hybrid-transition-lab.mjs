@@ -24,7 +24,7 @@ import {createCompactAgendaPool} from './compact-agenda.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {hybridDetailPlan} from './hybrid-detail-policy.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
-const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder',
+const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder','monthlyPayroll',
  'residenceUnit','workplace','studyPlace','socialPlace','trainingPlace']);
 const continuityKeys=new Set(['version','food','modules','skills','memory','idle','event','seen','log','automaticHydration']);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -51,7 +51,8 @@ function compactActorFields(record,continuity,week){
  return {...continuity,...record.sites,timeline:{minute:record.minute,activity:record.activity},
   place:record.place,week,servedSlot:record.servedSlot,
   mobility:{version:1,position:record.position},needs:record.needs,
-  moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder};
+  moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{})};
 }
 function settleProjectedLearning(actor,idleElapsed){
  if(actor.modules.learning){
@@ -80,7 +81,8 @@ function promoteEntry(entry,pool,batch=false,finalWorld=false){
   {...clone(continuity),...clone(record.sites),timeline:{minute:record.minute,activity:clone(record.activity)},
   place:record.place,week:clone(pool.template(record.agendaId).week),servedSlot:record.servedSlot,
   mobility:{version:1,position:clone(record.position)},needs:clone(record.needs),
-  moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder};
+  moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:clone(record.monthlyPayroll)}:{})};
  // Pool weeks are immutable validated 7x24 arrays of primitive strings.
  // Copy each row independently, retaining detached mutable save/response
  // weeks. No other actor component can alias this pool-owned template.
@@ -112,11 +114,24 @@ function demotedEntry(id,actor,pool,lod){
  const continuity=clone(Object.fromEntries(Object.entries(actor).filter(([k])=>continuityKeys.has(k))));
  return {kind:'compact',lod,record,continuity,idleElapsed:0};
 }
+// Deferred quiet sleep cannot earn or pay wages. Its anchored pending
+// balance is therefore authoritative even before time materialization.
+function assertPayrollConservation(before,after,report){
+ const payroll=e=>e.kind==='detailed'?e.actor.monthlyPayroll:e.record.monthlyPayroll;
+ const a=payroll(before),b=payroll(after);
+ check(!!a===!!b,'HYBRID_PAYROLL_POLICY_CHANGED');
+ if(!b)return;
+ const p=report.payroll??{accruedCents:'0',paidCents:'0'};
+ check(BigInt(b.pendingCents)-BigInt(a.pendingCents)===BigInt(p.accruedCents)-BigInt(p.paidCents)&&
+  BigInt(report.ledger['payroll.payment']??'0')===BigInt(p.paidCents),'HYBRID_PAYROLL_CONSERVATION');
+}
 function normalizedDetailReport(r){
  const ledger={};
  for(const e of r.receipts)ledger[e.reason]=(BigInt(ledger[e.reason]??'0')+BigInt(e.deltaCents)).toString();
  return {elapsed:r.elapsed,paid:r.paid,walkedMeters:r.travelMeters.walk,automaticWaterMinutes:r.automaticWaterMinutes??0,
-  agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger};
+  agendaDecisions:r.decisions.length,activityMinutes:{...r.activityMinutes},ledger,
+  ...(r.state.monthlyPayroll?{payroll:{accruedCents:(r.payrollAccruals??[]).reduce((n,x)=>n+BigInt(x.amountCents),0n).toString(),
+   paidCents:(r.payrollPayments??[]).reduce((n,x)=>n+BigInt(x.amountCents),0n).toString()}}:{})};
 }
 // The owned-player factory is opt-in and returns a restricted surface.
 // The NPC-only benchmark and existing external shadow seam remain intact.
@@ -430,9 +445,6 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
-  // Cut B is granular-only; never enter a hybrid registry that cannot
-  // preserve monthly payroll through all of its representation changes.
-  check(!Object.hasOwn(world,'monthlyPayroll'),'HYBRID_MONTHLY_PAYROLL_UNSUPPORTED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
@@ -676,6 +688,10 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    for(const k of ['elapsed','paid','walkedMeters','automaticWaterMinutes','agendaDecisions'])r[k]+=p[k];
    for(const [k,n] of Object.entries(p.activityMinutes))r.activityMinutes[k]=(r.activityMinutes[k]??0)+n;
    for(const [k,n] of Object.entries(p.ledger))r.ledger[k]=(BigInt(r.ledger[k]??'0')+BigInt(n)).toString();
+   if(p.payroll){
+    const q=r.payroll??={accruedCents:'0',paidCents:'0'};
+    for(const k of ['accruedCents','paidCents'])q[k]=(BigInt(q[k])+BigInt(p.payroll[k])).toString();
+   }
   }
   for(const k of ['started','completed','promotions'])out[k].push(...part[k]);
   for(const [k,n] of Object.entries(part.socialMetrics??{}))out.socialMetrics[k]=(out.socialMetrics[k]??0)+n;
@@ -715,6 +731,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      const p=population.reports[id];
      check(p.elapsed===total.elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===total.elapsed,'HYBRID_POPULATION_CONSERVATION');
      check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(before.entries.get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
+     assertPayrollConservation(before.entries.get(id),entry,p);
     }
     total.populationAdvance=population;
     // Fault injected only AFTER all effective prefixes, including the
@@ -752,6 +769,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     const p=report.reports[id];
     check(p.elapsed===r.elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===r.elapsed,'HYBRID_POPULATION_CONSERVATION');
     check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
+    assertPayrollConservation(get(id),entry,p);
    }
    const nextOwned={player:clone(r.state),metadata:owned.metadata};
    const response=timed('detachedResponse',()=>({...clone(r),state:s,populationAdvance:observed?report:clone(report),

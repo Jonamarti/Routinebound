@@ -6,6 +6,7 @@
 import {validMinute,nextBoundary,MINUTES_PER_DAY,MINUTES_PER_WEEK} from '../domain/clock.mjs';
 import {advanceMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
 import {advanceReducedIdleLearning} from '../domain/compact-learning.mjs';
+import {advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
 const check=(ok,code)=>{if(!ok)throw new RangeError(code);};
 
 // Snapshot one ordinary scalar descriptor per boundary. If the active
@@ -51,7 +52,8 @@ export function quietSleepReport(elapsed){
 // Non-mutating projection. Reads may request this without publishing;
 // promotion or the next ordinary advance adopts the returned record.
 // No replay of a receipt: every deferred slice already reported its
-// elapsed sleep; this projection settles physiology/learning only.
+// elapsed sleep. A lease ends strictly before midnight, so monthly
+// payroll can advance its unpaid interval but cannot settle a payment.
 export function materializeQuietSleep(entry){
  const lease=entry.sleepLease;
  if(!lease)return entry;
@@ -60,6 +62,12 @@ export function materializeQuietSleep(entry){
   'INVALID_QUIET_SLEEP_ANCHOR');
  const needs=advanceMinuteNeeds(record.needs,{id:'sleep',from:record.minute,to:minute,elapsed,completed:false},descriptor.effects);
  const nextContinuity=continuity.modules.learning?{...continuity,...advanceReducedIdleLearning(continuity,elapsed)}:continuity;
+ let payroll={};
+ if(record.monthlyPayroll){
+  const p=advanceMonthlyPayroll(record.monthlyPayroll,record.moneyCents,{from:record.minute,to:minute,paidMinutes:0});
+  check(p.receipt===null&&p.cashEntries.length===0&&p.accrual===null&&p.liquidCents===record.moneyCents,'INVALID_QUIET_SLEEP_PAYROLL');
+  payroll={monthlyPayroll:p.state};
+ }
  const {sleepLease:ignored,...rest}=entry;
- return {...rest,record:{...record,minute,needs},continuity:nextContinuity};
+ return {...rest,record:{...record,minute,needs,...payroll},continuity:nextContinuity};
 }
