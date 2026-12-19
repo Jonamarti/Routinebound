@@ -25,3 +25,21 @@ commit both balances plus contract together, audit granular/hybrid shared
 calendar and all forward quotes, then implement moves without erasing old
 obligations. Agreement end, holds, notice, deposits and dispute handling
 remain explicit design steps.
+
+## Catalogue evidence before reservations
+
+In actual pilot fixtures (100/500/1,000 NPC), enabled catalogues contain
+120/568/1,128 units at 6/22/42 walking nodes. Assigned units number
+100/500/1,000 respectively: Alex and Elena share b01-1. The 20/68/128
+units without a known assignment are **not** verified rental vacancies.
+The source describes geometry and resident identities, not owners,
+availability, contract status or willingness to rent. Shops marked
+“vacante” are separate and do not imply a housing offer.
+
+At all three sizes 21 actors use authored identity fallback rather than a
+canonical residenceUnit, including Alex. The minute validator currently
+precludes explicit actor-site fields alongside Alex's food/population;
+a move has to reconcile domestic and transport state atomically rather
+than overwrite a map node. The diagnostic is internal and read-only.
+An offering fixture must supply explicit ownership and availability
+for existing units before proving exclusive reservations.
