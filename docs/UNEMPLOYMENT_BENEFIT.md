@@ -106,3 +106,19 @@ denegación; una solicitud aún dentro del plazo no toca el archivo.
 El ensayo recorre nómina, archivo serializado, adjudicación y un abono
 ficticio sin duplicados. Aún no se crean solicitudes en vivo, no se conecta
 la situación laboral real del juego ni se cobran prestaciones por defecto.
+
+## F6: historial de altas y ceses (contrato inactivo)
+
+El historial de un actor comienza desconocido; ni la agenda ni la ausencia de
+salario constituyen un cese. Un escritor futuro aportará eventos ya aceptados
+de alta o cese para una relación identificada. Un cambio directo de empleador
+es un solo evento y no inventa un intervalo de desempleo. No se admiten
+relaciones simultáneas ni dos cambios distintos del mismo actor en el mismo
+minuto; esa limitación pertenece a este corte, no al mercado laboral futuro.
+Repetir exactamente un ID es inocuo; reutilizarlo con otros hechos se rechaza.
+Puede consultarse un minuto pasado sin leer cambios futuros como hechos vigentes.
+
+No se registra ningún evento desde los motores ni se conecta este historial
+al adjudicador. Antes de conectarlo, validar la procedencia de eventos y decidir
+cómo tratar empleo previo desconocido y continuidad, suspensión o reanudación
+de prestaciones. No se inventan altas previas en partidas ni se abona dinero.
