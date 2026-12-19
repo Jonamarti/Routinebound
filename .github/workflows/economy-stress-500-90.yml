@@ -1,0 +1,49 @@
+name: Routinebound 500 stress across three payroll periods
+on:
+  push:
+    branches: ['dot/123-124-stress-500-90']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [granular, hybrid]
+        aid: [reserves, bank]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Record actual meals and check economic conservation
+        run: node scripts/audit-monthly-economy.mjs --mode=${{ matrix.mode }} --aid=${{ matrix.aid }} --npcs=500 --scenario=stress --days=90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: intake-${{ matrix.mode }}-${{ matrix.aid }}
+          path: monthly-economy-results/
+  compare:
+    runs-on: ubuntu-latest
+    needs: audit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: intake-*
+          path: reports
+          merge-multiple: true
+      - run: node scripts/compare-nutrition-intake.mjs reports 90 500
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matched-intake-summary
+          path: reports/intake-summary.json
