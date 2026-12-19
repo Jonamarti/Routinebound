@@ -1593,3 +1593,23 @@ test('100-NPC settings expansion is gated by 50 NPC and preserves the previous s
   finally{y.dispose();}
  }finally{x.dispose();}
 });
+
+test('bank guidance from home estimates the real walking route but not shared stock',()=>{
+ for(const [minute,pattern] of [[450,/Llegada estimada a las 07:41.*esperar hasta las 08:00/],
+  [470,/Llegada estimada a las 08:01/],[1180,/no hay tiempo para terminar la recogida antes del cierre/]]){
+  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute});
+  state.moneyCents='0';
+  const x=session({state});
+  try{
+   x.click('aid-enable');
+   const shown=x.get('aid-status').textContent;
+   assert.match(shown,pattern);
+   assert.match(shown,/pueden agotarse; no se reservan/);
+   assert.doesNotMatch(shown,/Existencias presentes/);
+   assert(x.get('aid-collect').disabled);
+   assert.equal(x.state().timeline.minute,minute);
+   assert.equal(x.state().timeline.activity,null);
+   assert.equal(x.state().foodBank.totalVisits,0);
+  }finally{x.dispose();}
+ }
+});

@@ -19,7 +19,7 @@ import {activePopulationIds,neighborhoodEnabled,generatedNeighborhoodEnabled,dis
 import {secondaryAvailable} from './domain/secondary-actions.mjs';
 import {conversationDurations,encounterAvailability,secondaryEncounterAvailability} from './application/minute-encounters.mjs';
 import {districtPlaces,activityAllowedAtPlace,requiredActivityPlace} from './domain/district.mjs';
-import {clockParts,MAX_MINUTE,addMinutes} from './domain/clock.mjs';
+import {clockParts,MAX_MINUTE,MINUTES_PER_DAY,addMinutes} from './domain/clock.mjs';
 import {dayNames} from './domain/routines.mjs';
 import {activityProgress} from './domain/timeline.mjs';
 import {minutePlannedAt} from './domain/minute-routines.mjs';
@@ -304,9 +304,24 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
     'Lote: ingredientes para '+rules.packagePortions+' raciones. Hay que transportarlos a casa y cocinarlos.',
     eligibility.eligible?'Puedes solicitar ayuda según tus provisiones y efectivo.':labels[eligibility.reason]??'Sin derecho a recogida por ahora.'];
    if(state.place===bank.place)lines.push('Existencias presentes: '+bankStock(bank,'rice')+' de arroz y '+bankStock(bank,'vegetables')+' de verduras.');
-   else lines.push('Para solicitarla, camina al banco desde el mapa.');
+   else{
+    lines.push('Para solicitarla, camina al banco desde el mapa. Las existencias son compartidas y pueden agotarse; no se reservan al salir.');
+    if(!a&&state.mobility){
+     try{
+      const quote=quotePhysicalTravel(state,bank.place,'walk');
+      const now=state.timeline.minute, dayStart=now-now%MINUTES_PER_DAY;
+      const arrival=addMinutes(now,quote.duration), opening=dayStart+rules.openMinute, closing=dayStart+rules.closeMinute;
+      const collectionStart=Math.max(arrival,opening);
+      if(collectionStart+rules.visitMinutes>closing)lines.push('Si sales ahora a pie, no hay tiempo para terminar la recogida antes del cierre de hoy.');
+      else{
+       lines.push('A pie: '+quote.duration+' min. Llegada estimada a las '+clockText(arrival-dayStart)+'.');
+       if(arrival<opening)lines.push('Al llegar, tendrás que esperar hasta las '+clockText(rules.openMinute)+'.');
+      }
+     }catch{lines.push('No se pudo calcular una ruta a pie desde aquí.');}
+    }
+   }
    $('aid-status').replaceChildren(...lines.map(line=>el('p',line)));
-  }else $('aid-status').textContent='Prueba experimental de recogida manual; los NPC todavía no solicitan ayuda.';
+  }else $('aid-status').textContent='Prueba experimental de recogida manual.';
   const foodAlert=$('food-alert');
   foodAlert.hidden=!food||preparedPortionsAt(food,state.timeline.minute+minuteDurations.eat)>0||needs.satiety>=25;
   foodAlert.textContent=foodAlert.hidden?'':'Hambre alta y sin raciones disponibles. Revisa las existencias, el presupuesto y el tiempo para cocinar en Economía.';
