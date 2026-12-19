@@ -5,6 +5,7 @@
 import {validMinute,MINUTES_PER_DAY,MINUTES_PER_WEEK} from './clock.mjs';
 import {validMoney,canAfford} from './economy.mjs';
 import {foodRules,foodQuantity,preparedPortionsAt,validateMinuteFood,receiveFoodAidLots} from './minute-food.mjs';
+import {validateNpcFood,receiveNpcFoodAid,npcFoodRules} from './npc-food.mjs';
 
 const products=['rice','vegetables'];
 const count=()=>({rice:0,vegetables:0});
@@ -104,12 +105,19 @@ export function foodAidEligibility(bank,actor){
  validateFoodBank(bank);
  const now=bank.throughMinute;
  check(actor?.timeline?.minute===now&&validMoney(actor.moneyCents),'AID_ACTOR_CLOCK');
- if(!actor.food)return {eligible:false,reason:'AID_INVENTORY_REQUIRED'};
- validateMinuteFood(actor.food,now);
- const owned=p=>foodQuantity(actor.food,'bag',p)+foodQuantity(actor.food,'pantry',p);
- const available=preparedPortionsAt(actor.food,now)+Math.min(...products.map(owned));
+ check(!(actor.food&&actor.npcFood),'AID_AMBIGUOUS_INVENTORY');
+ let available,price;
+ if(actor.npcFood){
+  validateNpcFood(actor.npcFood,now);
+  available=actor.npcFood.reserve;price=BigInt(npcFoodRules.portionCostCents);
+ }else{
+  if(!actor.food)return {eligible:false,reason:'AID_INVENTORY_REQUIRED'};
+  validateMinuteFood(actor.food,now);
+  const owned=p=>foodQuantity(actor.food,'bag',p)+foodQuantity(actor.food,'pantry',p);
+  available=preparedPortionsAt(actor.food,now)+Math.min(...products.map(owned));price=sumPrice();
+ }
  const shortfall=Math.max(0,bank.rules.reservePortions-available);
- const minimumCost=(BigInt(shortfall)*sumPrice()).toString();
+ const minimumCost=(BigInt(shortfall)*price).toString();
  const eligible=shortfall>0&&!canAfford(actor.moneyCents,minimumCost);
  return {eligible,available,minimumCostCents:minimumCost,
   reason:eligible?'AID_ELIGIBLE':shortfall===0?'AID_FOOD_AVAILABLE':'AID_CAN_AFFORD_FOOD'};
@@ -148,11 +156,42 @@ export function settleFoodAidVisit(source,actorId,actor,{from,to}){
  // Validate both sides before returning either. A full bag or other failure
  // leaves the source bank, visit history and household untouched.
  const bank=structuredClone(source),lots=products.flatMap(p=>withdraw(bank,p,r.packagePortions));
- const food=receiveFoodAidLots(actor.food,lots,to);
+ const destination=actor.npcFood?{npcFood:receiveNpcFoodAid(actor.npcFood,r.packagePortions,to)}:{food:receiveFoodAidLots(actor.food,lots,to)};
  for(const p of products)bank.given[p]=add(bank.given[p],r.packagePortions);
  bank.lastVisitByActor={...bank.lastVisitByActor,[actorId]:to};
  bank.dayVisits=add(bank.dayVisits,1);bank.totalVisits=add(bank.totalVisits,1);
  validateFoodBank(bank);
- return {bank,food,receipt:{reason:'aid.collection',source:bank.id,target:actorId,minute:to,from,
+ return {bank,...destination,receipt:{reason:'aid.collection',source:bank.id,target:actorId,minute:to,from,
   costCents:'0',lots,quantities:Object.fromEntries(products.map(p=>[p,r.packagePortions]))}};
+}
+
+// Ordinary inability to collect is an economic outcome, not a transaction
+// failure. Invalid clocks, location, state or duplicate claim IDs are
+// programming errors and abort the entire batch before publication.
+const denialCodes=new Set(['AID_COOLDOWN','AID_FOOD_AVAILABLE','AID_CAN_AFFORD_FOOD',
+ 'AID_DAILY_CAPACITY','AID_STOCK','FOOD_CAPACITY','NPC_FOOD_CAPACITY']);
+export function settleFoodAidClaims(source,claims){
+ validateFoodBank(source);
+ check(Array.isArray(claims),'AID_CLAIMS');
+ const seen=new Set(),now=source.throughMinute;
+ for(const claim of claims){
+  check(claim&&identifier(claim.actorId)&&!seen.has(claim.actorId)&&
+   claim.to===now&&validMinute(claim.from)&&claim.actor?.timeline?.minute===now&&
+   !!(claim.actor.food||claim.actor.npcFood),'AID_CLAIMS');
+  seen.add(claim.actorId);
+ }
+ // Every claim is a completed visit at the same frontier. Stable identity
+ // is the deterministic tie-breaker, never screen distance or LOD.
+ const ordered=[...claims].sort((a,b)=>a.actorId<b.actorId?-1:a.actorId>b.actorId?1:0);
+ let bank=source;const transfers=[],denials=[];
+ for(const {actorId,actor,from,to} of ordered){
+  try{
+   const {bank:next,...transfer}=settleFoodAidVisit(bank,actorId,actor,{from,to});
+   bank=next;transfers.push({actorId,...transfer});
+  }catch(e){
+   if(!denialCodes.has(e.code))throw e;
+   denials.push({reason:'aid.denied',source:source.id,target:actorId,minute:to,from,code:e.code});
+  }
+ }
+ return {bank,transfers,denials};
 }

@@ -61,6 +61,24 @@ test('new playable browser games and resets use monthly wages; old test fixtures
   assert.match(legacy.get('storage-warning').textContent,/no es válido/);
  }finally{legacy.dispose();}
 });
+test('manual bank controls authorize a timed visit and persist the collected ingredients',()=>{
+ const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
+ state.moneyCents='0';
+ const x=session({state});
+ try{
+  x.click('aid-enable');assert(x.state().foodBank);
+  assert.match(x.get('aid-status').textContent,/08:00–20:00/);
+  assert.match(x.get('aid-status').textContent,/Puedes solicitar ayuda/);
+  x.click('aid-collect');assert.equal(x.state().timeline.activity.id,'aid.collect');
+  assert.match(x.get('active').textContent,/Recoger ayuda alimentaria/);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,500);
+  assert.equal(x.state().foodBank.totalVisits,1);
+  assert.deepEqual(x.state().food.aidReceived,{rice:4,vegetables:4});
+  assert.equal(x.state().moneyCents,'0');
+  assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
 test('granular browser page has unique controls, entry and a link from hourly prototype',()=>{
  assert.equal(new Set(ids).size,ids.length);
  for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){
