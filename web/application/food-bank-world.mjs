@@ -93,7 +93,7 @@ export function foodBankArrivals(before,after){
 // Finite stock limits how many new visits the scheduler launches at once.
 // This is an admission heuristic, not a reservation: the real decision
 // still happens after each actor has completed the whole collection.
-export function planWorldNpcAid(world,catalog,dispatch,onlyIds=null){
+export function planWorldNpcAid(world,catalog,dispatch,onlyIds=null,materialize=null){
  const bank=world.foodBank,pop=world.population;
  if(!bank||!pop?.actors.m.npcFood)return world;
  let slots=Math.min(bank.rules.maxDailyVisits-bank.dayVisits,
@@ -107,9 +107,9 @@ export function planWorldNpcAid(world,catalog,dispatch,onlyIds=null){
   const actor=unpackNpc(source,world.timeline.minute);
   const plan=planNpcFoodAid(bank,id,actor,catalog);
   if(!plan)continue;
-  let next=actor;
-  if(actor.timeline.activity){
-   const canceled=dispatch(actor,{type:'activity.cancel'});
+  let next=materialize?materialize(id):actor;
+  if(next.timeline.activity){
+   const canceled=dispatch(next,{type:'activity.cancel'});
    check(canceled.ok,canceled.code);next=canceled.state;
   }
   const started=dispatch(next,plan);
