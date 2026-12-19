@@ -19,3 +19,17 @@ samples do not establish continuous time in need or effects after health zero.
 This is developer-only CI. No activation for players, generosity, prices,
 new welfare rules or publication. If the short run distinguishes mechanisms,
 retest normal and stressed worlds over 90 days before choosing defaults.
+
+## Paired 90-day continuation
+
+Keep the original short audit and activation rules intact. Run the same 100 NPC
+and Alex in normal and stress cohorts, each with payroll only, reserves, and
+reserves plus the shared bank. Compare both engines on each of the six arms,
+checking every daily observation, all actor summaries and intervention records.
+Storage size and execution time are not parity metrics. Also compare the first
+35 stress days against artifacts of run 50479767530, exact prior head.
+
+Read poverty, food conservation and sampled hardship as separate outcomes.
+Do not treat reaching day 90, equal engines, or a terminal recovery as proof
+that everyone was well fed throughout. The test is headless, not physical
+Android QA. No defaults, production builds or product gates change.

@@ -1,0 +1,55 @@
+name: Food aid 90-day paired audit
+on:
+  push:
+    branches: ['dot/124-food-aid-90-day']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ['default', 'stress']
+        aid: ['off', 'reserves', 'bank']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Simulate the same cohort in both engines
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          AID: ${{ matrix.aid }}
+        run: |
+          set -uo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || exit 1
+          status=0
+          for mode in granular hybrid; do
+            node scripts/audit-monthly-economy.mjs --mode="$mode" --aid="$AID" --npcs=100 --scenario="$SCENARIO" --days=90 || status=1
+          done
+          exit "$status"
+      - name: Retrieve both exact 35-day stress control artifacts
+        if: matrix.scenario == 'stress'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 50479767530
+          github-token: ${{ github.token }}
+          pattern: food-aid-audit-*-${{ matrix.aid }}
+          path: controls/
+      - name: Compare paired histories and exact stress prefix
+        if: always()
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          AID: ${{ matrix.aid }}
+        run: node scripts/compare-food-aid-pair.mjs "$SCENARIO" "$AID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: food-aid-90-day-${{ matrix.scenario }}-${{ matrix.aid }}
+          path: monthly-economy-results/
+          if-no-files-found: warn
