@@ -76,3 +76,20 @@ multiple closed months for eligibility, assign employment spells or submit a
 claim. Durability, retention and consumers must be specified before enabling
 for new games. Tests compare a real paid NPC and Alex including an unpaid
 break across both engines and hybrid reentry, without changing balances.
+
+## F4: conservar periodos pagados sin inventar cobertura
+
+Registro inactivo por actor, iniciado en la activación prospectiva de nómina.
+Archiva recibos y evidencia verificada de periodos consecutivos, detecta
+saltos y no duplica un mes al recibir el mismo cierre dos veces. Una consulta
+devuelve los intervalos conocidos y un estado explícito: periodos liquidados
+completos, faltantes (incluido el mes todavía abierto), o minutos trabajados
+cuya ubicación es desconocida. Un intervalo efectivo no se suma dos veces en
+la consulta si cruza dos meses: se fusionan solo los bloques adyacentes.
+
+No se deduce elegibilidad de un archivo parcial. No se conectan todavía el
+archivo por actor y las decisiones de #124 a una transacción de mundo ni se
+define retención o política de despido/cotización. El contrato presupone que
+el llamador vincula el recibo al actor correcto y confirma el cierre con la
+nómina; no autentica datos proporcionados externamente. No se alteran saves,
+ajustes, cuantías ni el comportamiento de ninguno de los motores.
