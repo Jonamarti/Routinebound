@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createFoodBank,advanceFoodBank,settleFoodAidClaims,foodAidEligibility,bankStock} from '../web/domain/food-bank.mjs';
 import {createNpcFood,receiveNpcFoodAid} from '../web/domain/npc-food.mjs';
-import {createMinuteFood} from '../web/domain/minute-food.mjs';
+import {createMinuteFood,foodRules,foodQuantity} from '../web/domain/minute-food.mjs';
 import {planNpcFoodAid} from '../web/domain/npc-food-aid-plan.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities} from '../web/application/minute-engine.mjs';
 import {npcActor} from '../web/application/minute-population.mjs';
@@ -123,4 +123,56 @@ test('world validation rejects unbacked aggregate donations and a missing shared
  assert.throws(()=>validateMinuteGame(forged),{code:'AID_WORLD_CONSERVATION'});
  const missing=structuredClone(s);delete missing.foodBank;
  assert.throws(()=>reload(missing),{code:'AID_BANK_REQUIRED'});
+});
+
+test('two actual visits finishing together share the last package after spoilage; player cancellation preserves the NPC visit',()=>{
+ const day=foodRules.vegetableMinutes;
+ let s=world(day+465);
+ s.moneyCents='0';
+ s.foodBank=advanceFoodBank(createFoodBank({minute:505,rules:{capacityPerProduct:8,dailyDonationPortions:4}}).bank,day+465).bank;
+ assert.ok(validateMinuteGame(s));
+ assert.equal(bankStock(s.foodBank,'vegetables'),8);
+ assert.deepEqual(s.foodBank.lots.filter(x=>x.product==='vegetables').map(x=>[x.quantity,x.expires]),[[4,day+505],[4,day+1440]]);
+ const departure=auto(s,15).state;
+ const idle=departure.timeline.activity?run(departure,{type:'activity.cancel'}).state:departure;
+ const walking=run(idle,{type:'activity.start',id:'travel',destination:'food-bank'}).state;
+ const arrived=run(walking,{type:'advance',minutes:11}).state;
+ const m=npcActor(arrived,'m');
+ assert.equal(arrived.timeline.minute,day+491);
+ assert.equal(m.timeline.activity.id,'aid.collect');
+ const started=run(arrived,{type:'foodBank.collect'}).state;
+ assert.equal(started.timeline.activity.end,m.timeline.activity.end);
+ assert.equal(started.foodBank.totalVisits,0);
+ const half=auto(started,10);
+ assert.equal(half.state.timeline.minute,day+501);
+ assert.equal(half.state.foodBank.totalVisits,0);
+ assert.equal(half.aidReceipts,undefined);
+ const saved=JSON.stringify(half.state);
+ const result=auto(reload(half.state),10);
+ const uninterrupted=auto(started,20);
+ assert.deepEqual(result.state,uninterrupted.state);
+ assert.deepEqual(result.aidReceipts,uninterrupted.aidReceipts);
+ assert.deepEqual(result.aidReceipts.map(x=>[x.reason,x.minute,x.target??null,x.code??null]),[
+  ['aid.expired',day+505,null,null],
+  ['aid.collection',day+511,'m',null],
+  ['aid.denied',day+511,'p','AID_STOCK'],
+ ]);
+ assert.equal(result.state.foodBank.totalVisits,1);
+ assert.deepEqual(result.state.foodBank.given,{rice:4,vegetables:4});
+ assert.deepEqual(result.state.foodBank.waste,{rice:0,vegetables:4});
+ assert.equal(bankStock(result.state.foodBank,'vegetables'),0);
+ assert.equal(npcActor(result.state,'m').npcFood.donated,4);
+ assert.equal(foodQuantity(result.state.food,'bag'),0);
+ assert.equal(result.state.moneyCents,'0');
+ assert.equal(result.state.timeline.activity,null);
+ assert.equal(JSON.stringify(half.state),saved);
+ for(const id of Object.keys(result.state.population.actors))assert.equal(npcActor(result.state,id).timeline.minute,day+511);
+ const canceled=run(reload(half.state),{type:'activity.cancel'}).state;
+ assert.deepEqual(canceled.foodBank,half.state.foodBank);
+ assert.equal(canceled.timeline.minute,day+501);
+ assert.deepEqual(npcActor(canceled,'m').timeline.activity,npcActor(half.state,'m').timeline.activity);
+ const afterCancel=auto(canceled,10);
+ assert.deepEqual(afterCancel.aidReceipts,result.aidReceipts.slice(0,2));
+ assert.deepEqual(afterCancel.state.foodBank,result.state.foodBank);
+ assert.equal(JSON.stringify(half.state),saved);
 });
