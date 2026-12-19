@@ -3,6 +3,7 @@
 import {clockParts,MAX_MINUTE} from './clock.mjs';
 import {readMinuteNeeds} from './minute-needs.mjs';
 import {canAfford} from './economy.mjs';
+import {npcCanEat} from './npc-food.mjs';
 import {automaticTravelLeg,transportResources,resourcesAfterLeg} from './transport-policy.mjs';
 import {requiredActivityPlace,actorHomePlace} from './district.mjs';
 
@@ -18,7 +19,7 @@ function nextPlace(s,catalog){
  }
  return s.place??actorHomePlace(s);
 }
-export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.moneyCents,catalog.eat.costCents??'0')}={}){
+export function planMinuteRoutine(s,catalog,durations,{canEat=()=>s.npcFood?npcCanEat(s):canAfford(s.moneyCents,catalog.eat.costCents??'0')}={}){
  const p=clockParts(s.timeline.minute),planned=s.week[p.dayIndex][p.hour];
  const left=60-p.minute,served=s.servedSlot===p.legacyHour;
  const needs=readMinuteNeeds(s.needs);
@@ -59,7 +60,7 @@ export function planMinuteRoutine(s,catalog,durations,{canEat=()=>canAfford(s.mo
   if(place&&s.place!==place)return travel(place,'required_place',duration);
   if(planned==='eat'&&!canEat()){
    if(needs.hydration<30)return select('water',durations.water,'urgent_care');
-   return idle(s.food?'no_prepared_meal':'unaffordable');
+   return idle(s.npcFood?'npc_food_unavailable':s.food?'no_prepared_meal':'unaffordable');
   }
   if(planned!=='eat'&&!canAfford(s.moneyCents,a.costCents??'0'))return idle('unaffordable');
   if(duration>spare)return idle(spare<left?'reserved_departure':'insufficient_slot');

@@ -59,15 +59,38 @@ export function validateMinuteFood(d,minute){
  }
  for(const c of containers)check(amount(d,c)<=foodRules.capacities[c],'FOOD_CAPACITY');
  for(const m of [d.supplied,d.bought,d.shopWaste])check(mapValid(m,ingredients),'FOOD_ACCOUNT');
+ // Aid is a distinct source, not a purchase or a new shop supply. A
+ // household that has never received aid has a zero donation ledger.
+ if(Object.hasOwn(d,'aidReceived'))check(mapValid(d.aidReceived,ingredients),'FOOD_ACCOUNT');
  check(mapValid(d.homeWaste,products)&&int(d.cooked)&&int(d.eaten),'FOOD_ACCOUNT');
  for(const p of ingredients){
   check(sum([amount(d,'shop',p),d.shopWaste[p],d.bought[p]])===d.supplied[p],'FOOD_SUPPLY_CONSERVATION');
-  check(sum([amount(d,'bag',p),amount(d,'pantry',p),d.homeWaste[p],d.cooked])===d.bought[p],'FOOD_INGREDIENT_CONSERVATION');
+  check(sum([amount(d,'bag',p),amount(d,'pantry',p),d.homeWaste[p],d.cooked])===sum([d.bought[p],d.aidReceived?.[p]??0]),'FOOD_INGREDIENT_CONSERVATION');
  }
  check(sum([preparedPortions(d),d.homeWaste.meal,d.eaten])===d.cooked,'FOOD_MEAL_CONSERVATION');
  const lifetime=ingredients.reduce((n,p)=>n+BigInt(d.bought[p])*BigInt(foodRules.prices[p]),0n);
  check(BigInt(d.weekSpentCents)<=lifetime,'FOOD_BUDGET');
  return true;
+}
+// Internal receiver for a verified transfer from the world food bank.
+// Preserve donor lot age and expiry. The paired source withdrawal and
+// this destination must commit in one world transaction.
+export function receiveFoodAidLots(d,lots,minute){
+ validateMinuteFood(d,minute);
+ check(Array.isArray(lots)&&lots.length>0,'FOOD_AID_LOTS');
+ for(const l of lots){
+  check(l&&ingredients.includes(l.product)&&int(l.quantity,1)&&validMinute(l.created)&&l.created<=minute&&
+   l.expires===expiry(l.product,'bag',l.created)&&(l.expires===null||l.expires>minute),'FOOD_AID_LOTS');
+ }
+ check(sum(lots.map(l=>l.quantity))<=capacity(d,'bag'),'FOOD_CAPACITY');
+ const next=structuredClone(d);
+ next.aidReceived??=countMap(ingredients);
+ for(const l of lots){
+  addLot(next,'bag',l.product,l.quantity,l.created);
+  next.aidReceived[l.product]=sum([next.aidReceived[l.product],l.quantity]);
+ }
+ validateMinuteFood(next,minute);
+ return next;
 }
 export function configureMinuteFood(d,config,minute){
  validateMinuteFood(d,minute);validateConfig(config);

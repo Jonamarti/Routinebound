@@ -16,7 +16,7 @@ const actor=(options={})=>createMinuteGame({profile:'learning',walking:true,resi
 
 test('granular district adds a physical block and workplace without rewriting the hourly world',()=>{
  assert.equal(world.places.length,5);assert.equal(world.building.units.length,20);
- assert.equal(districtPlaces.length,22);
+ assert.equal(districtPlaces.length,23);
  assert.deepEqual(districtBuildings.map(b=>[b.id,b.place,b.units.length]),[['b01','home',20],['b02','home2',20],['b03','home3',20],['b04','home4',20],['b05','home5',20],['b06','home6',20]]);
  assert.equal(new Set(districtBuildings.flatMap(b=>b.units.map(u=>u.id))).size,120);
  assert.deepEqual(residenceForUnit('b02-1'),{unit:'b02-1',building:'b02',place:'home2',capacity:2});

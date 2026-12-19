@@ -23,7 +23,7 @@ const proposed=()=>Array.from({length:25},(_,i)=>{
   ...(i%2?{studyPlace:'school2',partTimeWorkplace:site}:{workplace:site})};
 });
 test('district adds 20 homes, 20 work posts and 16 study seats without changing the hourly map',()=>{
- assert.equal(world.places.length,5);assert.equal(districtPlaces.length,22);
+ assert.equal(world.places.length,5);assert.equal(districtPlaces.length,23);
  assert.equal(districtBuildings.reduce((n,b)=>n+b.units.length,0),120);
  assert.deepEqual(residenceForUnit('b03-20'),{unit:'b03-20',building:'b03',place:'home3',capacity:2});
  assert.equal(residenceForUnit('b03-21'),null);

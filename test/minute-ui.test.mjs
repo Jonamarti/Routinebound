@@ -41,6 +41,24 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
  return {app,get,data,queue,step,drain,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
+test('manual bank controls authorize a timed visit and persist the collected ingredients',()=>{
+ const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
+ state.moneyCents='0';
+ const x=session({state});
+ try{
+  x.click('aid-enable');assert(x.state().foodBank);
+  assert.match(x.get('aid-status').textContent,/08:00–20:00/);
+  assert.match(x.get('aid-status').textContent,/Puedes solicitar ayuda/);
+  x.click('aid-collect');assert.equal(x.state().timeline.activity.id,'aid.collect');
+  assert.match(x.get('active').textContent,/Recoger ayuda alimentaria/);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,500);
+  assert.equal(x.state().foodBank.totalVisits,1);
+  assert.deepEqual(x.state().food.aidReceived,{rice:4,vegetables:4});
+  assert.equal(x.state().moneyCents,'0');
+  assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
 test('granular browser page has unique controls, entry and a link from hourly prototype',()=>{
  assert.equal(new Set(ids).size,ids.length);
  for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){
@@ -1554,4 +1572,24 @@ test('100-NPC settings expansion is gated by 50 NPC and preserves the previous s
   try{assert.deepEqual(y.state(),next);assert.equal(y.get('urban-enable').hidden,true);}
   finally{y.dispose();}
  }finally{x.dispose();}
+});
+
+test('bank guidance from home estimates the real walking route but not shared stock',()=>{
+ for(const [minute,pattern] of [[450,/Llegada estimada a las 07:41.*esperar hasta las 08:00/],
+  [470,/Llegada estimada a las 08:01/],[1180,/no hay tiempo para terminar la recogida antes del cierre/]]){
+  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute});
+  state.moneyCents='0';
+  const x=session({state});
+  try{
+   x.click('aid-enable');
+   const shown=x.get('aid-status').textContent;
+   assert.match(shown,pattern);
+   assert.match(shown,/pueden agotarse; no se reservan/);
+   assert.doesNotMatch(shown,/Existencias presentes/);
+   assert(x.get('aid-collect').disabled);
+   assert.equal(x.state().timeline.minute,minute);
+   assert.equal(x.state().timeline.activity,null);
+   assert.equal(x.state().foodBank.totalVisits,0);
+  }finally{x.dispose();}
+ }
 });
