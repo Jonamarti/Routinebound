@@ -161,7 +161,7 @@ test('collected ingredients must return home, be stored, cooked and consumed nor
  assert.deepEqual(reload(s),s);
 });
 
-test('bank conservation and visit authorization survive save validation; unsupported hybrid ingress is explicit',()=>{
+test('bank conservation and visit authorization survive save validation and hybrid ingress',()=>{
  const collected=advance(collect(fixture({place:'food-bank'})).state,20).state;
  const missing=structuredClone(collected);delete missing.foodBank;
  assert.throws(()=>reload(missing),{code:'AID_BANK_REQUIRED'});
@@ -174,5 +174,5 @@ test('bank conservation and visit authorization survive save validation; unsuppo
  s=run(s,{type:'neighborhood.enable'}).state;
  s=run(s,{type:'npcSocial.configure',enabled:true}).state;
  s=run(s,{type:'foodBank.enable'}).state;
- assert.throws(()=>createHybridPlayerTransactionLab(s),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
+ assert.deepEqual(createHybridPlayerTransactionLab(s).snapshot(),s);
 });
