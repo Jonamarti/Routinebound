@@ -1,22 +1,29 @@
 // Real UI audit, isolated browser profiles. Never imported by the game.
 // Run with the optional Playwright QA dependency and a running local server.
 import assert from 'node:assert/strict';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {chromium,devices} from 'playwright';
 import {loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 
-const size=Number(process.argv.find(a=>a.startsWith('--size='))?.split('=')[1]);
+const option=name=>process.argv.find(a=>a.startsWith('--'+name+'='))?.split('=')[1];
+const size=Number(option('size'));
+const days=Number(option('days')??1),checkpointDay=Number(option('checkpoint-day')??0);
+const acceptFirst=process.argv.includes('--accept-first-invitation'),compareFile=option('compare');
+assert(Number.isSafeInteger(days)&&days>=1&&days<=7,'Invalid audit duration');
+assert(Number.isSafeInteger(checkpointDay)&&checkpointDay>=0&&checkpointDay<days,'Invalid checkpoint day');
 const mobile=process.argv.includes('--mobile');
 assert([100,250,500,1000].includes(size),'Invalid audit population');
-const label=(mobile?'mobile-emulated':'desktop')+'-'+size;
+const label=(mobile?'mobile-emulated':'desktop')+'-'+size+(days===1&&!acceptFirst?'':'-days-'+days+'-checkpoint-'+checkpointDay+(acceptFirst?'-accept':''));
 const dir='browser-results';
 const saveKey='routinebound-hybrid-pilot-v1',normalKey='routinebound-minute-lab-v2';
-const report={label,size,sha:process.env.GITHUB_SHA??null,node:process.version,
- scope:'actual pilot UI; one default weekday; deterministic decline of explicit offers; emulation is not physical Android',
+const report={label,size,days,checkpointDay,acceptFirst,sha:process.env.GITHUB_SHA??null,node:process.version,
+ scope:'actual pilot UI; scheduled days; deterministic visible choices; emulation is not physical Android',
  complete:false,decisions:[],samples:[],longTasks:[]};
 await mkdir(dir,{recursive:true});
-let browser,page,cdp;
+let browser,page,cdp,midRaw=null;
+const priorSegments=[];
 const percentile=(values,p)=>{const a=[...values].sort((a,b)=>a-b);return a.length?a[Math.ceil(a.length*p)-1]:null;};
 const clock=async()=>Number(await page.locator('#p-clock').getAttribute('data-minute'));
 const status=()=>page.locator('#p-status').textContent();
@@ -38,10 +45,12 @@ async function collect(){
   now:performance.now()
  }:null);
  if(!data)return;
- report.samples=data.samples;
- report.longTasks=data.longTasks.filter(t=>data.begin!==null&&t.start>=data.begin);
- report.longTaskSupported=data.longTaskSupported;
- report.browserAdvanceWallMs=data.begin===null?null:data.now-data.begin;
+ const segment={samples:data.samples,longTasks:data.longTasks.filter(t=>data.begin!==null&&t.start>=data.begin),longTaskSupported:data.longTaskSupported,wallMs:data.begin===null?0:data.now-data.begin};
+ const segments=[...priorSegments,segment];
+ report.samples=segments.flatMap(x=>x.samples);
+ report.longTasks=segments.flatMap(x=>x.longTasks);
+ report.longTaskSupported=segments.every(x=>x.longTaskSupported);
+ report.browserAdvanceWallMs=data.begin===null?null:segments.reduce((n,x)=>n+x.wallMs,0);
  const times=report.samples.map(x=>x.engineDetailMs).filter(Number.isFinite);
  const dom=report.samples.map(x=>x.domMs).filter(Number.isFinite);
  const observedHeap=report.samples.map(x=>x.heapBytes).filter(Number.isFinite);
@@ -53,9 +62,10 @@ async function collect(){
   sampledUsedJsHeapPeakBytes:observedHeap.length?Math.max(...observedHeap):null,
   distinctPlaces:[...new Set(report.samples.map(x=>x.place))],
   distinctActivities:[...new Set(report.samples.map(x=>x.activity))]};
+ return segment;
 }
 try{
- browser=await chromium.launch({headless:true});
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
  const context=await browser.newContext(mobile?{...devices['Pixel 7']}:{viewport:{width:1280,height:900}});
  await context.addInitScript(()=>{
   const q=window.__dayQA={samples:[],longTasks:[],begin:null,last:0,
@@ -98,11 +108,27 @@ try{
  await page.click('#p-initiative');
  assert.equal(await status(),'Acción confirmada.');
  await page.evaluate(()=>{window.__dayQA.begin=performance.now();window.__dayQA.last=0;});
- const begin=performance.now(),goal=1440;
+ const begin=performance.now(),goal=days*1440,checkpoint=checkpointDay*1440;
  for(let attempts=0;await clock()<goal;attempts++){
   assert(attempts<500,'Too many pauses or no progress');
   const from=await clock();
-  const remaining=goal-from;
+  if(checkpoint>0&&from===checkpoint&&midRaw===null){
+   await page.waitForTimeout(100);
+   priorSegments.push(await collect());
+   midRaw=await save();
+   const saved=loadMinuteGame(midRaw);
+   assert.equal(saved.timeline.minute,checkpoint);
+   assert.equal(activePopulationIds(saved.population).length,size);
+   assert.equal(await page.evaluate(k=>localStorage.getItem(k),normalKey),'ordinary-sentinel');
+   await page.reload();
+   await page.waitForSelector('#p-clock[data-minute="'+checkpoint+'"]',{state:'visible',timeout:120000});
+   assert.equal(await readSave(),midRaw,'Reload modified intermediate bytes');
+   assert.deepEqual(loadMinuteGame(await save()),saved,'Intermediate reload changed facts');
+   midRaw=await readSave();
+   report.checkpoint={minute:checkpoint,population:size,bytes:Buffer.byteLength(midRaw)};
+   await page.evaluate(m=>{window.__dayQA.begin=performance.now();window.__dayQA.last=m;},checkpoint);
+  }
+  const remaining=(checkpoint>0&&midRaw===null?checkpoint:goal)-from;
   const button=remaining>=1440?'day':remaining>=60?'hour':remaining>=15?'plus15':remaining>=5?'plus5':'plus1';
   await page.click('#p-'+button,{timeout:10000});
   await idle();
@@ -113,8 +139,9 @@ try{
    await page.click('#p-event-reject');
    assert.equal(await status(),'Acción confirmada.');
   }else if(await page.locator('#p-invitation').isVisible()){
-   report.decisions.push({minute:to,type:'invitation',choice:'decline'});
-   await page.click('#p-invitation-reject');
+   const accept=acceptFirst&&!report.decisions.some(d=>d.type==='invitation'&&d.choice==='accept');
+   report.decisions.push({minute:to,type:'invitation',choice:accept?'accept':'decline'});
+   await page.click(accept?'#p-invitation-accept':'#p-invitation-reject');
    assert.equal(await status(),'Acción confirmada.');
   }else{
    assert.equal(message,'Salto completado.','Blocked by actual pilot: '+message+' at '+to);
@@ -125,13 +152,13 @@ try{
  await page.waitForTimeout(100); // drain buffered long-task entries
  await collect();
  assert.equal(await clock(),goal);
- assert(report.samples.length>=96,'Missing committed block samples');
+ assert(report.samples.length>=96*days,'Missing committed block samples');
  assert(report.samples.every(x=>x.delta>0&&x.delta<=15&&Number.isFinite(x.engineDetailMs)&&Number.isFinite(x.domMs)));
  assert.equal(report.samples.reduce((a,x)=>a+x.delta,0),goal);
  assert(report.metrics.distinctPlaces.length>1,'Expected actual player mobility');
  assert.deepEqual(errors,[]);
  report.heapAfterAdvance=await heap();
- assert.equal(await readSave(),null,'Unexpected automatic save');
+ assert.equal(await readSave(),midRaw,'Unexpected automatic save');
  const t=performance.now(),raw=await save();
  report.saveWallMs=performance.now()-t;
  report.saveChars=raw.length;
@@ -153,10 +180,35 @@ try{
   assert.deepEqual(actor.timeline.activity,record.activity,'NPC activity reconstruction '+id);
  }
  report.final={minute:goal,population:ids.length,playerMoneyCents:world.moneyCents,playerPlace:world.place};
+ const values=Object.values(world.encounters.history);
+ report.playerEncounterSessions=values.reduce((n,v)=>n+v.sessions,0);
+ report.playerEncounterMinutes=values.reduce((n,v)=>n+v.minutes,0);
+ if(acceptFirst){
+  assert.equal(report.decisions.filter(x=>x.type==='invitation'&&x.choice==='accept').length,1);
+  assert.equal(report.playerEncounterSessions,1,'Accepted encounter was lost or counted twice');
+  assert(report.playerEncounterMinutes>0);
+ }
+ // Ignore object-member insertion order only; all arrays retain order and
+ // all saved values (including packed NPC records) contribute to the hash.
+ const canonical=JSON.stringify(JSON.parse(raw),(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)
+  ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+ report.finalFactsSha256=createHash('sha256').update(canonical).digest('hex');
+ if(compareFile){
+  const paired=JSON.parse(await readFile(compareFile,'utf8'));
+  assert(paired.complete&&paired.sha&&paired.sha===report.sha,'Comparison requires the same verified SHA');
+  assert(paired.days===days&&paired.size===size&&paired.acceptFirst===acceptFirst&&(paired.checkpointDay===0)!==(checkpointDay===0)
+   &&paired.label.startsWith(mobile?'mobile-emulated':'desktop'),'Not a matched reload comparison');
+  assert.deepEqual(report.decisions,paired.decisions);
+  assert.deepEqual(report.final,paired.final);
+  assert.equal(report.playerEncounterSessions,paired.playerEncounterSessions);
+  assert.equal(report.playerEncounterMinutes,paired.playerEncounterMinutes);
+  assert.equal(report.finalFactsSha256,paired.finalFactsSha256,'Reload changed final canonical facts');
+  report.parityVerified=true;
+ }
  await page.screenshot({path:dir+'/'+label+'.png',fullPage:true});
  const reload=performance.now();
  await page.reload();
- await page.waitForSelector('#p-clock[data-minute="1440"]',{state:'visible',timeout:120000});
+ await page.waitForSelector('#p-clock[data-minute="'+goal+'"]',{state:'visible',timeout:120000});
  report.reloadWallMs=performance.now()-reload;
  assert.equal(await readSave(),raw,'Reload modified stored bytes');
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),normalKey),'ordinary-sentinel');

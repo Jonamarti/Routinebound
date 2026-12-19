@@ -301,3 +301,29 @@ minutos, guardado/recarga a mitad de encuentro, historial único y
 captura de fallo. El fixture de interacción solo se usa en QA;
 no se modifica la partida de usuario. Gate 853. Pendientes CI y
 Chromium del nuevo SHA; todavía no hay evidencia visual ni p95 real.
+
+## I4 — paired 500-resident browser week
+
+Optional Playwright QA; no daily workflow change. From a clean checkout, with a
+local app server on port 8080 and the optional browser QA package available:
+
+```sh
+export GITHUB_SHA="$(git rev-parse HEAD)"
+node scripts/audit-hybrid-browser-day.mjs --size=500 --days=7 --accept-first-invitation
+node scripts/audit-hybrid-browser-day.mjs --size=500 --days=7 --checkpoint-day=3 --accept-first-invitation \
+  --compare=browser-results/desktop-500-days-7-checkpoint-0-accept.json
+```
+
+The same visible first invitation is accepted, other invitations and events
+are declined, and the normal save stays untouched in independent browser
+contexts. The second arm saves, reloads and resumes at minute 4320. The comparison
+checks choices, committed encounter totals and all final saved facts (including
+packed NPC records) via a canonical digest; only object key order is ignored.
+Do not compare marks taken on different revisions as a parity pair.
+
+On game source `52ee691` in Chromium desktop Linux, both arms ended at minute
+10080 with 500 residents, EUR 592 and exactly one ten-minute encounter. Final
+fact digests matched. P95 engine plus DOM was 80.7/76.9 ms; 208/174 main-thread
+long tasks remained. A single pair is not performance acceptance, Android
+verification or evidence of complete economy/housing integration. The default
+one-day audit and its existing workflows keep their previous behavior.
