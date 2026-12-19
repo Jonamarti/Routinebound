@@ -1,0 +1,35 @@
+name: Food aid economic audit
+on:
+  push:
+    branches: ['dot/124-food-aid-economy-audit']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [granular, hybrid]
+        aid: ['off', 'reserves', 'bank']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Stress cohort through first payroll
+        env:
+          MODE: ${{ matrix.mode }}
+          AID: ${{ matrix.aid }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/audit-monthly-economy.mjs --mode="$MODE" --aid="$AID" --npcs=100 --scenario=stress --days=35
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: food-aid-audit-${{ matrix.mode }}-${{ matrix.aid }}
+          path: monthly-economy-results/
+          if-no-files-found: warn
