@@ -9,6 +9,7 @@ import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
 import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
+import {createNpcFood,validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
@@ -46,7 +47,7 @@ export const minuteActivities=Object.freeze({...activities,...foodActions,[aidAc
 const foodAction=(s,id)=>s.food!=null&&(id==='eat'||Object.hasOwn(foodActions,id));
 const carAction=id=>id==='car.buy'||id==='car.refuel';
 const carDuration=id=>id==='car.buy'?carRules.purchaseMinutes:carRules.refuelMinutes;
-const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:
+const actionFor=(s,id)=>(s.food!=null||s.npcFood)&&id==='eat'?{...activities.eat,costCents:'0'}:
  id==='travel'&&s.timeline.activity?.route?.mode==='bike'?{...activities.travel,energy:-4}:
  id==='travel'&&s.timeline.activity?.route?.mode==='car'?{...activities.travel,energy:-1}:
  id==='travel'&&s.timeline.activity?.route?.mode==='bus'&&walkingProgress(s.timeline.activity.route,s.timeline.minute-s.timeline.activity.start).phase!=='walk'?{...activities.travel,energy:-1}:
@@ -87,6 +88,11 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
+ if(Object.hasOwn(s,'npcFood')){
+  check(s.food===null&&!s.population,'NPC_FOOD_PROFILE');
+  validateNpcFood(s.npcFood,s.timeline.minute);
+  if(s.timeline.activity?.id==='eat')check(s.npcFood.reserve>0,'NPC_FOOD_UNAVAILABLE');
+ }
  const validateWeek=week=>validDenseWeek(week,minuteDurations);
  const validWeek=npcDraft?npcDraft.validateWeek(s.week,validateWeek,metrics):validateWeek(s.week);
  if(metrics&&!npcDraft)metrics.npcDenseWeekChecks++;
@@ -217,6 +223,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     const percent=cmd.practicePercent??(eligible(cmd.id)?100:0);
     check(validPercent(percent)&&(eligible(cmd.id)||percent===0),'INVALID_PRACTICE');
     if(cmd.id==='travel')check(validPlace(cmd.destination)&&cmd.destination!==s.place,'INVALID_DESTINATION');
+    if(s.npcFood&&cmd.id==='eat'){
+     const meal=prepareNpcMeal(s.npcFood,s.moneyCents,s.timeline.minute);
+     s.npcFood=meal.state;s.moneyCents=meal.liquidCents;receipts.push(...meal.receipts);
+    }
     s.timeline=startActivity(s.timeline,cmd.id,duration);
     s.timeline.activity.practicePercent=percent;
     if(isFood)s.timeline.activity.foodParams=params;
@@ -367,6 +377,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
      if(slice.completed){
+      if(s.npcFood&&active.id==='eat')s.npcFood=consumeNpcMeal(s.npcFood,slice.to);
       completed=true;
       if(active.id==='travel')finishTravel(active);
       if(active.id==='bicycle.buy')s.mobility={...s.mobility,bicycle:{position:nodePosition(s.place)}};
@@ -484,6 +495,8 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   validateMinuteActor(s,npcDraft,metrics);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+  if(s.npcFood)check(BigInt(s.npcFood.totalSpentCents)-BigInt(state.npcFood.totalSpentCents)===
+   receipts.filter(r=>r.reason==='npc.food.purchase').reduce((n,r)=>n-BigInt(r.deltaCents),0n),'NPC_FOOD_MONEY_CONSERVATION');
   if(s.monthlyPayroll){
    const accrued=payrollAccruals.reduce((n,r)=>n+BigInt(r.amountCents),0n);
    const settled=payrollPayments.reduce((n,r)=>n+BigInt(r.amountCents),0n);
@@ -616,7 +629,12 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
  try{
   // New residents inherit the experimental policy at their real creation
   // minute, never from Alex's earlier activation date.
-  const createResident=state.monthlyPayroll?options=>activateMonthly(createMinuteGame(options),options.minute,state.monthlyPayroll.payDay):createMinuteGame;
+  const createResident=options=>{
+   let actor=createMinuteGame(options);
+   if(state.monthlyPayroll)actor=activateMonthly(actor,options.minute,state.monthlyPayroll.payDay);
+   if(state.population?.actors.m.npcFood)actor.npcFood=createNpcFood(options.minute);
+   return actor;
+  };
   if(command?.type==='neighborhood.expandScale'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
@@ -816,6 +834,16 @@ export function executeMinuteCommand(state,command){return executeMinuteCommandI
 function executeMinuteCommandInternal(state,command,metrics=null){
  try{
   validateMinuteGame(state);
+  if(command?.type==='npcFood.enable'){
+   check(state.population,'POPULATION_REQUIRED');
+   check(!state.event&&!state.initiative?.pending,'NPC_FOOD_DECISION_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   check(!state.population.actors.m.npcFood,'NPC_FOOD_ALREADY_ENABLED');
+   check(Object.values(state.population.actors).every(n=>n.activity?.id!=='eat'),'NPC_FOOD_MEAL_ACTIVE');
+   const next=structuredClone(state);
+   for(const record of Object.values(next.population.actors))record.npcFood=createNpcFood(next.timeline.minute);
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
   if(command?.type==='foodBank.enable'){
    const r=enableWorldFoodBank(state);validateMinuteGame(r.state);
    return {...emptyResult(r.state),aidReceipts:r.aidReceipts,...(state.population?{npcReports:{}}:{})};
