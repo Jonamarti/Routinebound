@@ -2,7 +2,7 @@
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
-import {bankStock,foodAidEligibility} from './domain/food-bank.mjs';
+import {bankStock,foodAidEligibility,foodAidServiceOpen} from './domain/food-bank.mjs';
 import {quotePhysicalTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition,carAvailable,currentCarPosition,canCancelTravel} from './domain/walking.mjs';
 import {busRules} from './domain/bus-service.mjs';
 import {busPolicyAt} from './domain/bus-budget.mjs';
@@ -295,13 +295,20 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('food-cook').disabled=busy||!!a||!food||state.place!=='home'||foodQuantity(food,'pantry','rice')===0||foodQuantity(food,'pantry','vegetables')===0;
   const bank=state.foodBank;
   $('aid-enable').hidden=!!bank;$('aid-enable').disabled=busy||!!a||!food||!state.mobility||!!bank;
-  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!bank||state.place!==bank?.place;
+  const currentMinute=state.timeline.minute, atBank=!!bank&&state.place===bank.place;
+  const serviceOpen=!!bank&&foodAidServiceOpen(bank.rules,currentMinute);
+  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!atBank||!serviceOpen;
   if(bank){
    const rules=bank.rules,eligibility=foodAidEligibility(bank,state),clockText=n=>hhmm(Math.floor(n/60),n%60);
    const lines=['Banco de alimentos · '+clockText(rules.openMinute)+'–'+clockText(rules.closeMinute)+' · '+rules.visitMinutes+' min de recogida.',
     'Lote: ingredientes para '+rules.packagePortions+' raciones. Hay que transportarlos a casa y cocinarlos.',
     eligibility.eligible?'Puedes solicitar ayuda según tus provisiones y efectivo.':labels[eligibility.reason]??'Sin derecho a recogida por ahora.'];
-   if(state.place===bank.place)lines.push('Existencias presentes: '+bankStock(bank,'rice')+' de arroz y '+bankStock(bank,'vegetables')+' de verduras.');
+   if(atBank){
+    lines.push('Existencias presentes: '+bankStock(bank,'rice')+' de arroz y '+bankStock(bank,'vegetables')+' de verduras.');
+    if(!serviceOpen)lines.push(currentMinute%MINUTES_PER_DAY<rules.openMinute
+     ? 'Ahora está cerrado; abre a las '+clockText(rules.openMinute)+'.'
+     : 'Ya no da tiempo a terminar la recogida antes del cierre de hoy.');
+   }
    else{
     lines.push('Para solicitarla, camina al banco desde el mapa. Las existencias son compartidas y pueden agotarse; no se reservan al salir.');
     if(!a&&state.mobility){
@@ -310,7 +317,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
       const now=state.timeline.minute, dayStart=now-now%MINUTES_PER_DAY;
       const arrival=addMinutes(now,quote.duration), opening=dayStart+rules.openMinute, closing=dayStart+rules.closeMinute;
       const collectionStart=Math.max(arrival,opening);
-      if(collectionStart+rules.visitMinutes>closing)lines.push('Si sales ahora a pie, no hay tiempo para terminar la recogida antes del cierre de hoy.');
+      if(collectionStart+rules.visitMinutes>closing||!foodAidServiceOpen(rules,collectionStart))lines.push('Si sales ahora a pie, no hay tiempo para terminar la recogida antes del cierre de hoy.');
       else{
        lines.push('A pie: '+quote.duration+' min. Llegada estimada a las '+clockText(arrival-dayStart)+'.');
        if(arrival<opening)lines.push('Al llegar, tendrás que esperar hasta las '+clockText(rules.openMinute)+'.');

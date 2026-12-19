@@ -136,6 +136,11 @@ function withdraw(b,p,n){
  b.lots=b.lots.filter(l=>l.quantity>0);
  return taken;
 }
+// Service hours only: no promise about location, stock, cooldown, or eligibility.
+export function foodAidServiceOpen(rules,from,to=from+rules.visitMinutes){
+ return validMinute(from)&&validMinute(to)&&day(from)===day(to)&&
+  from%MINUTES_PER_DAY>=rules.openMinute&&to%MINUTES_PER_DAY<=rules.closeMinute;
+}
 // Settle an application-owned, completed visit. A snapshot with no money is
 // insufficient by itself: the caller must supply its real authorized visit.
 // Do not expose this domain function as a UI command accepting arbitrary
@@ -146,7 +151,7 @@ export function settleFoodAidVisit(source,actorId,actor,{from,to}){
  check(identifier(actorId)&&validMinute(from)&&validMinute(to)&&
   from>=source.activatedAt&&to===source.throughMinute&&to-from===r.visitMinutes&&actor?.timeline?.minute===to,'AID_VISIT_TIME');
  check(actor.place===source.place&&(!actor.mobility||actor.mobility.position?.node===source.place),'AID_WRONG_LOCATION');
- check(day(from)===day(to)&&from%MINUTES_PER_DAY>=r.openMinute&&to%MINUTES_PER_DAY<=r.closeMinute,'AID_CLOSED');
+ check(foodAidServiceOpen(r,from,to),'AID_CLOSED');
  const last=Object.hasOwn(source.lastVisitByActor,actorId)?source.lastVisitByActor[actorId]:null;
  check(last===null||from>=last+r.cooldownMinutes,'AID_COOLDOWN');
  const eligibility=foodAidEligibility(source,actor);
