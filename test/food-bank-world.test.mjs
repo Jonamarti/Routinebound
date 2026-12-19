@@ -195,3 +195,14 @@ test('existing immediate-wage save keeps its policy until the bank is explicitly
  assert.equal(Object.hasOwn(enabled,'monthlyPayroll'),false);
  assert.deepEqual(loadMinuteGame(JSON.stringify(enabled)),enabled);
 });
+
+test('the cooldown preview uses the same start-minute boundary as settlement',async()=>{
+ const {foodAidCooldownRemaining}=await import('../web/domain/food-bank.mjs');
+ const start=fixture({place:'food-bank'});
+ assert.equal(foodAidCooldownRemaining(start.foodBank,'p',480),0);
+ const after=advance(collect(start).state,20).state;
+ const boundary=after.foodBank.lastVisitByActor.p+after.foodBank.rules.cooldownMinutes;
+ assert.equal(foodAidCooldownRemaining(after.foodBank,'p',boundary-1),1);
+ assert.equal(foodAidCooldownRemaining(after.foodBank,'p',boundary),0);
+ assert.equal(foodAidCooldownRemaining(after.foodBank,'other',after.timeline.minute),0);
+});

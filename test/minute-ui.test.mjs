@@ -1618,3 +1618,20 @@ test('arriving at the bank respects all four live clock boundaries without advan
   }finally{x.dispose();}
  }
 });
+
+test('after a real bank visit, the panel explains cooldown without advancing or promising stock',()=>{
+ let state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
+ state.moneyCents='0';
+ for(const command of [{type:'foodBank.enable'},{type:'foodBank.collect'},{type:'advance',minutes:20}]){
+  const result=executeMinuteCommand(state,command);
+  assert(result.ok,result.code);state=result.state;
+ }
+ assert.equal(state.foodBank.lastVisitByActor.p,500);
+ const x=session({state});
+ try{
+  assert(x.get('aid-collect').disabled);
+  assert.match(x.get('aid-status').textContent,/faltan 48 h 0 min.*comprueba horario y disponibilidad/);
+  assert.equal(x.state().timeline.minute,500);
+  assert.equal(x.state().foodBank.totalVisits,1);
+ }finally{x.dispose();}
+});
