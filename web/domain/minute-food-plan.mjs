@@ -55,7 +55,7 @@ export function planFoodProvision(s,catalog,durations){
  if(!target)return null;
  const choose=(id,params,place,reason)=>{
   const duration=foodDuration(id,params);
-  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);const q=quoteMinuteFoodCompletion(d,id,params,now,s.place,s.moneyCents);if(!fits(duration,place,vehicles,q.costCents))return null;}
+  try{planMinuteFood(d,id,params,now,s.place,s.moneyCents);const q=quoteMinuteFoodCompletion(d,id,params,now,s.place,s.moneyCents,s.monthlyPayroll);if(!fits(duration,place,vehicles,q.costCents))return null;}
   catch(e){if(isFoodBlock(e.code))return null;throw e;}
   return {id,duration,planned,reason,...params};
  };

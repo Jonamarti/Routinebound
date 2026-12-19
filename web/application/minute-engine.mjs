@@ -211,7 +211,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      (!(fixed.has(cmd.id)||isFood||cmd.id===aidActivityId||cmd.id==='bicycle.buy'||carAction(cmd.id))||duration===expected),'INVALID_DURATION');
     if(isFood){
      planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
-     quoteMinuteFoodCompletion(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
+     quoteMinuteFoodCompletion(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents,s.monthlyPayroll);
     }
     const cost=cmd.id==='car.refuel'?quoteCarRefuel(s.mobility.car,cmd.litres).costCents:a.costCents??'0';
     check(canAfford(s.moneyCents,cost),'INSUFFICIENT_FUNDS');
