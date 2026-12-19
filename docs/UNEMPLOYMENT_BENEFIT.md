@@ -93,3 +93,16 @@ define retención o política de despido/cotización. El contrato presupone que
 el llamador vincula el recibo al actor correcto y confirma el cierre con la
 nómina; no autentica datos proporcionados externamente. No se alteran saves,
 ajustes, cuantías ni el comportamiento de ninguno de los motores.
+
+## F5: consulta del archivo al resolver (sin activar)
+
+El adaptador del registro de solicitudes toma la ventana retrospectiva de la
+misma regla que evalúa la solicitud. Solo consulta meses del actor cerrados
+a fecha de la decisión. Si falta un mes o no se sabe dónde situar el trabajo,
+la solicitud queda pendiente sin consumir derechos y sin tratar el hueco
+como cero. Un mes cerrado y observado sin trabajo sí puede justificar una
+denegación; una solicitud aún dentro del plazo no toca el archivo.
+
+El ensayo recorre nómina, archivo serializado, adjudicación y un abono
+ficticio sin duplicados. Aún no se crean solicitudes en vivo, no se conecta
+la situación laboral real del juego ni se cobran prestaciones por defecto.

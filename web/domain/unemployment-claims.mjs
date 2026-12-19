@@ -2,7 +2,9 @@
 // and actual contributions, and atomically persist the returned ledger + balances.
 import {validMinute} from './clock.mjs';
 import {countQualifyingMinutes,fileUnemploymentClaim,resolveUnemploymentClaim,
- settleUnemploymentBenefit,validateUnemploymentAward} from './unemployment-benefit.mjs';
+ settleUnemploymentBenefit,unemploymentDecisionReadiness,validateUnemploymentAward} from './unemployment-benefit.mjs';
+
+import {contributionArchiveWindow,validateContributionArchive} from './contribution-archive.mjs';
 
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const byStart=(a,b)=>a.from-b.from||a.to-b.to;
@@ -115,6 +117,26 @@ export function recordUnemploymentDecision(ledger,claimId,inputs) {
  if(decision.status!=='awarded')return denied(decision.reason);
  return {status:'awarded',reason:null,ledger:replace(ledger,i,
   {...r,status:'awarded',decisionMinute:inputs.minute,award:decision.state,used})};
+}
+
+// #124 F5: optional authoritative adapter, not called by either live engine.
+// The current decision can only see periods already settled at its timestamp.
+export function recordUnemploymentDecisionFromArchive(ledger,claimId,{archive,...inputs}) {
+ validateUnemploymentClaims(ledger);
+ const [,record]=current(ledger,claimId);
+ if(record.status!=='pending')return {status:'already_decided',reason:record.reason,ledger};
+ const gate=unemploymentDecisionReadiness(record.application,inputs);
+ const decide=contributions=>recordUnemploymentDecision(ledger,claimId,{...inputs,contributions});
+ if(gate.status!=='check_contributions'||gate.from===gate.to)return decide([]);
+ const hold=reason=>({status:'pending',reason,ledger});
+ if(archive==null)return hold('missing_contribution_period');
+ validateContributionArchive(archive);
+ check(archive.actorId===record.application.actorId,'CLAIM_CONTRIBUTION_ACTOR_MISMATCH');
+ const availableArchive={...archive,periods:archive.periods.filter(p=>p.to<=inputs.minute)};
+ const evidence=contributionArchiveWindow(availableArchive,gate.from,gate.to);
+ if(evidence.coverage==='missing_period')return hold('missing_contribution_period');
+ if(evidence.coverage==='unlocated_work')return hold('unlocated_contribution_work');
+ return decide(evidence.spans);
 }
 
 export function settleRecordedUnemployment(ledger,claimId,cash) {
