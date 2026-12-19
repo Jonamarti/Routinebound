@@ -19,3 +19,15 @@ Next: define a named fictional food profile/version shared by both food
 resolutions, then verify conserved nutrient transfer through recipes and
 storable portions. Do not infer nutrition from cash, or add bodily reserves,
 deficiency, or recovery before proving the flow and selecting its units.
+
+## 35-day matched stress measurement
+
+Reuse the matched monthly economy QA harness from the bank audit, with
+identical 100 NPC plus Alex, same initial stress cohort and audits of each
+payment. The two policies retain the same aggregate NPC reserves; the only
+difference is the shared bank. No scripted visits by Alex. At each simulated
+midnight record the actual portions consumed since the previous midnight;
+zero on that window means none recorded, not fasting or measured deficiency.
+Both representations must match per actor, per day, after regular restores.
+Track NPC-days without a meal, portions in the stressed cohort, and Alex
+separately. Do not equate bank visits or donated portions to food eaten.

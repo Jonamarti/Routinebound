@@ -10,14 +10,17 @@ import {activePopulationIds,npcActor} from '../web/application/minute-population
 import {NEED_SCALE} from '../web/domain/minute-needs.mjs';
 import {isFoodBlock} from '../web/domain/minute-food-plan.mjs';
 import {preparedPortionsAt} from '../web/domain/minute-food.mjs';
+import {intakeCheckpoint,consumedWithin} from '../web/debug/nutrition-intake.mjs';
 
 const args=Object.fromEntries(process.argv.slice(2).map(a=>{
- const m=/^--(mode|npcs|days|scenario)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
+ const m=/^--(mode|npcs|days|scenario|aid)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
 }));
 const mode=args.mode??'hybrid',npcs=Number(args.npcs??100),days=Number(args.days??90),scenario=args.scenario??'default';
 assert(['granular','hybrid'].includes(mode)&&[100,500].includes(npcs)&&['default','stress'].includes(scenario));
 assert(Number.isSafeInteger(days)&&days>0&&days<=90);
-const name=mode+'-'+npcs+'-'+scenario,dir='monthly-economy-results';
+const aid=args.aid??'off';
+assert(['off','reserves','bank'].includes(aid));
+const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:''),dir='monthly-economy-results';
 const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true};
 const sum=(values)=>values.reduce((n,x)=>n+BigInt(x),0n);
 const receiptSum=(rows,key)=>sum((rows??[]).map(x=>x[key]));
@@ -32,14 +35,31 @@ if(scenario==='stress'){
  // Explicit fixture, not a population-wide rebalance or a production rule.
  for(const [i,id] of ids.entries())if(i%10===0){world.population.actors[id].moneyCents='0';stressed.push(id);}
 }
+// Use the real activation commands only. Alex can still collect manually in
+// the game; this experiment deliberately does not script a visit for Alex.
+for(const type of aid==='off'?[]:aid==='reserves'?['npcFood.enable']:['npcFood.enable','foodBank.enable']){
+ const result=executeMinuteCommand(world,{type});
+ assert(result.ok,type+': '+result.code+': '+result.error);
+ assert.equal(result.state.timeline.minute,world.timeline.minute);
+ assert.equal(result.state.moneyCents,world.moneyCents);
+ world=result.state;
+}
 validateMinuteGame(world);
 const actors=s=>[['p',s],...ids.map(id=>[id,npcActor(s,id)])];
 const stats=new Map(actors(world).map(([id,a])=>[id,{initialCents:a.moneyCents,earned:0n,paid:0n,netOther:0n,paidMinutes:0,
  settlements:0,minCash:BigInt(a.moneyCents),minHealth:a.needs.health,firstNegative:null,firstHunger:null,firstZeroHealth:null}]));
-const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,stressed,
+const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,aid,stressed,
  scope:'actual monthly-pay world; 24h headless commands, hybrid detail reconciled after each command, no browser/physical device measurements',
  decisionPolicy:'decline optional offers; cancel blocked food activity only via ordinary command; otherwise record the blockage without advancing forcibly',
- complete:false,decisions:[],daily:[],blockage:null,errors:[]};
+ complete:false,decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
+const intake=()=>new Map(actors(world).map(([id,a])=>[id,intakeCheckpoint(id,a)]));
+let priorIntake=intake();
+function intakeDay(){
+ const next=intake();
+ const rows=[...next].map(([id,a])=>consumedWithin(priorIntake.get(id),a));
+ priorIntake=next;
+ return {minute:clock(),rows};
+}
 let startWall=performance.now(),commands=0,advances=0;
 const clock=()=>world.timeline.minute;
 const decisionSum=(r,key)=>receiptSum(r[key],'amountCents');
@@ -87,12 +107,19 @@ function observe(){
   if(a.needs.satiety<15*NEED_SCALE&&s.firstHunger===null)s.firstHunger=minute;
   if(a.needs.health===0&&s.firstZeroHealth===null)s.firstZeroHealth=minute;
  }
- const p=world;
+ const p=world,b=p.foodBank;
+ const reserves=all.flatMap(([,a])=>a.npcFood?[a.npcFood]:[]);
+ const npcFood=Object.fromEntries(['reserve','purchased','donated','consumed'].map(key=>
+  [key,reserves.reduce((total,row)=>total+row[key],0)]));
+ assert.equal(npcFood.reserve+npcFood.consumed,npcFood.purchased+npcFood.donated);
  return {minute,day:minute/1440,player:{cashCents:p.moneyCents,pendingCents:p.monthlyPayroll.pendingCents,
   lastReceipt:p.monthlyPayroll.lastReceipt,health:round(p.needs.health/NEED_SCALE),satiety:round(p.needs.satiety/NEED_SCALE),
   prepared:p.food?preparedPortionsAt(p.food,minute):null},
   negativeBalances:all.filter(([,a])=>BigInt(a.moneyCents)<0n).length,
   criticalHunger:all.filter(([,a])=>a.needs.satiety<15*NEED_SCALE).length,
+  npcFood,
+  bank:b?{visits:b.totalVisits,supplied:b.supplied,given:b.given,waste:b.waste,
+   stock:Object.fromEntries(Object.keys(b.supplied).map(key=>[key,b.supplied[key]-b.given[key]-b.waste[key]]))}:null,
   zeroHealth:all.filter(([,a])=>a.needs.health===0).length,
   minHealth:round(Math.min(...all.map(([,a])=>a.needs.health))/NEED_SCALE),
   minCashCents:asString(min(all.map(([,a])=>BigInt(a.moneyCents)))),
@@ -167,6 +194,7 @@ try{
    assert(clock()<=target);
   }
   const row=observe();report.daily.push(row);
+  if(!report.blockage)report.intakeDays.push(intakeDay());
   if([1,7,14,21,30,31,32,58,59,60,89,90].includes(d)||report.blockage)console.log('MONTHLY_ECONOMY_DAY '+JSON.stringify(row));
   if(report.blockage)break;
   assert.equal(clock(),target);
