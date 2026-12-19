@@ -180,7 +180,7 @@ try{
   assert.deepEqual(actor.timeline.activity,record.activity,'NPC activity reconstruction '+id);
  }
  report.final={minute:goal,population:ids.length,playerMoneyCents:world.moneyCents,playerPlace:world.place};
- const values=Object.values(world.encounters.history);
+ const values=Object.values(world.encounters?.history??{});
  report.playerEncounterSessions=values.reduce((n,v)=>n+v.sessions,0);
  report.playerEncounterMinutes=values.reduce((n,v)=>n+v.minutes,0);
  if(acceptFirst){
