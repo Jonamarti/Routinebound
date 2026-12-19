@@ -195,6 +195,7 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
     record.monthlyPayroll.activatedAt>=npcActivationMinute(population,id),
     'NPC_PAYROLL_POLICY_MISMATCH');
   }
+  check(Object.hasOwn(record,'npcFood')===Object.hasOwn(population.actors.m,'npcFood'),'NPC_FOOD_POLICY_MISMATCH');
   const actor=unpackNpc(record,minute);
   const shift=employed?studentShift(identity):null;
   const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};
