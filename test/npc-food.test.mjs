@@ -5,6 +5,8 @@ import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/appli
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 
+import {intakeCheckpoint,consumedWithin} from '../web/debug/nutrition-intake.mjs';
+
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code+': '+r.error);return r;};
 const reject=(s,c,code)=>{const before=structuredClone(s),r=executeMinuteCommand(s,c);assert.equal(r.ok,false);assert.equal(r.code,code);assert.deepEqual(r.state,before);assert.deepEqual(s,before);};
@@ -157,5 +159,12 @@ test('world purchases and meals are identical across detailed and compact NPC re
  assert.deepEqual(facts(l.snapshot()),facts(expected));assert.deepEqual(facts(restored.snapshot()),facts(expected));
  assert.equal(npcActor(expected,'m').npcFood.consumed,1);
  assert.equal(npcActor(expected,'f').npcFood.consumed,0);
+ const measured=(before,after,id)=>consumedWithin(intakeCheckpoint(id,npcActor(before,id)),
+  intakeCheckpoint(id,npcActor(after,id)));
+ const observed=measured(s,expected,'m');
+ assert.equal(observed.portions,1);assert.equal(observed.recipePortions,null);
+ assert.deepEqual(measured(s,l.snapshot(),'m'),observed);
+ assert.deepEqual(measured(s,restored.snapshot(),'m'),observed);
+ assert.equal(measured(s,restored.snapshot(),'f').portions,0);
  assert.equal(npcActor(expected,'m').moneyCents,'120');
 });
