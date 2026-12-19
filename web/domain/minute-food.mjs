@@ -2,7 +2,8 @@
 // application, never stored as a second clock. Quantities are game portions.
 import {clockParts,validMinute,addMinutes,MINUTES_PER_DAY,MINUTES_PER_WEEK} from './clock.mjs';
 import {domesticRules} from './domestic.mjs';
-import {validMoney,canAfford,checkedAdd,economyRules} from './economy.mjs';
+import {validMoney,canAfford,checkedAdd,settleMinuteEnd} from './economy.mjs';
+import {advanceMonthlyPayroll,monthlyPayrollView} from './monthly-payroll.mjs';
 const ingredients=['rice','vegetables'],products=[...ingredients,'meal'];
 const containers=['shop','bag','pantry','fridge','freezer'];
 export const foodRules=Object.freeze({
@@ -185,13 +186,20 @@ export function planMinuteFood(d,id,params,minute,place,balance){
  return {food:next,costCents,quantity};
 }
 
-// Predict the completion transaction against the same spoilage, restocking,
-// weekly budget and housing rules used by the live engine. Housing at the
-// exact completion minute is charged after the purchase, not before.
-export function quoteMinuteFoodCompletion(d,id,params,minute,place,balance){
+// Predict completion with the same ordering as the live transaction.
+// The start check still requires current cash. Only already earned wages
+// actually settled before the final minute can affect the food ledger.
+export function quoteMinuteFoodCompletion(d,id,params,minute,place,balance,monthlyPayroll=null){
  const end=addMinutes(minute,foodDuration(id,params));
  const projected=forecastMinuteFood(d,minute,end);
- const priorMidnights=Math.floor((end-1)/MINUTES_PER_DAY)-Math.floor(minute/MINUTES_PER_DAY);
- const projectedBalance=priorMidnights?checkedAdd(balance,(-BigInt(priorMidnights)*BigInt(economyRules.dailyHousing)).toString()):balance;
+ let projectedBalance=balance,projectedPayroll=monthlyPayroll;
+ for(let midnight=(Math.floor(minute/MINUTES_PER_DAY)+1)*MINUTES_PER_DAY;midnight<end;midnight+=MINUTES_PER_DAY){
+  if(projectedPayroll&&monthlyPayrollView(projectedPayroll).nextPayMinute===midnight){
+   const paid=advanceMonthlyPayroll(projectedPayroll,projectedBalance,{from:projectedPayroll.throughMinute,to:midnight,paidMinutes:0});
+   projectedPayroll=paid.state;
+   projectedBalance=paid.liquidCents;
+  }
+  projectedBalance=settleMinuteEnd(projectedBalance,id,{},midnight,false).balance;
+ }
  return planMinuteFood(projected,id,params,end,place,projectedBalance);
 }
