@@ -33,3 +33,21 @@ Read poverty, food conservation and sampled hardship as separate outcomes.
 Do not treat reaching day 90, equal engines, or a terminal recovery as proof
 that everyone was well fed throughout. The test is headless, not physical
 Android QA. No defaults, production builds or product gates change.
+
+## Desktop scale candidate: normal 500 NPC plus Alex
+
+At head chosen from the 90-day branch use the same underlying monthly economy
+script, initial actor set and cash, once with payroll only and once with reserves
+plus a real shared bank. Both runs use the hybrid engine and the normal 500-NPC
+fixture, from day 0 to day 35, with first-pay and weekly reload checks inherited.
+This isolates the whole food safety net at this scale, not reserves vs bank.
+Report days 30–32 and any sampled critical hunger/zero health, and actual NPC
+purchases, distribution, visits and consumption. Automatic aid-denial reasons are
+not present in this tool; the reported food blocks are only for Alex. No manual
+bank visit for Alex is added here. No performance guarantee, scale approval,
+granular parity at 500, published settings or physical-device conclusions.
+
+The opt-in Chromium pilot and browser-day instrumentation already merged (#167,
+#168). The four-job desktop/mobile-emulated evidence is in
+[50386435425](https://github.com/Jonamarti/Routinebound/actions/runs/50386435425).
+500 is a candidate for desktop, not a confirmed gameplay/device cap.

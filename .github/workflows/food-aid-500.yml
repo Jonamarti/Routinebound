@@ -1,0 +1,54 @@
+name: Food aid normal 500 paired audit
+on:
+  push:
+    branches: ['dot/124-food-aid-scale-500']
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        aid: ['off', 'bank']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Run existing monthly economy tool
+        env:
+          AID: ${{ matrix.aid }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/audit-monthly-economy.mjs --mode=hybrid --npcs=500 --days=35 --scenario=default --aid="$AID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: food-aid-scale-500-${{ matrix.aid }}
+          path: monthly-economy-results/
+          if-no-files-found: warn
+  compare:
+    needs: simulate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: food-aid-scale-500-*
+          path: reports/
+      - name: Paired normal-world comparison
+        run: node scripts/compare-food-aid-500.mjs reports/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: food-aid-scale-500-comparison
+          path: reports/comparison.json
