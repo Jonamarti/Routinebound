@@ -11,10 +11,11 @@ import {NEED_SCALE} from '../web/domain/minute-needs.mjs';
 import {isFoodBlock} from '../web/domain/minute-food-plan.mjs';
 import {preparedPortionsAt} from '../web/domain/minute-food.mjs';
 import {createFoodBank,foodBankRules} from '../web/domain/food-bank.mjs';
+import {forkBankAccess} from './observe-alex-bank-access.mjs';
 import {intakeCheckpoint,consumedWithin} from '../web/debug/nutrition-intake.mjs';
 
 const args=Object.fromEntries(process.argv.slice(2).map(a=>{
- const m=/^--(mode|npcs|days|scenario|aid|donation)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
+ const m=/^--(mode|npcs|days|scenario|aid|donation|access)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
 }));
 const mode=args.mode??'hybrid',npcs=Number(args.npcs??100),days=Number(args.days??90),scenario=args.scenario??'default';
 assert(['granular','hybrid'].includes(mode)&&[100,500].includes(npcs)&&['default','stress'].includes(scenario));
@@ -23,7 +24,10 @@ const aid=args.aid??'off';
 assert(['off','reserves','bank'].includes(aid));
 const donation=args.donation===undefined?null:Number(args.donation);
 assert(donation===null||(aid==='bank'&&scenario==='stress'&&npcs===500&&[60,120].includes(donation)));
-const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:'')+(donation===null?'':'-supply'+donation),dir='monthly-economy-results';
+const probes=args.access===undefined?[]:[0,14,29].flatMap(day=>[480,720,960].map(minute=>day*1440+minute)).filter(m=>m<days*1440);
+assert(args.access===undefined||(args.access==='alex'&&aid==='bank'&&donation!==null&&mode==='hybrid'));
+let probeAt=0;
+const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:'')+(donation===null?'':'-supply'+donation)+(probes.length?'-access':''),dir='monthly-economy-results';
 const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true};
 const sum=(values)=>values.reduce((n,x)=>n+BigInt(x),0n);
 const receiptSum=(rows,key)=>sum((rows??[]).map(x=>x[key]));
@@ -62,7 +66,7 @@ const stats=new Map(actors(world).map(([id,a])=>[id,{initialCents:a.moneyCents,e
 const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,aid,donation,stressed,bankRules:world.foodBank?.rules??null,
  scope:'actual monthly-pay world; 24h headless commands, hybrid detail reconciled after each command, no browser/physical device measurements',
  decisionPolicy:'decline optional offers; cancel blocked food activity only via ordinary command; otherwise record the blockage without advancing forcibly',
- complete:false,decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
+ complete:false,accessProbes:[],decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
 const intake=()=>new Map(actors(world).map(([id,a])=>[id,intakeCheckpoint(id,a)]));
 let priorIntake=intake();
 function intakeDay(){
@@ -197,7 +201,13 @@ try{
     report.decisions.push({minute:clock(),type:'invitation',choice:'decline'});
     execute({type:'initiative.respond',accept:false});continue;
    }
-   const r=execute({type:'routine.advance',minutes:target-clock()});
+   if(probeAt<probes.length&&clock()===probes[probeAt]){
+    report.accessProbes.push(forkBankAccess(world));
+    probeAt++;
+   }
+   const next=probeAt<probes.length?Math.min(target,probes[probeAt]):target;
+   assert(next>clock());
+   const r=execute({type:'routine.advance',minutes:next-clock()});
    if(isFoodBlock(r.code)){
     report.decisions.push({minute:clock(),type:'food-block',code:r.code,activity:world.timeline.activity?.id??null});
     if(world.timeline.activity){execute({type:'activity.cancel'});continue;}
@@ -218,6 +228,8 @@ try{
  // Observed hardship is a balance result, not a broken accounting invariant.
  // Incomplete clock progress is explicitly reported and fails the audit.
  assert(report.complete,'Economic scenario stopped: '+JSON.stringify(report.blockage));
+ assert.equal(probeAt,probes.length);
+ if(probes.length)console.log('ALEX_BANK_ACCESS '+JSON.stringify({donation,observations:report.accessProbes}));
 }catch(e){
  report.errors.push(String(e?.stack??e));
  if(!report.blockage)report.blockage={minute:clock(),code:e.code??'AUDIT_FAILED'};
