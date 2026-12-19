@@ -8,6 +8,7 @@ import {validateTimeline} from '../domain/timeline.mjs';
 import {validMoney,canAfford,settlePaidMinutes,settleMinuteEnd} from '../domain/economy.mjs';
 import {validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
 import {validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
+import {foodBankRules} from '../domain/food-bank.mjs';
 import {advanceMinuteNeeds,validateMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
 import {secondaryAvailable,automaticHydrationThreshold} from '../domain/secondary-actions.mjs';
 import {planMinuteRoutine} from '../domain/minute-routines.mjs';
@@ -17,7 +18,7 @@ import {createHybridEventCalendar,hybridPhase} from './hybrid-event-calendar.mjs
 import {validateMinuteLearning} from '../domain/learning.mjs';
 import {advanceReducedLearningSpan} from '../domain/compact-learning.mjs';
 
-const supported=new Set(['sleep','rest','work','study','train','social','travel','eat','hygiene','water']);
+const supported=new Set(['sleep','rest','work','study','train','social','travel','eat','hygiene','water','aid.collect']);
 const discrete=new Set(['eat','hygiene','water']);
 const siteKeys=['residenceUnit','workplace','studyPlace','socialPlace','trainingPlace'];
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -55,6 +56,7 @@ function validateRecord(r,pool,catalog){
   validateNpcFood(r.npcFood,r.minute);
   if(r.activity?.id==='eat')check(r.npcFood.reserve>0,'NPC_FOOD_UNAVAILABLE');
  }
+ if(r.activity?.id==='aid.collect')check(r.npcFood&&r.activity.end-r.activity.start===foodBankRules.visitMinutes&&r.activity.practicePercent===0,'AID_VISIT_TIME');
  validateTimeline({minute:r.minute,activity:r.activity});validateMinuteNeeds(r.needs);
  const view=actorView(r,pool);validateWalkingState(view);
  if(r.activity)check(activityAllowedAtPlace(view,r.activity.id,catalog[r.activity.id]),'WRONG_LOCATION');

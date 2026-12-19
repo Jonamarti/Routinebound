@@ -541,12 +541,29 @@ function validateLabPair(session,pair){
 // and keeps its draft scope private. Full standalone ingress validation is
 // unchanged; only the private draft and its output week validation may be
 // reused. No player, public world, or public command takes this path.
+// The world owner already validates aid stock and claims. A private NPC
+// participating in a visit is not a standalone world/save.
+export function validateHybridResident(actor){
+ check(!['population','foodBank','npcSocial','encounters','initiative','relationships'].some(k=>Object.hasOwn(actor,k)),'INVALID_HYBRID_OWNED_ACTOR');
+ if(actor.timeline.activity?.id===aidActivityId){
+  check(actor.npcFood,'AID_INVENTORY_REQUIRED');return validateMinuteActor(actor);
+ }
+ return validateMinuteGame(actor);
+}
+export function dispatchHybridAidActor(actor,command){
+ validateHybridResident(actor);
+ check(actor.npcFood&&((command?.type==='activity.cancel'&&actor.timeline.activity?.id==='rest')||
+  (command?.type==='activity.start'&&(command.id===aidActivityId||command.id==='travel'&&command.destination===aidActivity.place))),
+ 'INVALID_HYBRID_AID_COMMAND');
+ return executeMinuteActor(actor,command);
+}
 export function advanceHybridOwnedActor(actor,minutes,scope,stats){
  try{
-  validateMinuteGame(actor);
+  validateHybridResident(actor);
   check(!Object.hasOwn(actor,'population')&&!Object.hasOwn(actor,'initiative')&&
    !Object.hasOwn(actor,'encounters')&&!Object.hasOwn(actor,'npcSocial')&&
    !Object.hasOwn(actor,'relationships'),'INVALID_HYBRID_OWNED_ACTOR');
+  if(!scope)return executeMinuteActor(actor,{type:'routine.advance',minutes});
   const draft=(state,command)=>scope(state,command,stats);
   draft.validateWeek=(week,validate)=>scope.validateWeek(week,validate,stats);
   return executeMinuteActor(actor,{type:'routine.advance',minutes},actor.automaticHydration===true,false,draft);

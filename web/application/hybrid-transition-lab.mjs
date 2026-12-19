@@ -7,7 +7,7 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,validateHybridResident,dispatchHybridAidActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -15,6 +15,8 @@ import {npcSocialSessions,npcSocialHistories} from '../domain/npc-social-state.m
 import {npcSocialRules,openNpcEncounter,completeNpcEncounter} from './npc-social.mjs';
 import {proposeInvitation,recordInvitation,nextInitiativeBoundary,invitationScanDue} from './social-initiative.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
+import {aidActivityId,nextFoodBankBoundary,foodBankArrivals,planWorldNpcAid,settleFoodBankBoundary} from './food-bank-world.mjs';
+import {bankStock,foodAidEligibility} from '../domain/food-bank.mjs';
 import {applyNpcContact,applyWorldContact} from './world-relationships.mjs';
 import {encounterState,closeEncounter} from './minute-encounters.mjs';
 import {proposeIndexedNpcEncounters} from './hybrid-npc-social.mjs';
@@ -95,7 +97,7 @@ function promoteEntry(entry,pool,batch=false,finalWorld=false){
  // The compact record's final owning world is validated in full BEFORE
  // publication. All other reads and actual promotions keep standalone
  // validation, including the records inspected for player consent.
- if(!finalWorld)validateMinuteGame(actor);
+ if(!finalWorld)validateHybridResident(actor);
  return actor;
 }
 const entryMinute=e=>e.kind==='detailed'?e.actor.timeline.minute:quietSleepMinute(e);
@@ -239,7 +241,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    npcGuardedDraftFallbacks:0,npcDenseWeekChecks:0,npcDenseWeekCacheHits:0}:null;
   for(const [id,e] of all){
    if(e.kind==='compact'){check(!reservedResults.has(id),'HYBRID_SOCIAL_DETAIL_REQUIRED');continue;}
-   const r=reservedResults.get(id)??(detailedDraftScope&&indexed
+   const r=reservedResults.get(id)??((detailedDraftScope&&indexed)||owned?.player.foodBank
      ?advanceHybridOwnedActor(e.actor,until-from,detailedDraftScope,draftStats)
      :executeMinuteCommand(e.actor,{type:'routine.advance',minutes:until-from}));
    check(r.ok,'HYBRID_DETAIL_ADVANCE_FAILED:'+id+':'+r.code);
@@ -447,9 +449,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
-  // The world-owned institution is not an actor field. Until the indexed
-  // owner coordinates bank claims, reject this experimental world at ingress.
-  check(!Object.hasOwn(world,'foodBank'),'HYBRID_FOOD_BANK_UNSUPPORTED');
+  // The external shadow lab has no authority over an institution. Only
+  // the owning player transaction may settle bank stock and claims.
+  check(!Object.hasOwn(world,'foodBank')||ownedWorld!==null,'HYBRID_FOOD_BANK_OWNER_REQUIRED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
@@ -464,7 +466,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    const actor={...clone(npcActor(world,id)),automaticHydration:world.automaticHydration===true};
    // A reserved partner is not a standalone save. The owning canonical
    // world above has already validated each actor and shared reservation.
-   if(!reserved.has(id))validateMinuteGame(actor);
+   if(!reserved.has(id))validateHybridResident(actor);
    check(detailedAllowed(actor),'HYBRID_UNSUPPORTED_DETAIL');
    initial.set(id,{kind:'detailed',actor});
   }
@@ -508,6 +510,50 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   retireOwner();return response;
  }
 
+ // Lightweight private view for the shared bank coordinator. Compact
+ // residents lend scalar facts and immutable agendas, not full learning
+ // capsules. A deferred sleeper cannot be a candidate and needs no replay.
+ function aidWorldView(player,source){
+  const actors={};
+  for(const [id,e] of source){
+   const a=e.kind==='detailed'?e.actor:actorView(e.record,pool);
+   const {timeline,...record}=a;
+   actors[id]={...record,activity:timeline.activity};
+  }
+  return {...player,population:{...owned.metadata,actors}};
+ }
+ function settleOwnedAid(playerResult,staged,reports,atDecisionBoundary){
+  const before=aidWorldView(owned.player,entries);
+  const candidate=aidWorldView(playerResult.state,staged);
+  const settled=settleFoodBankBoundary(before,{...playerResult,state:candidate,npcReports:reports});
+  let next=settled.state;
+  // Applying the inventory transfer never changes geometry or learning.
+  for(const [id,n] of Object.entries(next.population.actors)){
+   const old=candidate.population.actors[id];
+   if(n===old)continue;
+   const e=staged.get(id);
+   staged.set(id,e.kind==='detailed'?{...e,actor:{...e.actor,npcFood:n.npcFood}}:
+    {...e,record:{...e.record,npcFood:n.npcFood}});
+  }
+  const arrivals=foodBankArrivals(before,next);
+  if(atDecisionBoundary||arrivals.length){
+   const planned=planWorldNpcAid(next,minuteActivities,dispatchHybridAidActor,atDecisionBoundary?null:arrivals,
+    id=>promoteEntry(staged.get(id),pool));
+   for(const [id,n] of Object.entries(planned.population.actors)){
+    if(n===next.population.actors[id])continue;
+    const old=staged.get(id),{activity,...record}=n;
+    const actor={...record,timeline:{minute:next.timeline.minute,activity}};
+    // The existing agenda was already interned for a compact resident.
+    // No new template or independent actor is published here.
+    const compact=old.kind==='compact'?demotedEntry(id,actor,pool,old.lod):null;
+    staged.set(id,compact??{kind:'detailed',actor});
+   }
+   next=planned;
+  }
+  const {population:ignored,...player}=next;
+  playerResult.state=player;
+  if(settled.aidReceipts)playerResult.aidReceipts=settled.aidReceipts;
+ }
  function splitWorld(world){
   const {population,npcSocial,relationships,encounters,...player}=world;
   const {actors:ignored,...metadata}=population;
@@ -579,7 +625,10 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   // precisely the existing discovery rule and membership of local ids.
   const contacts=spatial.query(player,npcIdentity('p').home,{track:false});
   const knowledge={population:{actors:Object.fromEntries(contacts.map(c=>[c.id,true]))},encounters};
-  return {kind:'hybrid-observation-v1',minute:player.timeline.minute,player:clone(player),
+  const {foodBank,...visiblePlayer}=player;
+  const aid=foodBank?{rules:clone(foodBank.rules),eligibility:foodAidEligibility(foodBank,player),
+   lastVisit:foodBank.lastVisitByActor.p??null,...(player.place===foodBank.place?{stock:{rice:bankStock(foodBank,'rice'),vegetables:bankStock(foodBank,'vegetables')}}:{})}:undefined;
+  return {kind:'hybrid-observation-v1',minute:player.timeline.minute,player:clone(visiblePlayer),...(aid?{aid}:{}),
    encounters:clone(encounters??{active:null,history:{}}),
    contacts:contacts.map(({id,position,context})=>({id,name:perceivedNpcName(knowledge,id),position:clone(position),context}))};
  }
@@ -607,8 +656,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   // No NPC reports, invisible meetings, relationship store, roster or
   // canonical-shaped state in the player-facing response. The aggregate
   // reports remain available internally for conservation and rollback.
-  const {state,populationAdvance,npcReports,npcEncountersCompleted,promotions,...visible}=result;
-  return visible;
+  const {state,populationAdvance,npcReports,npcEncountersCompleted,promotions,aidReceipts,...visible}=result;
+  const ownAid=aidReceipts?.filter(r=>r.target==='p');
+  return {...visible,...(ownAid?.length?{aidReceipts:ownAid}:{})};
  }
  // Common zero-minute authorization for both shadow and owned modes.
  // Stage the changes, including every validation and detached response,
@@ -643,7 +693,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function executeOwned(command,{failBeforeCommit=false}={},observed=false){
   check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
   const type=command?.type,advancing=['advance','routine.advance'].includes(type);
-  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond'];
+  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond','foodBank.enable','foodBank.collect'];
   // Unsupported scope is explicit and rejected before any staging. Never
   // turn a failed invariant or a rejected command into a fallback attempt.
   if(!advancing&&!zeroTime.includes(type))return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true,observed);
@@ -666,11 +716,14 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    const ready=observed?attachObservation(response,owned.player,indexed.encounters,indexed.spatial):response;
    check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');return ready;
   }
-  const end=from+command.minutes;
+  const visit=owned.player.timeline.activity;
+  const end=visit?.id===aidActivityId?Math.min(from+command.minutes,visit.end):from+command.minutes;
   if(!validMinute(end))return rejectOwned('CLOCK_OVERFLOW',false,observed);
+  command={...command,minutes:end-from};
   const deadline=nextInitiativeBoundary(from);
   check(deadline!==null,'INVALID_HYBRID_SOCIAL_WINDOW');
-  if(end<=deadline)return advanceOwnedSlice(command,failBeforeCommit,observed);
+  const bankStop=owned.player.foodBank?nextFoodBankBoundary(aidWorldView(owned.player,entries),end):end;
+  if(end<=deadline&&bankStop===end)return advanceOwnedSlice(command,failBeforeCommit,observed);
   return advanceOwnedWindow(command,end,failBeforeCommit,observed);
  }
  // Retain only aggregate reports and the last detached world, not a
@@ -717,7 +770,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    indexed={...indexed,spatial:indexed.spatial.fork()};
    detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
    while(owned.player.timeline.minute<end){
-    const minute=owned.player.timeline.minute,stop=boundaries.nextMinute;
+    const minute=owned.player.timeline.minute,stop=owned.player.foodBank?
+     nextFoodBankBoundary(aidWorldView(owned.player,entries),boundaries.nextMinute):boundaries.nextMinute;
     const r=advanceOwnedSlice({...command,minutes:stop-minute},false,observed);
     if(!r.ok){failure=r.code;break;}
     total=mergeHybridAdvanceReport(total,r);
@@ -753,10 +807,11 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   const from=owned.player.timeline.minute,deadline=nextInitiativeBoundary(from);
   check(deadline!==null&&command.minutes<=deadline-from,'INVALID_HYBRID_SOCIAL_WINDOW');
   // Initiative is world policy, not an actor-local command or clock.
-  const {initiative,...actor}=owned.player;
+  const {initiative,foodBank,...actor}=owned.player;
   const r=timed('playerKernel',()=>advanceHybridPlayerPrefix(actor,command,indexed.encounters?.active??null));
   if(!r.ok)return rejectOwned(r.code,false,observed);
   if(initiative!==undefined)r.state={...r.state,initiative:clone(initiative)};
+  if(foodBank!==undefined)r.state={...r.state,foodBank};
   const until=r.state.timeline.minute;
   check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
   const finish=({staged,policy,relationships,encounters,report,projection=newProjection()})=>{
@@ -833,6 +888,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     }
    }
    const {all,staged,result}=timed('npcDispatch',()=>stageHybrid(until,reservedResults)),changed=[];
+   if(finishOwned&&owned.player.foodBank)timed('foodAid',()=>settleOwnedAid(playerResult,staged,result.reports,until===deadline));
    // Derive geometry changes from the already staged dispatch results,
    // not an additional population materialization or oracle-world feed.
    for(const [id,old] of all){
