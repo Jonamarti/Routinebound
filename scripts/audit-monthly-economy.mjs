@@ -10,17 +10,20 @@ import {activePopulationIds,npcActor} from '../web/application/minute-population
 import {NEED_SCALE} from '../web/domain/minute-needs.mjs';
 import {isFoodBlock} from '../web/domain/minute-food-plan.mjs';
 import {preparedPortionsAt} from '../web/domain/minute-food.mjs';
+import {createFoodBank,foodBankRules} from '../web/domain/food-bank.mjs';
 import {intakeCheckpoint,consumedWithin} from '../web/debug/nutrition-intake.mjs';
 
 const args=Object.fromEntries(process.argv.slice(2).map(a=>{
- const m=/^--(mode|npcs|days|scenario|aid)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
+ const m=/^--(mode|npcs|days|scenario|aid|donation)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
 }));
 const mode=args.mode??'hybrid',npcs=Number(args.npcs??100),days=Number(args.days??90),scenario=args.scenario??'default';
 assert(['granular','hybrid'].includes(mode)&&[100,500].includes(npcs)&&['default','stress'].includes(scenario));
 assert(Number.isSafeInteger(days)&&days>0&&days<=90);
 const aid=args.aid??'off';
 assert(['off','reserves','bank'].includes(aid));
-const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:''),dir='monthly-economy-results';
+const donation=args.donation===undefined?null:Number(args.donation);
+assert(donation===null||(aid==='bank'&&scenario==='stress'&&npcs===500&&[60,120].includes(donation)));
+const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:'')+(donation===null?'':'-supply'+donation),dir='monthly-economy-results';
 const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true};
 const sum=(values)=>values.reduce((n,x)=>n+BigInt(x),0n);
 const receiptSum=(rows,key)=>sum((rows??[]).map(x=>x[key]));
@@ -44,11 +47,19 @@ for(const type of aid==='off'?[]:aid==='reserves'?['npcFood.enable']:['npcFood.e
  assert.equal(result.state.moneyCents,world.moneyCents);
  world=result.state;
 }
+if(donation!==null){
+ const bank=world.foodBank;
+ assert.equal(bank.throughMinute,0);
+ assert.equal(bank.totalVisits,0);
+ assert.deepEqual(bank.rules,foodBankRules);
+ world={...world,foodBank:createFoodBank({minute:bank.activatedAt,id:bank.id,place:bank.place,
+  rules:{dailyDonationPortions:donation}}).bank};
+}
 validateMinuteGame(world);
 const actors=s=>[['p',s],...ids.map(id=>[id,npcActor(s,id)])];
 const stats=new Map(actors(world).map(([id,a])=>[id,{initialCents:a.moneyCents,earned:0n,paid:0n,netOther:0n,paidMinutes:0,
  settlements:0,minCash:BigInt(a.moneyCents),minHealth:a.needs.health,firstNegative:null,firstHunger:null,firstZeroHealth:null}]));
-const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,aid,stressed,
+const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,aid,donation,stressed,bankRules:world.foodBank?.rules??null,
  scope:'actual monthly-pay world; 24h headless commands, hybrid detail reconciled after each command, no browser/physical device measurements',
  decisionPolicy:'decline optional offers; cancel blocked food activity only via ordinary command; otherwise record the blockage without advancing forcibly',
  complete:false,decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
@@ -108,6 +119,8 @@ function observe(){
   if(a.needs.health===0&&s.firstZeroHealth===null)s.firstZeroHealth=minute;
  }
  const p=world,b=p.foodBank;
+ const servedPreviousDay=donation!==null&&minute>0?Object.entries(b.lastVisitByActor)
+  .filter(([,at])=>at>=minute-1440&&at<minute).map(([id])=>id).sort():null;
  const reserves=all.flatMap(([,a])=>a.npcFood?[a.npcFood]:[]);
  const npcFood=Object.fromEntries(['reserve','purchased','donated','consumed'].map(key=>
   [key,reserves.reduce((total,row)=>total+row[key],0)]));
@@ -118,7 +131,7 @@ function observe(){
   negativeBalances:all.filter(([,a])=>BigInt(a.moneyCents)<0n).length,
   criticalHunger:all.filter(([,a])=>a.needs.satiety<15*NEED_SCALE).length,
   npcFood,
-  bank:b?{visits:b.totalVisits,supplied:b.supplied,given:b.given,waste:b.waste,
+  bank:b?{...(donation!==null?{servedPreviousDay}:{}),visits:b.totalVisits,supplied:b.supplied,given:b.given,waste:b.waste,
    stock:Object.fromEntries(Object.keys(b.supplied).map(key=>[key,b.supplied[key]-b.given[key]-b.waste[key]]))}:null,
   zeroHealth:all.filter(([,a])=>a.needs.health===0).length,
   minHealth:round(Math.min(...all.map(([,a])=>a.needs.health))/NEED_SCALE),
