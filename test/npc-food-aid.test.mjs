@@ -7,7 +7,7 @@ import {planNpcFoodAid} from '../web/domain/npc-food-aid-plan.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities,advanceHybridPlayerPrefix,advanceHybridOwnedActor} from '../web/application/minute-engine.mjs';
 import {npcActor,advancePopulation} from '../web/application/minute-population.mjs';
 
-import {nextFoodBankBoundary} from '../web/application/food-bank-world.mjs';
+import {aidActivityId,nextFoodBankBoundary} from '../web/application/food-bank-world.mjs';
 import {advanceDetailedHybridAidVisitor,stageHybridFoodBankBoundary} from '../web/application/hybrid-food-bank-stage.mjs';
 import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 
@@ -305,4 +305,75 @@ test('experimental staged bank prefix preserves real world hydration and rejects
  bad.population.actors.m.activity.secondary={id:'water',start:from,end:from+1};
  assert.throws(()=>validateMinuteGame(bad),{code:'INVALID_SECONDARY'});
  assert.equal(JSON.stringify(w),raw);
+});
+
+test('actual indexed owner proves a preauthorized bank completion with rollback and recarga',()=>{
+ const {half,day}=race();
+ const w=run(reload(half.state),{type:'npcSocial.configure',enabled:true}).state;
+ const raw=JSON.stringify(w);
+ const open=s=>loadHybridPlayerTransactionLab(s,{experimentalOwnedAid:true});
+ assert.throws(()=>loadHybridPlayerTransactionLab(raw),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
+ const owner=open(raw);
+ for(const bad of [{type:'advance',minutes:0},{type:'advance',minutes:Symbol('not time')},{type:'foodBank.collect'}]){
+  assert.equal(owner.executeObserved(bad).code,'HYBRID_AID_OWNED_SCOPE');
+  assert.deepEqual(owner.snapshot(),w);
+ }
+ const rejected=owner.executeObserved({type:'advance',minutes:100});
+ assert.equal(rejected.code,'HYBRID_AID_OWNED_SCOPE');
+ assert.deepEqual(owner.snapshot(),w);
+ let command={type:'advance',minutes:4};
+ const mid=owner.executeObserved(command);
+ assert(mid.ok,mid.code);assert.equal(mid.observation.minute,day+505);
+ assert.deepEqual(mid.aidReceipts,[]);
+ const resumed=open(owner.saveCanonical());
+ const scheduling=resumed.executeObserved({type:'advance',minutes:5});
+ assert(scheduling.ok,scheduling.code);assert.equal(scheduling.observation.minute,day+510);
+ const checkpoint=resumed.snapshot();
+ command={type:'advance',minutes:1};
+ assert.throws(()=>resumed.executeObserved(command,{failBeforeCommit:true}),{code:'HYBRID_TEST_PRECOMMIT_FAILURE'});
+ assert.deepEqual(resumed.snapshot(),checkpoint);
+ const done=resumed.executeObserved(command);
+ assert(done.ok,done.code);assert.equal(done.observation.minute,day+511);
+ assert.deepEqual(done.aidReceipts,[{reason:'aid.denied',minute:day+511,from:day+491,code:'AID_STOCK'}]);
+ assert(!Object.hasOwn(done.observation.player,'foodBank'));
+ assert.equal(done.populationAdvance,undefined);
+ assert.equal(done.npcReports,undefined);
+ assert.deepEqual(resumed.snapshot(),auto(reload(w),10).state);
+ assert.equal(JSON.stringify(w),raw);
+});
+
+test('indexed lab fails closed if a real scheduling frontier could admit another visit',()=>{
+ const {half,day}=race();
+ const w=run(reload(half.state),{type:'npcSocial.configure',enabled:true}).state;
+ w.foodBank=advanceFoodBank(createFoodBank({minute:505,rules:{capacityPerProduct:40,dailyDonationPortions:20}}).bank,day+501).bank;
+ assert.ok(validateMinuteGame(w));
+ const raw=JSON.stringify(w), owner=loadHybridPlayerTransactionLab(raw,{experimentalOwnedAid:true});
+ const r=owner.executeObserved({type:'advance',minutes:9});
+ assert.equal(r.code,'HYBRID_AID_OWNED_SCOPE');
+ assert.equal(r.elapsed,0);
+ assert.equal(r.observation.minute,day+501);
+ assert.equal(r.aidReceipts,undefined);
+ assert.deepEqual(owner.snapshot(),w);
+ assert.throws(()=>owner.fallbackCanonical({type:'hydration.configure',enabled:true}),{code:'HYBRID_AID_OWNED_SCOPE'});
+ assert.deepEqual(owner.snapshot(),w);
+});
+
+test('indexed lab exposes only the player grant when Alex can collect the last portion',()=>{
+ const {half,day}=race();
+ const w=run(reload(half.state),{type:'npcSocial.configure',enabled:true}).state;
+ w.population.actors.m.activity=null;
+ // Reload the real pre-authorized visits at +510 (after its stock expiry
+ // and canonical scheduling phase), then execute only the +511 closing step.
+ const before=run(w,{type:'advance',minutes:9}).state;
+ assert.equal(before.timeline.minute,day+510);
+ assert.equal(before.timeline.activity.id,aidActivityId);
+ const lab=loadHybridPlayerTransactionLab(JSON.stringify(before),{experimentalOwnedAid:true});
+ const r=lab.executeObserved({type:'advance',minutes:1});
+ assert(r.ok,r.code);
+ assert.deepEqual(r.aidReceipts,[{reason:'aid.collection',minute:day+511,from:day+491,
+  quantities:{rice:4,vegetables:4},costCents:'0'}]);
+ assert.equal(r.observation.player.food.aidReceived.rice,4);
+ assert(!Object.hasOwn(r.observation.player,'foodBank'));
+ assert.equal(r.npcReports,undefined);
+ assert.deepEqual(lab.snapshot(),run(reload(before),{type:'advance',minutes:1}).state);
 });
