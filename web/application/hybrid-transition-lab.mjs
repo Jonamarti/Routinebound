@@ -24,7 +24,7 @@ import {createCompactAgendaPool} from './compact-agenda.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {hybridDetailPlan} from './hybrid-detail-policy.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
-const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder','monthlyPayroll',
+const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder','monthlyPayroll','npcFood',
  'residenceUnit','workplace','studyPlace','socialPlace','trainingPlace']);
 const continuityKeys=new Set(['version','food','modules','skills','memory','idle','event','seen','log','automaticHydration']);
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -52,7 +52,8 @@ function compactActorFields(record,continuity,week){
   place:record.place,week,servedSlot:record.servedSlot,
   mobility:{version:1,position:record.position},needs:record.needs,
   moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
-  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{})};
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{}),
+  ...(Object.hasOwn(record,'npcFood')?{npcFood:record.npcFood}:{})};
 }
 function settleProjectedLearning(actor,idleElapsed){
  if(actor.modules.learning){
@@ -82,7 +83,8 @@ function promoteEntry(entry,pool,batch=false,finalWorld=false){
   place:record.place,week:clone(pool.template(record.agendaId).week),servedSlot:record.servedSlot,
   mobility:{version:1,position:clone(record.position)},needs:clone(record.needs),
   moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
-  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:clone(record.monthlyPayroll)}:{})};
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:clone(record.monthlyPayroll)}:{}),
+  ...(Object.hasOwn(record,'npcFood')?{npcFood:clone(record.npcFood)}:{})};
  // Pool weeks are immutable validated 7x24 arrays of primitive strings.
  // Copy each row independently, retaining detached mutable save/response
  // weeks. No other actor component can alias this pool-owned template.
@@ -445,6 +447,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
+  // The world-owned institution is not an actor field. Until the indexed
+  // owner coordinates bank claims, reject this experimental world at ingress.
+  check(!Object.hasOwn(world,'foodBank'),'HYBRID_FOOD_BANK_UNSUPPORTED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');

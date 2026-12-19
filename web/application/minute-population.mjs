@@ -187,7 +187,7 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
  for(const [index,id] of ids.entries()){
   const identity=identities[index],record=population.actors[id];
   check(identity&&record&&Object.hasOwn(record,'activity')&&
-   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial'),'INVALID_NPC_RECORD');
+   !Object.hasOwn(record,'timeline')&&!Object.hasOwn(record,'population')&&!Object.hasOwn(record,'encounters')&&!Object.hasOwn(record,'relationships')&&!Object.hasOwn(record,'initiative')&&!Object.hasOwn(record,'automaticHydration')&&!Object.hasOwn(record,'npcSocial')&&!Object.hasOwn(record,'foodBank'),'INVALID_NPC_RECORD');
   if(monthlyPayroll!==undefined){
    check(monthlyPayroll===null?!Object.hasOwn(record,'monthlyPayroll'):
     record.monthlyPayroll?.payDay===monthlyPayroll.payDay&&
@@ -195,6 +195,7 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
     record.monthlyPayroll.activatedAt>=npcActivationMinute(population,id),
     'NPC_PAYROLL_POLICY_MISMATCH');
   }
+  check(Object.hasOwn(record,'npcFood')===Object.hasOwn(population.actors.m,'npcFood'),'NPC_FOOD_POLICY_MISMATCH');
   const actor=unpackNpc(record,minute);
   const shift=employed?studentShift(identity):null;
   const sites={...residentSiteOptions(identity),...(shift&&shift.workplace!=='work'?{workplace:shift.workplace}:{})};

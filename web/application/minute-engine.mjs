@@ -9,6 +9,7 @@ import {learningQuality} from '../domain/needs.mjs';
 import {skillKeys,validateMinuteLearning,advanceLearningMinute,advanceIdleLearningMinutes} from '../domain/learning.mjs';
 import {economyRules,validMoney,canAfford,settlePaidMinutes,settleMinuteEnd,settleTransitFare} from '../domain/economy.mjs';
 import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
+import {createNpcFood,validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
 import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
@@ -33,18 +34,20 @@ import {stagePopulationBoundary} from './population-boundary.mjs';
 import {exactActorHorizon} from './actor-event-horizon.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
+import {foodBankRules} from '../domain/food-bank.mjs';
+import {aidActivity,aidActivityId,validateWorldFoodBank,enableWorldFoodBank,authorizeFoodBankVisit,settleFoodBankBoundary,nextFoodBankBoundary,foodBankArrivals,planWorldNpcAid} from './food-bank-world.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
 const discrete=new Set(['eat','hygiene','water']);
 const fixed=new Set([...discrete,'travel']);
-export const minuteActivities=Object.freeze({...activities,...foodActions,conversation:conversationActivity,'bicycle.buy':Object.freeze({label:'Comprar bicicleta',place:bicycleRules.shop,energy:-1,costCents:bicycleRules.costCents}),
+export const minuteActivities=Object.freeze({...activities,...foodActions,[aidActivityId]:aidActivity,conversation:conversationActivity,'bicycle.buy':Object.freeze({label:'Comprar bicicleta',place:bicycleRules.shop,energy:-1,costCents:bicycleRules.costCents}),
  'car.buy':Object.freeze({label:'Comprar coche',place:carRules.shop,energy:-1,costCents:carRules.costCents}),
  'car.refuel':Object.freeze({label:'Repostar coche',place:carRules.fuelStation,energy:-1})});
 const foodAction=(s,id)=>s.food!=null&&(id==='eat'||Object.hasOwn(foodActions,id));
 const carAction=id=>id==='car.buy'||id==='car.refuel';
 const carDuration=id=>id==='car.buy'?carRules.purchaseMinutes:carRules.refuelMinutes;
-const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0'}:
+const actionFor=(s,id)=>(s.food!=null||s.npcFood)&&id==='eat'?{...activities.eat,costCents:'0'}:
  id==='travel'&&s.timeline.activity?.route?.mode==='bike'?{...activities.travel,energy:-4}:
  id==='travel'&&s.timeline.activity?.route?.mode==='car'?{...activities.travel,energy:-1}:
  id==='travel'&&s.timeline.activity?.route?.mode==='bus'&&walkingProgress(s.timeline.activity.route,s.timeline.minute-s.timeline.activity.start).phase!=='walk'?{...activities.travel,energy:-1}:
@@ -52,7 +55,7 @@ const actionFor=(s,id)=>s.food!=null&&id==='eat'?{...activities.eat,costCents:'0
 const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
 const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
 const known=id=>Object.hasOwn(minuteDurations,id);
-const knownActivity=(s,id)=>known(id)||id==='conversation'||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
+const knownActivity=(s,id)=>known(id)||id==='conversation'||((s.food!=null||s.npcFood)&&s.mobility!=null&&id===aidActivityId)||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
 const validPlace=id=>!!districtPlace(id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
@@ -85,6 +88,11 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
  validateTimeline(s.timeline);validateSecondary(s);validateMinuteNeeds(s.needs);validateMinuteLearning(s);
  validateModules(s.modules);
  if(s.food!=null)validateMinuteFood(s.food,s.timeline.minute);
+ if(Object.hasOwn(s,'npcFood')){
+  check(s.food===null&&!s.population,'NPC_FOOD_PROFILE');
+  validateNpcFood(s.npcFood,s.timeline.minute);
+  if(s.timeline.activity?.id==='eat')check(s.npcFood.reserve>0,'NPC_FOOD_UNAVAILABLE');
+ }
  const validateWeek=week=>validDenseWeek(week,minuteDurations);
  const validWeek=npcDraft?npcDraft.validateWeek(s.week,validateWeek,metrics):validateWeek(s.week);
  if(metrics&&!npcDraft)metrics.npcDenseWeekChecks++;
@@ -105,6 +113,7 @@ function validateMinuteActor(s,npcDraft=null,metrics=null){
   check(knownActivity(s,a.id)&&validPercent(a.practicePercent)&&
    (eligible(a.id)||a.practicePercent===0)&&a.end-a.start<=MINUTES_PER_WEEK&&
    (!fixed.has(a.id)||(s.mobility!=null&&a.id==='travel')||a.end-a.start===minuteDurations[a.id]),'MINUTE_ACTIVITY');
+  if(a.id===aidActivityId)check(a.end-a.start===foodBankRules.visitMinutes,'AID_VISIT_TIME');
   if(a.id==='conversation')check(conversationDurations.includes(a.end-a.start)&&s.place!==null&&a.practicePercent===100,'INVALID_ENCOUNTER');
   if(a.id==='bicycle.buy')check(s.mobility!=null&&!s.mobility.bicycle&&a.end-a.start===bicycleRules.purchaseMinutes,'INVALID_BICYCLE_PURCHASE');
   if(carAction(a.id)){
@@ -145,6 +154,7 @@ export function createHybridWorldValidator(){
 }
 function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
  validateMinuteActor(s);
+ validateWorldFoodBank(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
  if(Object.hasOwn(s,'population')){
   check(s.mobility!=null,'MOBILITY_DISABLED');
@@ -193,12 +203,12 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     if(cmd.id==='car.refuel')check(carAvailable(s),'CAR_UNAVAILABLE');
     const route=s.mobility!=null&&cmd.id==='travel'?quotePhysicalTravel(s,cmd.destination,cmd.mode??'walk'):null;
     if(route)check(route.duration>0,'INVALID_DESTINATION');
-    const expected=route?route.duration:isFood?foodDuration(cmd.id,params):cmd.id==='bicycle.buy'?bicycleRules.purchaseMinutes:carAction(cmd.id)?carDuration(cmd.id):minuteDurations[cmd.id];
+    const expected=route?route.duration:cmd.id===aidActivityId?foodBankRules.visitMinutes:isFood?foodDuration(cmd.id,params):cmd.id==='bicycle.buy'?bicycleRules.purchaseMinutes:carAction(cmd.id)?carDuration(cmd.id):minuteDurations[cmd.id];
     const duration=cmd.duration??expected;
     if(cmd.id==='conversation')check(conversationDurations.includes(duration)&&s.place!==null,'INVALID_ENCOUNTER_DURATION');
     check(activityAllowedAtPlace(s,cmd.id,a),'WRONG_LOCATION');
     check(Number.isSafeInteger(duration)&&duration>0&&duration<=MINUTES_PER_WEEK&&
-     (!(fixed.has(cmd.id)||isFood||cmd.id==='bicycle.buy'||carAction(cmd.id))||duration===expected),'INVALID_DURATION');
+     (!(fixed.has(cmd.id)||isFood||cmd.id===aidActivityId||cmd.id==='bicycle.buy'||carAction(cmd.id))||duration===expected),'INVALID_DURATION');
     if(isFood){
      planMinuteFood(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
      quoteMinuteFoodCompletion(s.food,cmd.id,params,s.timeline.minute,s.place,s.moneyCents);
@@ -213,6 +223,10 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
     const percent=cmd.practicePercent??(eligible(cmd.id)?100:0);
     check(validPercent(percent)&&(eligible(cmd.id)||percent===0),'INVALID_PRACTICE');
     if(cmd.id==='travel')check(validPlace(cmd.destination)&&cmd.destination!==s.place,'INVALID_DESTINATION');
+    if(s.npcFood&&cmd.id==='eat'){
+     const meal=prepareNpcMeal(s.npcFood,s.moneyCents,s.timeline.minute);
+     s.npcFood=meal.state;s.moneyCents=meal.liquidCents;receipts.push(...meal.receipts);
+    }
     s.timeline=startActivity(s.timeline,cmd.id,duration);
     s.timeline.activity.practicePercent=percent;
     if(isFood)s.timeline.activity.foodParams=params;
@@ -363,6 +377,7 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      elapsed++;paid+=p.paidMinutes;practice+=p.practiceMinutes;
      activityMinutes[active.id]=(activityMinutes[active.id]??0)+1;
      if(slice.completed){
+      if(s.npcFood&&active.id==='eat')s.npcFood=consumeNpcMeal(s.npcFood,slice.to);
       completed=true;
       if(active.id==='travel')finishTravel(active);
       if(active.id==='bicycle.buy')s.mobility={...s.mobility,bicycle:{position:nodePosition(s.place)}};
@@ -480,6 +495,8 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
   validateMinuteActor(s,npcDraft,metrics);
   check(s.timeline.minute-state.timeline.minute===elapsed,'TIME_CONSERVATION');
   check(receipts.reduce((n,x)=>n+BigInt(x.deltaCents),0n)===BigInt(s.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+  if(s.npcFood)check(BigInt(s.npcFood.totalSpentCents)-BigInt(state.npcFood.totalSpentCents)===
+   receipts.filter(r=>r.reason==='npc.food.purchase').reduce((n,r)=>n-BigInt(r.deltaCents),0n),'NPC_FOOD_MONEY_CONSERVATION');
   if(s.monthlyPayroll){
    const accrued=payrollAccruals.reduce((n,r)=>n+BigInt(r.amountCents),0n);
    const settled=payrollPayments.reduce((n,r)=>n+BigInt(r.amountCents),0n);
@@ -612,7 +629,12 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
  try{
   // New residents inherit the experimental policy at their real creation
   // minute, never from Alex's earlier activation date.
-  const createResident=state.monthlyPayroll?options=>activateMonthly(createMinuteGame(options),options.minute,state.monthlyPayroll.payDay):createMinuteGame;
+  const createResident=options=>{
+   let actor=createMinuteGame(options);
+   if(state.monthlyPayroll)actor=activateMonthly(actor,options.minute,state.monthlyPayroll.payDay);
+   if(state.population?.actors.m.npcFood)actor.npcFood=createNpcFood(options.minute);
+   return actor;
+  };
   if(command?.type==='neighborhood.expandScale'){
    check(state.population&&state.relationships,'RELATIONSHIPS_REQUIRED');
    check(!state.event,'EVENT_PENDING');check(!state.timeline.activity,'ACTIVITY_BUSY');
@@ -716,10 +738,15 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
    validateMinuteGame(next);
    return {...emptyResult(next),npcReports:{},encounterCompleted:{npcId:active.npcId,minutes:state.timeline.minute-active.start,minute:state.timeline.minute,cancelled:true}};
   }
-  if(!Object.hasOwn(state,'population'))return executeMinuteActor(state,command);
-  const {population,encounters,relationships,npcSocial,...actor}=state;
-  const r=executeMinuteActor(actor,command);
-  if(!r.ok)return {...r,state};
+  if(!Object.hasOwn(state,'population')){
+   const {foodBank,...actor}=state;
+   const r=executeMinuteActor(foodBank?actor:state,command);
+   return r.ok?settleFoodBankBoundary(state,r):{...r,state};
+  }
+  const {population,encounters,relationships,npcSocial,foodBank,...actor}=state;
+  const draft=executeMinuteActor(actor,command);
+  if(!draft.ok)return {...draft,state};
+  const r=draft;
   const advanced=stagePopulationBoundary(state,r,executeMinuteActor,npcDraft,metrics);
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
@@ -748,8 +775,9 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
   }
-  validateMinuteGameInternal(next,metrics,npcDraft);
-  return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
+  const settled=settleFoodBankBoundary(state,{...r,state:next,npcReports:advanced.reports});
+  validateMinuteGameInternal(settled.state,metrics,npcDraft);
+  return {...settled,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -761,7 +789,7 @@ function mergeAdvance(total,r){
  for(const k of ['elapsed','paid','practice'])total[k]+=r[k];
  total.completed=total.completed||r.completed;
  for(const k of ['receipts','decisions','foodMovements'])total[k].push(...r[k]);
- for(const k of ['payrollAccruals','payrollPayments'])if(r[k])(total[k]??=[]).push(...r[k]);
+ for(const k of ['payrollAccruals','payrollPayments','aidReceipts'])if(r[k])(total[k]??=[]).push(...r[k]);
  for(const k of ['activityMinutes','travelMeters','transitMinutes']){
   for(const [id,n] of Object.entries(r[k]))total[k][id]=(total[k][id]??0)+n;
  }
@@ -807,6 +835,27 @@ export function executeMinuteCommand(state,command){return executeMinuteCommandI
 function executeMinuteCommandInternal(state,command,metrics=null){
  try{
   validateMinuteGame(state);
+  if(command?.type==='npcFood.enable'){
+   check(state.population,'POPULATION_REQUIRED');
+   check(!state.event&&!state.initiative?.pending,'NPC_FOOD_DECISION_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   check(!state.population.actors.m.npcFood,'NPC_FOOD_ALREADY_ENABLED');
+   check(Object.values(state.population.actors).every(n=>n.activity?.id!=='eat'),'NPC_FOOD_MEAL_ACTIVE');
+   const next=structuredClone(state);
+   for(const record of Object.values(next.population.actors))record.npcFood=createNpcFood(next.timeline.minute);
+   validateMinuteGame(next);return {...emptyResult(next),npcReports:{}};
+  }
+  if(command?.type==='foodBank.enable'){
+   const r=enableWorldFoodBank(state);validateMinuteGame(r.state);
+   return {...emptyResult(r.state),aidReceipts:r.aidReceipts,...(state.population?{npcReports:{}}:{})};
+  }
+  // The only public entry for an aid visit is the world authorization.
+  check(!(command?.type==='activity.start'&&command.id===aidActivityId),'AID_AUTHORIZATION_REQUIRED');
+  if(command?.type==='foodBank.collect')command=authorizeFoodBankVisit(state);
+  if(state.timeline.activity?.id===aidActivityId&&['advance','routine.advance'].includes(command?.type)){
+   check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
+   command={...command,minutes:Math.min(command.minutes,state.timeline.activity.end-state.timeline.minute)};
+  }
   if(command?.type==='payroll.monthly.enable'){
    check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
@@ -840,7 +889,8 @@ function executeMinuteCommandInternal(state,command,metrics=null){
    }
    check(false,'INVITATION_PENDING');
   }
-  const scan=!!policy?.enabled||!!state.npcSocial?.enabled;
+  const aidScan=!!state.foodBank&&!!state.population?.actors.m.npcFood;
+  const scan=!!policy?.enabled||!!state.npcSocial?.enabled||aidScan;
   if(!policy&&(!advancing||!scan))return executeMinuteWorld(state,command,null,metrics);
   const {initiative,...worldState}=state;
   if(!advancing||!scan){
@@ -858,12 +908,21 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   let current=worldState,nextPolicy=policy;
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
-   const from=current.timeline.minute,stop=boundaries.nextMinute;
+   const from=current.timeline.minute,stop=aidScan?nextFoodBankBoundary(current,boundaries.nextMinute):boundaries.nextMinute;
+   const before=current;
    const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft,metrics);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
+   const fixedBoundary=boundaries.reconcile(current.timeline.minute);
+   if(aidScan&&r.elapsed){
+    const arrivals=foodBankArrivals(before,current);
+    if(fixedBoundary||arrivals.length){
+     current=planWorldNpcAid(current,minuteActivities,(npc,cmd)=>executeMinuteActor(npc,cmd,undefined,false,npcDraft),fixedBoundary?null:arrivals);
+     total.state=current;
+    }
+   }
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
-   if(boundaries.reconcile(current.timeline.minute)){
+   if(fixedBoundary){
     // A real player-facing question takes precedence at this boundary;
     // otherwise eligible NPCs may reserve their own meeting silently.
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);

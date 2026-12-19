@@ -21,8 +21,8 @@ const planned=n=>{const base=prospectiveDistrictWeek(n);return studentShift(n)?s
 const actor=n=>createMinuteGame({profile:'learning',walking:true,week:planned(n),...residentSiteOptions(n),...(studentShift(n)?{workplace:studentShift(n).workplace}:{})});
 test('district expansion provides 120 dwellings, 80 work posts, 64 study seats and two separate leisure venues of each kind',()=>{
  assert.equal(world.places.length,5);assert.equal(world.building.units.length,20);
- assert.equal(districtPlaces.length,22);assert.equal(districtBuildings.length,6);
- assert.equal(new Set(districtPlaces.map(p=>p.id)).size,22);
+ assert.equal(districtPlaces.length,23);assert.equal(districtBuildings.length,6);
+ assert.equal(new Set(districtPlaces.map(p=>p.id)).size,23);
  assert.equal(new Set(districtBuildings.flatMap(b=>b.units.map(u=>u.id))).size,120);
  for(let i=4;i<=6;i++)assert.deepEqual(residenceForUnit('b0'+i+'-20'),{unit:'b0'+i+'-20',building:'b0'+i,place:'home'+i,capacity:2});
  assert.equal(residenceForUnit('b07-1'),null);
@@ -40,7 +40,8 @@ test('new district branches preserve every old route and permit physical movemen
   assert(route.segments.every(s=>legacyEdges.some(e=>e.id===s.edge)));
   assert.equal(route.meters,planWalking(nodePosition(to),from).meters);
  }
- assert.equal(districtWalkingEdges.length,17);
+ assert.equal(districtWalkingEdges.length,18);
+ assert.deepEqual(districtWalkingEdges.filter(e=>e.includes('food-bank')),[['school','food-bank',240]]);
  assert.equal(planWalking(nodePosition('home'),'home4').meters,1600);
  assert.equal(planWalking(nodePosition('home4'),'work5').duration,3);
  assert.equal(planWalking(nodePosition('home5'),'gym2').duration,5);

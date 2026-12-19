@@ -17,6 +17,7 @@ export const districtBuildings=freeze([
   shops:freeze([freeze({id:'b0'+i+'-l1',use:i===6?'vacante':'comercio'}),freeze({id:'b0'+i+'-l2',use:i===6?'vacante':'comercio'})])}))
 ]);
 export const districtPlaces=freeze([...world.places,
+ freeze({id:'food-bank',name:'Banco de alimentos',shortLabel:'Banco alimentos',x:34,y:56,icon:'▣',description:'Punto vecinal de distribución de ayuda alimentaria.'}),
  freeze({id:'home2',name:'Bloque 02',x:18,y:48,icon:'⌂',description:'Acceso al segundo bloque residencial del barrio Norte.'}),
  freeze({id:'work2',name:'Comercio · bloque 02',x:84,y:48,icon:'▣',description:'Segundo centro de trabajo del barrio. Acceso peatonal desde la biblioteca.'}),
  freeze({id:'home3',name:'Bloque 03',x:46,y:10,icon:'⌂',description:'Tercer bloque residencial del barrio Norte.'}),
@@ -37,6 +38,7 @@ export const districtPlaces=freeze([...world.places,
  freeze({id:'gym2',name:'Dojo sur',shortLabel:'Dojo S',x:91,y:65,icon:'◇',description:'Segundo centro de entrenamiento y vida social.'})
 ]);
 export const districtWalkingEdges=freeze([
+ freeze(['school','food-bank',240]),
  freeze(['school','home2',480]),freeze(['school','work2',320]),
  freeze(['school','home3',560]),freeze(['school','work3',400]),
  freeze(['school','work4',480]),freeze(['school','school2',640]),
