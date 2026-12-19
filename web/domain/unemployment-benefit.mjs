@@ -43,7 +43,9 @@ export function fileUnemploymentClaim({claimId,actorId,minute}) {
  return {version:1,claimId,actorId,applicationMinute:minute};
 }
 
-export function resolveUnemploymentClaim(application,{policy,employment:evidence,contributions,schedule,minute}) {
+// Claim timing and employment are evaluated before opening any contribution
+// evidence. Reuse this exact retrospective window in the archive adapter.
+export function unemploymentDecisionReadiness(application,{policy,employment:evidence,minute}) {
  check(application?.version===1&&id(application.claimId)&&id(application.actorId)&&
   validMinute(application.applicationMinute)&&validMinute(minute)&&minute>=application.applicationMinute,
   'INVALID_BENEFIT_APPLICATION');
@@ -57,7 +59,14 @@ export function resolveUnemploymentClaim(application,{policy,employment:evidence
  if(evidence.sinceMinute>application.applicationMinute)
   return {status:'denied',reason:'not_unemployed_at_application',...facts,state:null};
  const cutoff=evidence.sinceMinute;
- const qualifyingMinutes=countQualifyingMinutes(contributions,Math.max(0,cutoff-policy.lookbackMinutes),cutoff);
+ return {status:'check_contributions',from:Math.max(0,cutoff-policy.lookbackMinutes),to:cutoff,facts};
+}
+
+export function resolveUnemploymentClaim(application,{policy,employment,contributions,schedule,minute}) {
+ const gate=unemploymentDecisionReadiness(application,{policy,employment,minute});
+ if(gate.status!=='check_contributions')return gate;
+ const cutoff=gate.to,facts=gate.facts;
+ const qualifyingMinutes=countQualifyingMinutes(contributions,gate.from,cutoff);
  if(qualifyingMinutes<policy.minimumContributionMinutes)
   return {status:'denied',reason:'insufficient_contributions',qualifyingMinutes,...facts,state:null};
  validateSchedule(schedule,minute);
