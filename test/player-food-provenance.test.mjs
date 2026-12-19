@@ -4,6 +4,7 @@ import {
  createMinuteFood,enableMinuteFoodProvenance,planMinuteFood,receiveFoodAidLots,validateMinuteFood,forecastMinuteFood,foodRules,preparedPortions
 } from '../web/domain/minute-food.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
+import {createHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 
 const day=1440;
 const meal=(s,t)=>planMinuteFood(s,'eat',{},t,'home','0');
@@ -108,8 +109,39 @@ test('the real bank commits a donation, and an opt-in save preserves its provena
  s=finish(act(s,'domestic.cook',{quantity:4}));
  const restored=loadMinuteGame(JSON.stringify(s));
  assert.deepEqual(restored.food,s.food);
- const completed=finish(act(restored,'eat'));
+ const pendingMeal=act(restored,'eat');
+ const result=run(pendingMeal,{type:'advance',minutes:pendingMeal.timeline.activity.end-pendingMeal.timeline.minute});
+ assert.deepEqual(result.foodMovements,[{id:'eat',minute:result.state.timeline.minute,quantity:1,costCents:'0',consumedOrigins:pair('aid','aid')}]);
+ const completed=result.state;
  assert.equal(completed.food.eaten,1);
  assert.deepEqual(completed.food.lots.find(x=>x.product==='meal').origins,[{quantity:3,rice:'aid',vegetables:'aid'}]);
  assert.deepEqual(loadMinuteGame(JSON.stringify(completed)),completed);
+});
+
+test('only committed tracked eating reports selected ingredients, also through the owned projection',()=>{
+ const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code);return r;};
+ let world=createMinuteGame({profile:'basic',food:true,walking:true,population:true,minute:600});
+ world=run(world,{type:'neighborhood.enable'}).state;
+ world=run(world,{type:'npcSocial.configure',enabled:true}).state;
+ const prep=food=>cook(store(buy(food,480,1,1),485),550,1);
+ world.food=prep(start());
+ const owned=createHybridPlayerTransactionLab(world);
+ const tracked=run(world,{type:'activity.start',id:'eat'});
+ const minutes=tracked.state.timeline.activity.end-600;
+ const command={type:'advance',minutes};
+ assert.deepEqual(tracked.foodMovements,[]);
+ assert.deepEqual(run(tracked.state,{type:'activity.cancel'}).foodMovements,[]);
+ const expected=[{id:'eat',minute:600+minutes,quantity:1,costCents:'0',consumedOrigins:pair('purchased','purchased')}];
+ const started=owned.executeObserved({type:'activity.start',id:'eat'});
+ assert(started.ok,started.code);
+ assert.throws(()=>owned.executeObserved(command,{failBeforeCommit:true}),{code:'HYBRID_TEST_PRECOMMIT_FAILURE'});
+ assert.equal(owned.observe().minute,600);
+ const result=owned.executeObserved(command);
+ assert(result.ok,result.code);
+ assert.deepEqual(result.foodMovements,expected);
+ assert.equal(Object.hasOwn(result,'populationAdvance'),false);
+ assert.deepEqual(run(tracked.state,command).foodMovements,expected);
+ const legacy={...world,food:prep(createMinuteFood(480))};
+ const base=run(run(legacy,{type:'activity.start',id:'eat'}).state,command);
+ assert.deepEqual(base.foodMovements,expected.map(({consumedOrigins,...rest})=>rest));
 });

@@ -361,7 +361,8 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
      s.moneyCents=e.balance;
      receipts.push(...e.entries.map(entry=>active.automaticFuel&&entry.reason==='vehicle.fuel'?{...entry,automatic:true}:entry));
      if(s.food!=null)s.food=nextFood;
-     if(foodResult)foodMovements.push({id:active.id,minute:slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents});
+     if(foodResult)foodMovements.push({id:active.id,minute:slice.to,quantity:foodResult.quantity,costCents:foodResult.costCents,
+      ...(foodResult.consumedOrigins?{consumedOrigins:foodResult.consumedOrigins}:{})});
      if(bus){
       const before=walkingProgress(active.route,offset),after=walkingProgress(active.route,offset+1);
       travelMeters.walk+=after.walkedMeters-before.walkedMeters;
