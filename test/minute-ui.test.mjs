@@ -1593,3 +1593,28 @@ test('bank guidance from home estimates the real walking route but not shared st
   }finally{x.dispose();}
  }
 });
+
+test('arriving at the bank respects all four live clock boundaries without advancing time',()=>{
+ const cliffs=[
+  {minute:479,enabled:false,notice:/abre a las 08:00/},
+  {minute:480,enabled:true,notice:null},
+  {minute:1180,enabled:true,notice:null},
+  {minute:1181,enabled:false,notice:/no da tiempo a terminar/},
+ ];
+ for(const {minute,enabled,notice} of cliffs){
+  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute});
+  state.moneyCents='0';
+  const x=session({state});
+  try{
+   x.click('aid-enable');
+   assert.equal(x.get('aid-collect').disabled,!enabled,String(minute));
+   if(notice)assert.match(x.get('aid-status').textContent,notice);
+   assert.equal(x.state().timeline.minute,minute);
+   assert.equal(x.state().foodBank.totalVisits,0);
+   if(enabled){
+    x.click('aid-collect');
+    assert.equal(x.state().timeline.activity.end,minute+20);
+   }
+  }finally{x.dispose();}
+ }
+});
