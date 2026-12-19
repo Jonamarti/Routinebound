@@ -44,3 +44,27 @@ export function consumedWithin(before,after){
  return {...info,status:'observed',portions,recipePortions:before.model==='inventory'
   ?{rice:portions,vegetables:portions}:null};
 }
+
+// #125: observation only. The aggregate stock pools purchased and donated
+// portions, so do not impose FIFO, a recipe or a nutrient contribution.
+export function npcFoodSourceBounds(actorId,before,after){
+ const from=before?.timeline?.minute,to=after?.timeline?.minute;
+ check(actorKey(actorId)&&validMinute(from)&&validMinute(to)&&from<=to,'INVALID_INTAKE_WINDOW');
+ const info={actorId,from,toInclusive:to};
+ check(!(before.food&&before.npcFood)&&!(after.food&&after.npcFood),'AMBIGUOUS_INTAKE_MODEL');
+ if(!before.npcFood||!after.npcFood)return {...info,status:'unobserved',portions:null,donated:null,purchased:null};
+ const a=before.npcFood,b=after.npcFood;
+ validateNpcFood(a,from);validateNpcFood(b,to);
+ const portions=b.consumed-a.consumed;
+ const newDonated=b.donated-a.donated,newPurchased=b.purchased-a.purchased;
+ check(Math.min(portions,newDonated,newPurchased)>=0&&
+  (from!==to||[portions,newDonated,newPurchased].every(n=>n===0)),'INVALID_INTAKE_CONTINUITY');
+ // At most the smaller of initial reserve and lifetime arrivals of one
+ // source can be that source. Cap new arrivals at the interval's meals.
+ const upper=(initial,add)=>add>=portions?portions:add+Math.min(a.reserve,initial,portions-add);
+ const maxDonated=upper(a.donated,newDonated),maxPurchased=upper(a.purchased,newPurchased);
+ check(maxDonated>=portions-maxPurchased,'INVALID_INTAKE_CONTINUITY');
+ return {...info,status:'bounded',portions,
+  donated:{min:portions-maxPurchased,max:maxDonated},
+  purchased:{min:portions-maxDonated,max:maxPurchased}};
+}

@@ -19,3 +19,14 @@ Next: define a named fictional food profile/version shared by both food
 resolutions, then verify conserved nutrient transfer through recipes and
 storable portions. Do not infer nutrition from cash, or add bodily reserves,
 deficiency, or recovery before proving the flow and selecting its units.
+
+## Cotas de procedencia en reservas agregadas
+
+El informe QA acota por separado cuántas porciones realmente consumidas
+podrían proceder de compras o donaciones. Usa únicamente reservas y contadores
+de dos snapshots canónicos de la misma trayectoria. No asume FIFO, ni el
+momento de cada ingesta ni nutrientes por origen; los intervalos son cotas
+marginales complementarias, no elecciones independientes. Si no había
+compras, las porciones ingeridas solo pueden proceder de donaciones, pero
+recibir stock no significa comer. Si faltan reservas observables, el dato
+sigue sin observarse, no se imputa cero. No hay migración ni estado adicional.
