@@ -8,7 +8,7 @@ import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,
 import {npcActor,advancePopulation} from '../web/application/minute-population.mjs';
 
 import {nextFoodBankBoundary} from '../web/application/food-bank-world.mjs';
-import {stageHybridFoodBankBoundary} from '../web/application/hybrid-food-bank-stage.mjs';
+import {advanceDetailedHybridAidVisitor,stageHybridFoodBankBoundary} from '../web/application/hybrid-food-bank-stage.mjs';
 import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
@@ -251,4 +251,58 @@ test('shadow one pending visit frontier using isolated actor prefixes and one wo
  const enabled=run(withSocial,{type:'npcSocial.configure',enabled:true}).state;
  assert.throws(()=>createHybridPlayerTransactionLab(enabled),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
  assert.throws(()=>loadHybridPlayerTransactionLab(JSON.stringify(enabled)),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
+});
+
+test('world-selected detailed visit stages exact actor prefix, but not a compact or standalone visit',()=>{
+ const {half,day}=race(), w=half.state, saved=JSON.stringify(w);
+ const candidate={kind:'detailed',id:'m'};
+ const earlier=advanceDetailedHybridAidVisitor(w,candidate,day+505);
+ assert.equal(earlier.state.timeline.activity.id,'aid.collect');
+ const separate=advanceDetailedHybridAidVisitor(w,candidate,day+511);
+ const canonical=auto(reload(w),10);
+ const recipient=npcActor(canonical.state,'m');
+ assert.equal(separate.state.timeline.activity,null);
+ assert.equal(separate.state.npcFood.donated,0);
+ assert.equal(recipient.npcFood.donated,4);
+ const {npcFood:stagedFood,...actual}=separate.state,{npcFood:fundedFood,...expected}=recipient;
+ assert.deepEqual(actual,expected);
+ assert.throws(()=>advanceDetailedHybridAidVisitor(w,{kind:'compact',id:'m'},day+511),{code:'HYBRID_AID_NO_DETAIL'});
+ assert.throws(()=>advanceDetailedHybridAidVisitor(w,{...candidate,actor:npcActor(w,'m')},day+511),{code:'HYBRID_AID_NO_DETAIL'});
+ assert.throws(()=>advanceDetailedHybridAidVisitor(w,candidate,day+512),{code:'HYBRID_AID_FRONTIER'});
+ const noBank=structuredClone(w);delete noBank.foodBank;
+ assert.throws(()=>advanceDetailedHybridAidVisitor(noBank,candidate,day+511),{code:'AID_BANK_REQUIRED'});
+ assert.equal(JSON.stringify(w),saved);
+});
+
+test('experimental staged bank prefix preserves real world hydration and rejects invalid secondary on collection',()=>{
+ const {half,day}=race(), w=run(reload(half.state),{type:'hydration.configure',enabled:true}).state;
+ w.needs.hydration=1;
+ for(const n of Object.values(w.population.actors))n.needs.hydration=1;
+ assert.ok(validateMinuteGame(w));
+ const raw=JSON.stringify(w), from=w.timeline.minute,to=nextFoodBankBoundary(w,day+520);
+ const {foodBank,population,relationships,encounters,npcSocial,initiative,...actor}=w;
+ const self=advanceHybridPlayerPrefix(actor,{type:'advance',minutes:to-from});
+ const npc=advancePopulation(population,from,self.elapsed,(a,c,id)=>{
+  if(id==='m')return advanceDetailedHybridAidVisitor(w,{id,kind:'detailed'},to);
+  const withPolicy=advanceHybridPlayerPrefix({...a,automaticHydration:true},c);
+  if(!withPolicy.ok)return withPolicy;
+  const {automaticHydration,...state}=withPolicy.state;
+  return {...withPolicy,state};
+ });
+ const stage=stageHybridFoodBankBoundary(w,{...self,state:{...self.state,population:npc.population,relationships,
+  ...(encounters?{encounters}:{}),...(npcSocial?{npcSocial}:{}),...(initiative?{initiative}:{})},npcReports:npc.reports});
+ const canonical=auto(reload(w),to-from);
+ assert.deepEqual(stage.state,canonical.state);
+ assert.deepEqual(stage.privateAidReceipts,canonical.aidReceipts);
+ assert.equal(self.automaticWaterMinutes??0,0);
+ assert.equal(npc.reports.m.automaticWaterMinutes??0,0);
+ assert.ok(npc.reports.f.automaticWaterMinutes>0);
+ assert.equal(npc.reports.f.automaticWaterMinutes,canonical.npcReports.f.automaticWaterMinutes);
+ const unwired=advancePopulation(population,from,self.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+ assert.equal(unwired.reports.f.automaticWaterMinutes??0,0);
+ assert.notEqual(npc.population.actors.f.needs.hydration,unwired.population.actors.f.needs.hydration);
+ const bad=reload(w);
+ bad.population.actors.m.activity.secondary={id:'water',start:from,end:from+1};
+ assert.throws(()=>validateMinuteGame(bad),{code:'INVALID_SECONDARY'});
+ assert.equal(JSON.stringify(w),raw);
 });

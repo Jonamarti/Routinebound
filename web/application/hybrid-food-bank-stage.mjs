@@ -1,8 +1,11 @@
 // Laboratory boundary, not connected to the indexed owner or its public commands.
 // The caller stages real actor prefixes and assembles their canonical shape;
 // this function does not authorize visits, execute another clock or commit.
-import {validateMinuteGame} from './minute-engine.mjs';
-import {nextFoodBankBoundary,settleFoodBankBoundary} from './food-bank-world.mjs';
+import {advanceHybridPlayerPrefix,validateMinuteGame} from './minute-engine.mjs';
+import {aidActivityId,nextFoodBankBoundary,settleFoodBankBoundary} from './food-bank-world.mjs';
+
+import {npcActor} from './minute-population.mjs';
+import {npcSocialSessions} from '../domain/npc-social-state.mjs';
 
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 
@@ -43,4 +46,34 @@ export function stageHybridFoodBankBoundary(before,prefix){
  validateMinuteGame(staged.state);
  const privateAidReceipts=staged.aidReceipts??[];
  return {state:staged.state,privateAidReceipts,playerAidReceipts:playerReceipts(privateAidReceipts)};
+}
+
+/** Lab-only dispatch of an already authorized, unreserved detailed visit.
+ * Authority is the validated world owner's snapshot, never a supplied
+ * actor or player command. Does not grant food or touch the bank.
+ * @param {Parameters<typeof settleFoodBankBoundary>[0]} world
+ * @param {{readonly id:string, readonly kind:'detailed'|'compact'}} selection
+ * @param {number} to
+ */
+export function advanceDetailedHybridAidVisitor(world,selection,to){
+ validateMinuteGame(world);
+ const id=selection?.id,from=world.timeline.minute;
+ check(world.foodBank&&selection?.kind==='detailed'&&Object.keys(selection).length===2&&
+  typeof id==='string'&&Object.hasOwn(world.population?.actors??{},id),'HYBRID_AID_NO_DETAIL');
+ const actor=npcActor(world,id),a=actor.timeline.activity;
+ check(a?.id===aidActivityId&&!a.secondary&&!actor.event&&actor.place===world.foodBank.place&&
+  actor.mobility?.position?.node===world.foodBank.place&&actor.npcFood&&
+  world.encounters?.active?.npcId!==id&&
+  !(world.npcSocial&&npcSocialSessions(world.npcSocial).some(session=>session.participants.includes(id))),
+  'HYBRID_AID_NOT_ORDINARY_VISIT');
+ check(Number.isSafeInteger(to)&&to>from&&to<=a.end&&nextFoodBankBoundary(world,to)===to,
+  'HYBRID_AID_FRONTIER');
+ // Carry the current world decision into the actor kernel, but do not
+ // duplicate that policy in the returned resident state.
+ const out=advanceHybridPlayerPrefix({...actor,automaticHydration:world.automaticHydration===true},
+  {type:'advance',minutes:to-from});
+ check(out.ok&&out.elapsed===to-from&&out.activityMinutes[aidActivityId]===out.elapsed&&
+  !Object.hasOwn(out,'aidReceipts'),'HYBRID_AID_VISIT_PREFIX');
+ const {automaticHydration,...state}=out.state;
+ return {...out,state};
 }
