@@ -2,7 +2,7 @@
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
-import {bankStock,foodAidEligibility,foodAidServiceOpen} from './domain/food-bank.mjs';
+import {bankStock,foodAidCooldownRemaining,foodAidEligibility,foodAidServiceOpen} from './domain/food-bank.mjs';
 import {quotePhysicalTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition,carAvailable,currentCarPosition,canCancelTravel} from './domain/walking.mjs';
 import {busRules} from './domain/bus-service.mjs';
 import {busPolicyAt} from './domain/bus-budget.mjs';
@@ -297,12 +297,14 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('aid-enable').hidden=!!bank;$('aid-enable').disabled=busy||!!a||!food||!state.mobility||!!bank;
   const currentMinute=state.timeline.minute, atBank=!!bank&&state.place===bank.place;
   const serviceOpen=!!bank&&foodAidServiceOpen(bank.rules,currentMinute);
-  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!atBank||!serviceOpen;
+  const cooldown=bank?foodAidCooldownRemaining(bank,'p',currentMinute):0;
+  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!atBank||!serviceOpen||cooldown>0;
   if(bank){
    const rules=bank.rules,eligibility=foodAidEligibility(bank,state),clockText=n=>hhmm(Math.floor(n/60),n%60);
    const lines=['Banco de alimentos · '+clockText(rules.openMinute)+'–'+clockText(rules.closeMinute)+' · '+rules.visitMinutes+' min de recogida.',
     'Lote: ingredientes para '+rules.packagePortions+' raciones. Hay que transportarlos a casa y cocinarlos.',
     eligibility.eligible?'Puedes solicitar ayuda según tus provisiones y efectivo.':labels[eligibility.reason]??'Sin derecho a recogida por ahora.'];
+   if(cooldown>0)lines.push('Espera entre recogidas: faltan '+duration(cooldown)+'. Después comprueba horario y disponibilidad.');
    if(atBank){
     lines.push('Existencias presentes: '+bankStock(bank,'rice')+' de arroz y '+bankStock(bank,'vegetables')+' de verduras.');
     if(!serviceOpen)lines.push(currentMinute%MINUTES_PER_DAY<rules.openMinute

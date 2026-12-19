@@ -141,6 +141,12 @@ export function foodAidServiceOpen(rules,from,to=from+rules.visitMinutes){
  return validMinute(from)&&validMinute(to)&&day(from)===day(to)&&
   from%MINUTES_PER_DAY>=rules.openMinute&&to%MINUTES_PER_DAY<=rules.closeMinute;
 }
+// Time left before this visitor can start another collection. This is
+// independent of service hours, stock and eligibility.
+export function foodAidCooldownRemaining(bank,actorId,minute){
+ const last=Object.hasOwn(bank.lastVisitByActor,actorId)?bank.lastVisitByActor[actorId]:null;
+ return last===null?0:Math.max(0,bank.rules.cooldownMinutes-(minute-last));
+}
 // Settle an application-owned, completed visit. A snapshot with no money is
 // insufficient by itself: the caller must supply its real authorized visit.
 // Do not expose this domain function as a UI command accepting arbitrary
@@ -152,8 +158,7 @@ export function settleFoodAidVisit(source,actorId,actor,{from,to}){
   from>=source.activatedAt&&to===source.throughMinute&&to-from===r.visitMinutes&&actor?.timeline?.minute===to,'AID_VISIT_TIME');
  check(actor.place===source.place&&(!actor.mobility||actor.mobility.position?.node===source.place),'AID_WRONG_LOCATION');
  check(foodAidServiceOpen(r,from,to),'AID_CLOSED');
- const last=Object.hasOwn(source.lastVisitByActor,actorId)?source.lastVisitByActor[actorId]:null;
- check(last===null||from>=last+r.cooldownMinutes,'AID_COOLDOWN');
+ check(foodAidCooldownRemaining(source,actorId,from)===0,'AID_COOLDOWN');
  const eligibility=foodAidEligibility(source,actor);
  check(eligibility.eligible,eligibility.reason);
  check(source.dayVisits<r.maxDailyVisits,'AID_DAILY_CAPACITY');
