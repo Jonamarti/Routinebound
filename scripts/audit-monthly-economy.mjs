@@ -12,10 +12,11 @@ import {isFoodBlock} from '../web/domain/minute-food-plan.mjs';
 import {preparedPortionsAt} from '../web/domain/minute-food.mjs';
 import {createFoodBank,foodBankRules} from '../web/domain/food-bank.mjs';
 import {forkBankAccess} from './observe-alex-bank-access.mjs';
+import {runMorningBankVisit} from './run-morning-bank-visit.mjs';
 import {intakeCheckpoint,consumedWithin} from '../web/debug/nutrition-intake.mjs';
 
 const args=Object.fromEntries(process.argv.slice(2).map(a=>{
- const m=/^--(mode|npcs|days|scenario|aid|donation|access)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
+ const m=/^--(mode|npcs|days|scenario|aid|donation|access|morning)=(.+)$/.exec(a);assert(m,'Unknown argument '+a);return [m[1],m[2]];
 }));
 const mode=args.mode??'hybrid',npcs=Number(args.npcs??100),days=Number(args.days??90),scenario=args.scenario??'default';
 assert(['granular','hybrid'].includes(mode)&&[100,500].includes(npcs)&&['default','stress'].includes(scenario));
@@ -24,10 +25,12 @@ const aid=args.aid??'off';
 assert(['off','reserves','bank'].includes(aid));
 const donation=args.donation===undefined?null:Number(args.donation);
 assert(donation===null||(aid==='bank'&&scenario==='stress'&&npcs===500&&[60,120].includes(donation)));
-const probes=args.access===undefined?[]:[0,14,29].flatMap(day=>[480,720,960].map(minute=>day*1440+minute)).filter(m=>m<days*1440);
+const morning=args.morning??null;
+assert(morning===null||(['walk','collect'].includes(morning)&&args.access===undefined&&aid==='bank'&&donation===60&&mode==='hybrid'));
+const probes=(morning?Array.from({length:11},(_,i)=>i*3*1440+480):args.access===undefined?[]:[0,14,29].flatMap(day=>[480,720,960].map(minute=>day*1440+minute))).filter(m=>m<days*1440);
 assert(args.access===undefined||(args.access==='alex'&&aid==='bank'&&donation!==null&&mode==='hybrid'));
 let probeAt=0;
-const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:'')+(donation===null?'':'-supply'+donation)+(probes.length?'-access':''),dir='monthly-economy-results';
+const name=mode+'-'+npcs+'-'+scenario+(args.aid?'-'+aid:'')+(donation===null?'':'-supply'+donation)+(morning?'-morning-'+morning:probes.length?'-access':''),dir='monthly-economy-results';
 const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true};
 const sum=(values)=>values.reduce((n,x)=>n+BigInt(x),0n);
 const receiptSum=(rows,key)=>sum((rows??[]).map(x=>x[key]));
@@ -66,7 +69,7 @@ const stats=new Map(actors(world).map(([id,a])=>[id,{initialCents:a.moneyCents,e
 const report={schema:1,sha:process.env.GITHUB_SHA??null,name,mode,npcs,days,scenario,aid,donation,stressed,bankRules:world.foodBank?.rules??null,
  scope:'actual monthly-pay world; 24h headless commands, hybrid detail reconciled after each command, no browser/physical device measurements',
  decisionPolicy:'decline optional offers; cancel blocked food activity only via ordinary command; otherwise record the blockage without advancing forcibly',
- complete:false,accessProbes:[],decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
+ complete:false,morning,accessProbes:[],decisions:[],daily:[],intakeDays:[],blockage:null,errors:[]};
 const intake=()=>new Map(actors(world).map(([id,a])=>[id,intakeCheckpoint(id,a)]));
 let priorIntake=intake();
 function intakeDay(){
@@ -202,7 +205,7 @@ try{
     execute({type:'initiative.respond',accept:false});continue;
    }
    if(probeAt<probes.length&&clock()===probes[probeAt]){
-    report.accessProbes.push(forkBankAccess(world));
+    report.accessProbes.push(morning?runMorningBankVisit({execute,read:()=>world,morning}):forkBankAccess(world));
     probeAt++;
    }
    const next=probeAt<probes.length?Math.min(target,probes[probeAt]):target;
@@ -229,7 +232,7 @@ try{
  // Incomplete clock progress is explicitly reported and fails the audit.
  assert(report.complete,'Economic scenario stopped: '+JSON.stringify(report.blockage));
  assert.equal(probeAt,probes.length);
- if(probes.length)console.log('ALEX_BANK_ACCESS '+JSON.stringify({donation,observations:report.accessProbes}));
+ if(probes.length)console.log('ALEX_BANK_ACCESS '+JSON.stringify({donation,morning,observations:report.accessProbes}));
 }catch(e){
  report.errors.push(String(e?.stack??e));
  if(!report.blockage)report.blockage={minute:clock(),code:e.code??'AUDIT_FAILED'};

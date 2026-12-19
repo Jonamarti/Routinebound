@@ -41,9 +41,9 @@ export function forkBankAccess(canonical){
   assert.equal(foodQuantity(state.food,'bag'),bagBefore);
   const completed=run({type:'advance',minutes:state.timeline.activity.end-state.timeline.minute},'complete');
   if(!completed)return result;
-  const receipt=completed.aidReceipts?.find(r=>r.reason==='aid.collection'&&r.target==='p');
+  const receipt=completed.aidReceipts?.find(r=>r.reason==='aid.collection'&&r.actorId==='p');
   if(!receipt){
-   result.blocked={stage:'complete',code:completed.aidReceipts?.find(r=>r.target==='p')?.code??'NO_TRANSFER',
+   result.blocked={stage:'complete',code:completed.aidReceipts?.find(r=>r.actorId==='p')?.reason??'NO_TRANSFER',
     minute:state.timeline.minute,stock:stock()};
    return result;
   }
