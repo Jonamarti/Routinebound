@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
+import {enableMonthlyPayrollContributionEvidence} from '../web/domain/monthly-payroll.mjs';
 
 const due=31*1440; // 2030-02-01 00:00
 const options={deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true};
@@ -96,4 +97,28 @@ test('a late hybrid failure restores wages, receipts, clock and representation a
  const expected=advance(s,30).state;
  move(l,30);compare(l,expected);
  assert.equal(l.snapshot().monthlyPayroll.lastReceipt.payMinute,due);
+});
+
+
+test('opt-in work evidence agrees with compact execution and after save at an unpaid break',()=>{
+ const s=fixture(due-90,true);
+ for(const a of [s,...Object.values(s.population.actors)])
+  a.monthlyPayroll=enableMonthlyPayrollContributionEvidence(a.monthlyPayroll);
+ const l=createHybridPlayerTransactionLab(s,options);plan(l,3);
+ assert.equal(l.view('m').lod,3);
+ let expected=advance(s,30).state;
+ move(l,30);compare(l,expected);
+ assert.equal(expected.monthlyPayroll.contributionEvidence.settled,null);
+ const commands=[
+  ...(expected.timeline.activity?[{type:'activity.cancel'}]:[]),{type:'activity.start',id:'rest',duration:10},{type:'advance',minutes:10}];
+ for(const c of commands){expected=run(expected,c).state;exec(l,c);compare(l,expected);}
+ const restored=resume(l);plan(restored,3);
+ const finalCommands=[{type:'activity.start',id:'work',duration:50},{type:'advance',minutes:50}];
+ for(const c of finalCommands){
+  expected=run(expected,c).state;exec(l,c);exec(restored,c);compare(l,expected);compare(restored,expected);
+ }
+ assert.deepEqual(expected.monthlyPayroll.contributionEvidence.settled.spans,
+  [{from:due-90,to:due-60},{from:due-50,to:due}]);
+ assert.deepEqual(npcActor(expected,'m').monthlyPayroll.contributionEvidence.settled.spans,[{from:due-90,to:due}]);
+ assert.equal(expected.monthlyPayroll.contributionEvidence.settled.payMinute,due);
 });

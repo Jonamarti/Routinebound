@@ -7,6 +7,7 @@
 // paid presence. No agenda-derived entitlement, retroactive credit or float.
 import {validMinute,MAX_MINUTE} from './clock.mjs';
 import {validMoney,checkedAdd,settlePaidMinutes,economyRules} from './economy.mjs';
+import {newContributionEvidence,validateContributionEvidence,advanceContributionEvidence} from './payroll-contribution-evidence.mjs';
 
 const EPOCH=Date.UTC(2030,0,1),MS_PER_MINUTE=60000;
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -39,7 +40,8 @@ function previousPay(minute,payDay){
 const stateKeys=['version','payDay','activatedAt','throughMinute','pendingCents','remainder','lastReceipt'];
 const receiptKeys=['periodStartMinute','cutoffMinute','payMinute','amountCents'];
 export function validateMonthlyPayroll(s){
- check(fields(s,stateKeys)&&s.version===1&&dayValid(s.payDay)&&
+ const track=s!==null&&s!==undefined&&Object.hasOwn(s,'contributionEvidence');
+ check(fields(s,track?[...stateKeys,'contributionEvidence']:stateKeys)&&s.version===1&&dayValid(s.payDay)&&
   validMinute(s.activatedAt)&&validMinute(s.throughMinute)&&s.activatedAt<=s.throughMinute&&
   nonnegative(s.pendingCents)&&carryValid(s.remainder),'INVALID_MONTHLY_PAYROLL');
  const latest=previousPay(s.throughMinute,s.payDay),r=s.lastReceipt;
@@ -51,11 +53,18 @@ export function validateMonthlyPayroll(s){
   if(s.throughMinute===latest)check(s.pendingCents==='0','INVALID_MONTHLY_PAYROLL');
  }
  if(s.throughMinute===s.activatedAt)check(s.pendingCents==='0','INVALID_MONTHLY_PAYROLL');
+ if(track)validateContributionEvidence(s.contributionEvidence,s);
  return true;
 }
 export function createMonthlyPayroll({minute,payDay=1,remainder=0}){
  const s={version:1,payDay,activatedAt:minute,throughMinute:minute,pendingCents:'0',remainder,lastReceipt:null};
  validateMonthlyPayroll(s);return s;
+}
+// Lab opt-in only at initial activation: never infer a past work history.
+export function enableMonthlyPayrollContributionEvidence(s){
+ validateMonthlyPayroll(s);
+ check(s.throughMinute===s.activatedAt&&!Object.hasOwn(s,'contributionEvidence'),'PAYROLL_EVIDENCE_REQUIRES_NEW_PAYROLL');
+ return {...s,contributionEvidence:newContributionEvidence()};
 }
 export function monthlyPayrollView(s){
  validateMonthlyPayroll(s);
@@ -90,6 +99,10 @@ export function advanceMonthlyPayroll(s,liquidCents,{from,to,paidMinutes,practic
   next.pendingCents='0';next.lastReceipt={...receipt};
   if(receipt.amountCents!=='0')cashEntries.push({reason:'payroll.payment',target:'employer.abstract',
    minute:to,deltaCents:receipt.amountCents,beforeCents:liquidCents,afterCents:balance});
+ }
+ if(Object.hasOwn(s,'contributionEvidence')){
+  next.contributionEvidence=advanceContributionEvidence(s.contributionEvidence,
+   {from,to,paidMinutes,hourlyRateCents},receipt);
  }
  validateMonthlyPayroll(next);
  return {state:next,liquidCents:balance,accrual,receipt,cashEntries};

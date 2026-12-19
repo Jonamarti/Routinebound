@@ -57,3 +57,22 @@ in critical hunger on day 31, 318 versus 116 at least once in 35 days,
 no sampled zero-health actors in either arm. The bank arm completed 105
 NPC visits; Alex did not deliberately visit. The comparison does not isolate
 reserves vs aid, validate Android, or approve default balance.
+
+## F3: prospective evidence at the wage boundary (opt-in)
+
+The shared monthly payroll kernel can optionally track positive-rate elapsed
+intervals when every minute in that interval really accrued wages. Both
+detailed and compact engines already use that boundary. Breaks remain gaps;
+an aggregate with fewer paid than elapsed minutes records only a count of
+unlocated minutes, never a made-up sequence of work. The snapshot claims no
+history before enabling evidence and exposes the latest period only after a
+nonzero payroll settlement. Fractions and cash transfers retain their existing
+rules; an unsettled or zero-value period is not claim evidence.
+
+The option is only enabled on a fresh payroll in tests, not on live
+characters or existing saves. Exact intervals and the last sealed period can
+be saved/reloaded once prospectively enabled. This does not yet retain
+multiple closed months for eligibility, assign employment spells or submit a
+claim. Durability, retention and consumers must be specified before enabling
+for new games. Tests compare a real paid NPC and Alex including an unpaid
+break across both engines and hybrid reentry, without changing balances.
