@@ -1,6 +1,7 @@
 // Browser adapter for the minute laboratory. All gameplay mutations use
 // executeMinuteCommand; timers schedule commands but never own game time.
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame,minuteDurations,minuteActivities as activities} from './application/minute-engine.mjs';
+import {monthlyPayrollLines} from './ui/monthly-payroll-view.mjs';
 import {foodQuantity,preparedPortions,preparedPortionsAt} from './domain/minute-food.mjs';
 import {bankStock,foodAidCooldownRemaining,foodAidEligibility,foodAidServiceOpen} from './domain/food-bank.mjs';
 import {quotePhysicalTravel,walkingProgress,bicycleRules,bicycleAvailable,currentBicyclePosition,carAvailable,currentCarPosition,canCancelTravel} from './domain/walking.mjs';
@@ -285,7 +286,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
   $('world-plan').textContent=$('plan').textContent;
   const food=state.food;
-  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),el('p','Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p',food?'Las raciones preparadas no tienen un coste adicional al consumirlas.':'Comida de coste directo: '+formatEuros(economyRules.mealCost)+' € por ración.'));
+  $('economy-info').replaceChildren(el('p','Saldo disponible: '+formatEuros(state.moneyCents)+' €'),el('p','Salario por hora: '+formatEuros(economyRules.hourlyWage)+' €'),...monthlyPayrollLines(state).map(line=>el('p',line)),el('p','Gastos de vivienda diarios: '+formatEuros(economyRules.dailyHousing)+' €'),el('p',food?'Las raciones preparadas no tienen un coste adicional al consumirlas.':'Comida de coste directo: '+formatEuros(economyRules.mealCost)+' € por ración.'));
   $('food-enable').hidden=!!food;$('food-enable').disabled=busy||!!a||!!food;
   $('food-config').hidden=!food;$('food-save').disabled=busy||!!a||!food;
   $('food-target').disabled=$('food-budget').disabled=$('food-mode').disabled=busy||!!a||!food;

@@ -1635,3 +1635,26 @@ test('after a real bank visit, the panel explains cooldown without advancing or 
   assert.equal(x.state().foodBank.totalVisits,1);
  }finally{x.dispose();}
 });
+
+test('Economy renders only the current player payroll when the save already opted in',()=>{
+ const legacy=createMinuteGame({profile:'basic',food:true,walking:true,place:'work',minute:480});
+ const execute=(state,command)=>{const r=executeMinuteCommand(state,command);assert(r.ok,r.code);return r.state;};
+ let monthly=execute(legacy,{type:'payroll.monthly.enable'});
+ monthly=execute(monthly,{type:'activity.start',id:'work',duration:30});
+ monthly=execute(monthly,{type:'advance',minutes:15});
+ assert(BigInt(monthly.monthlyPayroll.pendingCents)>0n);
+ assert.equal(monthly.moneyCents,legacy.moneyCents);
+ for(const [state,hasMonthly] of [[legacy,false],[monthly,true]]){
+  const before=structuredClone(state),x=session({state});
+  try {
+   x.click('tab-economy');
+   const shown=x.get('economy-info').textContent;
+   if(hasMonthly){
+    assert.match(shown,/Salario devengado \(no disponible\): [1-9]/);
+    assert.match(shown,/Próximo corte y cobro: 01\/02\/2030 · 00:00/);
+    assert.match(shown,/Última nómina: Todavía no cobrada/);
+   }else assert.doesNotMatch(shown,/Salario devengado|Próximo corte y cobro|Última nómina/);
+   assert.deepEqual(x.state(),before);
+  }finally{x.dispose();}
+ }
+});
