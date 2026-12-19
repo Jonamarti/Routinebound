@@ -35,7 +35,7 @@ import {exactActorHorizon} from './actor-event-horizon.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
 import {createWorldBoundaryPlan} from './event-queue.mjs';
 import {foodBankRules} from '../domain/food-bank.mjs';
-import {aidActivity,aidActivityId,validateWorldFoodBank,enableWorldFoodBank,authorizeFoodBankVisit,settleFoodBankBoundary} from './food-bank-world.mjs';
+import {aidActivity,aidActivityId,validateWorldFoodBank,enableWorldFoodBank,authorizeFoodBankVisit,settleFoodBankBoundary,nextFoodBankBoundary,foodBankArrivals,planWorldNpcAid} from './food-bank-world.mjs';
 import {attachSecondary,validateSecondary,minuteAttention,shouldDrinkDuringActivity} from '../domain/secondary-actions.mjs';
 
 export const minuteDurations=Object.freeze({sleep:480,eat:25,hygiene:10,water:1,study:60,work:480,train:90,social:30,rest:60,travel:30});
@@ -55,7 +55,7 @@ const actionFor=(s,id)=>(s.food!=null||s.npcFood)&&id==='eat'?{...activities.eat
 const foodParams=(id,cmd)=>id==='domestic.buy'?{quantities:structuredClone(cmd.quantities)}:id==='domestic.cook'?{quantity:cmd.quantity}:{};
 const eligible=id=>id==='work'||Boolean(minuteActivities[id]?.skill);
 const known=id=>Object.hasOwn(minuteDurations,id);
-const knownActivity=(s,id)=>known(id)||id==='conversation'||(s.food!=null&&s.mobility!=null&&id===aidActivityId)||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
+const knownActivity=(s,id)=>known(id)||id==='conversation'||((s.food!=null||s.npcFood)&&s.mobility!=null&&id===aidActivityId)||(s.food!=null&&Object.hasOwn(foodActions,id))||(s.mobility!=null&&(id==='bicycle.buy'||carAction(id)));
 const validPlace=id=>!!districtPlace(id);
 const validPercent=n=>Number.isSafeInteger(n)&&n>=0&&n<=100;
 function check(ok,code){if(!ok)throw Object.assign(new Error(code),{code});}
@@ -746,7 +746,7 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
   const {population,encounters,relationships,npcSocial,foodBank,...actor}=state;
   const draft=executeMinuteActor(actor,command);
   if(!draft.ok)return {...draft,state};
-  const r=settleFoodBankBoundary(state,draft);
+  const r=draft;
   const advanced=stagePopulationBoundary(state,r,executeMinuteActor,npcDraft,metrics);
   const next={...r.state,population:advanced.population,...(relationships?{relationships}:{}),...(npcSocial?{npcSocial}:{})};
   let encounterCompleted=null;
@@ -775,8 +775,9 @@ function executeMinuteWorld(state,command,npcDraft=null,metrics=null){
     npcEncountersCompleted.push({...npcActive,minutes:npcActive.end-npcActive.start});
    }
   }
-  validateMinuteGameInternal(next,metrics,npcDraft);
-  return {...r,state:next,npcReports:advanced.reports,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
+  const settled=settleFoodBankBoundary(state,{...r,state:next,npcReports:advanced.reports});
+  validateMinuteGameInternal(settled.state,metrics,npcDraft);
+  return {...settled,...(encounters?{encounterCompleted}:{}),...(npcEncountersCompleted.length?{npcEncountersCompleted}:{})};
  }catch(e){return failure(state,e);}
 }
 
@@ -888,7 +889,8 @@ function executeMinuteCommandInternal(state,command,metrics=null){
    }
    check(false,'INVITATION_PENDING');
   }
-  const scan=!!policy?.enabled||!!state.npcSocial?.enabled;
+  const aidScan=!!state.foodBank&&!!state.population?.actors.m.npcFood;
+  const scan=!!policy?.enabled||!!state.npcSocial?.enabled||aidScan;
   if(!policy&&(!advancing||!scan))return executeMinuteWorld(state,command,null,metrics);
   const {initiative,...worldState}=state;
   if(!advancing||!scan){
@@ -906,12 +908,21 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   let current=worldState,nextPolicy=policy;
   const total={...emptyResult(worldState),npcReports:{},...(state.encounters?{encounterCompleted:null}:{})};
   while(current.timeline.minute<end){
-   const from=current.timeline.minute,stop=boundaries.nextMinute;
+   const from=current.timeline.minute,stop=aidScan?nextFoodBankBoundary(current,boundaries.nextMinute):boundaries.nextMinute;
+   const before=current;
    const r=executeMinuteWorld(current,{...command,minutes:stop-from},npcDraft,metrics);
    if(!r.ok)return {...failure(state,{code:r.code,message:r.error}),state};
    mergeAdvance(total,r);current=r.state;
+   const fixedBoundary=boundaries.reconcile(current.timeline.minute);
+   if(aidScan&&r.elapsed){
+    const arrivals=foodBankArrivals(before,current);
+    if(fixedBoundary||arrivals.length){
+     current=planWorldNpcAid(current,minuteActivities,(npc,cmd)=>executeMinuteActor(npc,cmd,undefined,false,npcDraft),fixedBoundary?null:arrivals);
+     total.state=current;
+    }
+   }
    if(r.code==='EVENT_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON')break;
-   if(boundaries.reconcile(current.timeline.minute)){
+   if(fixedBoundary){
     // A real player-facing question takes precedence at this boundary;
     // otherwise eligible NPCs may reserve their own meeting silently.
     const offer=proposeInvitation({...current,...(nextPolicy?{initiative:nextPolicy}:{})},activities,minuteDurations);
