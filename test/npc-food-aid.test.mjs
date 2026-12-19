@@ -4,8 +4,12 @@ import {createFoodBank,advanceFoodBank,settleFoodAidClaims,foodAidEligibility,ba
 import {createNpcFood,receiveNpcFoodAid} from '../web/domain/npc-food.mjs';
 import {createMinuteFood,foodRules,foodQuantity} from '../web/domain/minute-food.mjs';
 import {planNpcFoodAid} from '../web/domain/npc-food-aid-plan.mjs';
-import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities} from '../web/application/minute-engine.mjs';
-import {npcActor} from '../web/application/minute-population.mjs';
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities,advanceHybridPlayerPrefix,advanceHybridOwnedActor} from '../web/application/minute-engine.mjs';
+import {npcActor,advancePopulation} from '../web/application/minute-population.mjs';
+
+import {nextFoodBankBoundary} from '../web/application/food-bank-world.mjs';
+import {stageHybridFoodBankBoundary} from '../web/application/hybrid-food-bank-stage.mjs';
+import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
 
 const weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code+': '+r.error);return r;};
@@ -125,7 +129,7 @@ test('world validation rejects unbacked aggregate donations and a missing shared
  assert.throws(()=>reload(missing),{code:'AID_BANK_REQUIRED'});
 });
 
-test('two actual visits finishing together share the last package after spoilage; player cancellation preserves the NPC visit',()=>{
+function race(){
  const day=foodRules.vegetableMinutes;
  let s=world(day+465);
  s.moneyCents='0';
@@ -147,6 +151,11 @@ test('two actual visits finishing together share the last package after spoilage
  assert.equal(half.state.timeline.minute,day+501);
  assert.equal(half.state.foodBank.totalVisits,0);
  assert.equal(half.aidReceipts,undefined);
+ return {half,started,day};
+}
+
+test('two actual visits finishing together share the last package after spoilage; player cancellation preserves the NPC visit',()=>{
+ const {half,started,day}=race();
  const saved=JSON.stringify(half.state);
  const result=auto(reload(half.state),10);
  const uninterrupted=auto(started,20);
@@ -175,4 +184,71 @@ test('two actual visits finishing together share the last package after spoilage
  assert.deepEqual(afterCancel.aidReceipts,result.aidReceipts.slice(0,2));
  assert.deepEqual(afterCancel.state.foodBank,result.state.foodBank);
  assert.equal(JSON.stringify(half.state),saved);
+});
+
+test('shadow one pending visit frontier using isolated actor prefixes and one world settlement',()=>{
+ const {half,day}=race(), w=half.state, raw=JSON.stringify(w);
+ const from=w.timeline.minute, beforeBank=structuredClone(w.foodBank);
+ const until=nextFoodBankBoundary(w,from+30);
+ assert.equal(until,day+511);
+ const {foodBank,population,relationships,encounters,npcSocial,initiative,...actor}=w;
+ const m=npcActor(w,'m');
+ // Standalone hybrid NPC ingress is still expected to reject a visit:
+ // this test does not remove that guard or expose a new command.
+ assert.equal(advanceHybridOwnedActor(m,until-from).code,'AID_BANK_REQUIRED');
+ const contaminated=advanceHybridPlayerPrefix({...actor,foodBank},{type:'advance',minutes:until-from});
+ assert(contaminated.ok,contaminated.code);
+ assert.equal(contaminated.state.foodBank.throughMinute,from);
+ assert.notEqual(contaminated.state.timeline.minute,from);
+ // Therefore do not deserialise the institution into the actor prefix.
+ // Stage the same actual minute kernel for all actors, then apply the
+ // existing world bank transaction exactly once, exactly at the frontier.
+ const r=advanceHybridPlayerPrefix(actor,{type:'advance',minutes:until-from});
+ assert(r.ok,r.code);
+ assert.equal(Object.hasOwn(r.state,'foodBank'),false);
+ const npc=advancePopulation(population,from,r.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+ const prefix={...r,state:{...r.state,population:npc.population,relationships,
+  ...(encounters?{encounters}:{}),...(npcSocial?{npcSocial}:{}),...(initiative?{initiative}:{})},npcReports:npc.reports};
+ const bad=structuredClone(prefix);
+ bad.npcReports.m.activityMinutes['aid.collect']--;
+ assert.throws(()=>stageHybridFoodBankBoundary(w,bad),{code:'AID_COMPLETION_BOUNDARY'});
+ assert.equal(JSON.stringify(w),raw);
+ assert.deepEqual(w.foodBank,beforeBank);
+ let published=w;
+ const publish=fail=>{
+  const staged=stageHybridFoodBankBoundary(published,prefix);
+  if(fail){
+   staged.state.population.actors.m.moneyCents='777';
+   staged.state.foodBank.given.rice=999;
+   staged.privateAidReceipts[0].reason='injected';
+   throw Object.assign(new Error('late fault'),{code:'TEST_PRECOMMIT'});
+  }
+  published=staged.state;return staged;
+ };
+ const beforePrefix=JSON.stringify(prefix);
+ assert.throws(()=>publish(true),{code:'TEST_PRECOMMIT'});
+ assert.equal(JSON.stringify(published),raw);
+ assert.equal(JSON.stringify(prefix),beforePrefix);
+ const over={...prefix,elapsed:prefix.elapsed+1,state:{...prefix.state,timeline:{...prefix.state.timeline,minute:until+1}}};
+ assert.throws(()=>stageHybridFoodBankBoundary(w,over),{code:'HYBRID_AID_PREFIX'});
+ assert.throws(()=>stageHybridFoodBankBoundary(w,{...prefix,npcReports:{...prefix.npcReports,m:{...prefix.npcReports.m,elapsed:9}}}),{code:'HYBRID_AID_ACTOR_FRONTIER'});
+ const hand=publish(false);
+ const live=auto(reload(w),until-from);
+ assert.deepEqual(hand.state,live.state);
+ assert.deepEqual(hand.privateAidReceipts,live.aidReceipts);
+ assert.deepEqual(hand.playerAidReceipts,[{reason:'aid.denied',minute:day+511,from:day+491,code:'AID_STOCK'}]);
+ assert.deepEqual(published,live.state);
+ const cancelNpc={...w,population:{...w.population,actors:{...w.population.actors,m:{...w.population.actors.m,activity:null}}}};
+ const npcAfter=advancePopulation(cancelNpc.population,from,r.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+ const playerWin=stageHybridFoodBankBoundary(cancelNpc,{...prefix,state:{...prefix.state,population:npcAfter.population},npcReports:npcAfter.reports});
+ assert.deepEqual(playerWin.playerAidReceipts,[{reason:'aid.collection',minute:day+511,from:day+491,
+  quantities:{rice:4,vegetables:4},costCents:'0'}]);
+ playerWin.playerAidReceipts[0].quantities.rice=99;
+ assert.equal(playerWin.privateAidReceipts.find(e=>e.reason==='aid.collection').quantities.rice,4);
+ assert.equal(playerWin.state.food.aidReceived.rice,4);
+ assert.equal(JSON.stringify(w),raw);
+ const withSocial=world(day+480);
+ const enabled=run(withSocial,{type:'npcSocial.configure',enabled:true}).state;
+ assert.throws(()=>createHybridPlayerTransactionLab(enabled),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
+ assert.throws(()=>loadHybridPlayerTransactionLab(JSON.stringify(enabled)),{code:'HYBRID_FOOD_BANK_UNSUPPORTED'});
 });
