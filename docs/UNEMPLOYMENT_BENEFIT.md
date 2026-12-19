@@ -122,3 +122,13 @@ No se registra ningún evento desde los motores ni se conecta este historial
 al adjudicador. Antes de conectarlo, validar la procedencia de eventos y decidir
 cómo tratar empleo previo desconocido y continuidad, suspensión o reanudación
 de prestaciones. No se inventan altas previas en partidas ni se abona dinero.
+
+## F7: decisión a partir de historial y nómina (laboratorio)
+
+El adaptador no acepta un estado laboral proporcionado por la interfaz. Lee
+la evidencia de ese actor al solicitar y al decidir; todo periodo laboral
+desconocido en esas dos consultas mantiene la solicitud pendiente, sin consumir
+derechos. Una alta posterior no se lee retroactivamente. Si la situación es
+conocida, conserva las reglas previas de plazo, cambio de tramo de desempleo y
+cotizaciones realmente liquidadas. No conecta actores, contratación, economía,
+suspensión de pagos ni migración al mundo en vivo.

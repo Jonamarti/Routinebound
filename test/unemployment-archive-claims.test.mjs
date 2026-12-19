@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {advanceMonthlyPayroll,createMonthlyPayroll,enableMonthlyPayrollContributionEvidence} from '../web/domain/monthly-payroll.mjs';
 import {createContributionArchive,archiveSettledContributionPeriod} from '../web/domain/contribution-archive.mjs';
 import {createUnemploymentClaims,recordUnemploymentApplication,recordUnemploymentDecisionFromArchive,
- settleRecordedUnemployment} from '../web/domain/unemployment-claims.mjs';
+ recordUnemploymentDecisionFromHistory,settleRecordedUnemployment} from '../web/domain/unemployment-claims.mjs';
+
+import {createEmploymentHistory,recordEmploymentEvent} from '../web/domain/employment-history.mjs';
 
 const payday=31*1440, second=59*1440, start=payday-60;
 const policy={id:'test',lookbackMinutes:60,minimumContributionMinutes:30,decisionDelayMinutes:2};
@@ -69,4 +71,32 @@ test('delay, already employed, and an empty epoch window are decided without req
  assert.equal(decide(l,query(null,{minute:payday+2})).reason,'decision_delay');
  assert.equal(decide(l,query(null,{employment:{status:'employed',sinceMinute:payday}})).reason,'employed');
  assert.equal(decide(open('p',0),query(null,{since:0})).reason,'insufficient_contributions');
+});
+
+test('employment and payroll archives jointly support one decision without inventing employment',()=>{
+ const l=open(),data=fixture();
+ const update=(h,eventId,kind,minute,relationshipId,more={})=>recordEmploymentEvent(h,
+  {actorId:'p',eventId,kind,minute,relationshipId,...more}).history;
+ const empty=createEmploymentHistory('p');
+ const hired=update(empty,'hire','hire',start,'shop');
+ const lost=update(hired,'lost','separate',payday,'shop');
+ const laterRehire=update(lost,'later','hire',payday+5,'other');
+ const decideByHistory=(history,extra={})=>recordUnemploymentDecisionFromHistory(l,'c',
+  {...query(data.first),history,...extra});
+ for(const h of [null,empty,update(empty,'late','hire',payday+3,'shop')]){
+  assert.deepEqual(decideByHistory(h),{status:'pending',reason:'missing_employment_history',ledger:l});
+ }
+ assert.throws(()=>decideByHistory(createEmploymentHistory('other')),{code:'CLAIM_EMPLOYMENT_ACTOR_MISMATCH'});
+ assert.deepEqual(decideByHistory(lost,{archive:null}),
+  {status:'pending',reason:'missing_contribution_period',ledger:l});
+ assert.equal(decideByHistory(lost,{minute:payday+2}).reason,'decision_delay');
+ const restored=JSON.parse(JSON.stringify(laterRehire));
+ const award=decideByHistory(restored,{employment:{status:'employed',sinceMinute:start}});
+ assert.equal(award.status,'awarded');
+ assert.deepEqual(award.ledger.claims[0].used,[{from:start,to:start+30}]);
+ assert.equal(decideByHistory(laterRehire,{minute:payday+5}).reason,'employed');
+ const moved=update(hired,'transfer','transfer',payday,'shop',{nextRelationshipId:'other'});
+ assert.equal(decideByHistory(moved).reason,'employed');
+ const differentSpell=update(laterRehire,'nextLoss','separate',payday+6,'other');
+ assert.equal(decideByHistory(differentSpell,{minute:payday+6}).reason,'not_unemployed_at_application');
 });

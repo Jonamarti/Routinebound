@@ -5,6 +5,7 @@ import {countQualifyingMinutes,fileUnemploymentClaim,resolveUnemploymentClaim,
  settleUnemploymentBenefit,unemploymentDecisionReadiness,validateUnemploymentAward} from './unemployment-benefit.mjs';
 
 import {contributionArchiveWindow,validateContributionArchive} from './contribution-archive.mjs';
+import {employmentAt} from './employment-history.mjs';
 
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const byStart=(a,b)=>a.from-b.from||a.to-b.to;
@@ -137,6 +138,24 @@ export function recordUnemploymentDecisionFromArchive(ledger,claimId,{archive,..
  if(evidence.coverage==='missing_period')return hold('missing_contribution_period');
  if(evidence.coverage==='unlocated_work')return hold('unlocated_contribution_work');
  return decide(evidence.spans);
+}
+
+// #124 F7: derive employment at the two relevant instants. Missing
+// evidence is pending, not a fictional loss of work or a reason to deny.
+// Deliberately inactive: no engine currently supplies accepted job events.
+export function recordUnemploymentDecisionFromHistory(ledger,claimId,{archive,history,policy,minute,schedule}) {
+ validateUnemploymentClaims(ledger);
+ const [,record]=current(ledger,claimId);
+ if(record.status!=='pending')return {status:'already_decided',reason:record.reason,ledger};
+ const application=record.application;
+ check(validMinute(minute)&&minute>=application.applicationMinute,'INVALID_BENEFIT_APPLICATION');
+ if(history!=null)check(history.actorId===application.actorId,'CLAIM_EMPLOYMENT_ACTOR_MISMATCH');
+ const pending=()=>({status:'pending',reason:'missing_employment_history',ledger});
+ if(history==null)return pending();
+ const filed=employmentAt(history,application.applicationMinute);
+ const now=employmentAt(history,minute);
+ if(filed.status==='unknown'||now.status==='unknown')return pending();
+ return recordUnemploymentDecisionFromArchive(ledger,claimId,{archive,policy,minute,schedule,employment:now});
 }
 
 export function settleRecordedUnemployment(ledger,claimId,cash) {
