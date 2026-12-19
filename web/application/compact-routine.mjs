@@ -7,6 +7,7 @@ import {validMinute,addMinutes,nextBoundary,MINUTES_PER_DAY,MINUTES_PER_WEEK} fr
 import {validateTimeline} from '../domain/timeline.mjs';
 import {validMoney,canAfford,settlePaidMinutes,settleMinuteEnd} from '../domain/economy.mjs';
 import {validateMonthlyPayroll,advanceMonthlyPayroll} from '../domain/monthly-payroll.mjs';
+import {validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {advanceMinuteNeeds,validateMinuteNeeds,minuteNeedEffects} from '../domain/minute-needs.mjs';
 import {secondaryAvailable,automaticHydrationThreshold} from '../domain/secondary-actions.mjs';
 import {planMinuteRoutine} from '../domain/minute-routines.mjs';
@@ -29,7 +30,8 @@ export function actorView(record,pool){
   mobility:{version:1,position:record.position},food:null,event:null,
   week:pool.template(record.agendaId).week,servedSlot:record.servedSlot,
   needs:record.needs,moneyCents:record.moneyCents,payrollRemainder:record.payrollRemainder,
-  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{})};
+  ...(Object.hasOwn(record,'monthlyPayroll')?{monthlyPayroll:record.monthlyPayroll}:{}),
+  ...(Object.hasOwn(record,'npcFood')?{npcFood:record.npcFood}:{})};
 }
 function allowedActivity(a,catalog){
  if(a===null)return true;
@@ -49,6 +51,10 @@ function validateRecord(r,pool,catalog){
   validateMonthlyPayroll(r.monthlyPayroll);
   check(r.monthlyPayroll.throughMinute===r.minute&&r.payrollRemainder===0,'MONTHLY_PAYROLL_CLOCK');
  }
+ if(Object.hasOwn(r,'npcFood')){
+  validateNpcFood(r.npcFood,r.minute);
+  if(r.activity?.id==='eat')check(r.npcFood.reserve>0,'NPC_FOOD_UNAVAILABLE');
+ }
  validateTimeline({minute:r.minute,activity:r.activity});validateMinuteNeeds(r.needs);
  const view=actorView(r,pool);validateWalkingState(view);
  if(r.activity)check(activityAllowedAtPlace(view,r.activity.id,catalog[r.activity.id]),'WRONG_LOCATION');
@@ -66,7 +72,8 @@ export function compactRoutineResident(id,actor,pool,catalog){
  const r={id,agendaId:pool.intern(actor.week),minute:actor.timeline.minute,place:actor.place,
   position:clone(actor.mobility.position),activity:clone(actor.timeline.activity),servedSlot:actor.servedSlot,
   sites,needs:clone(actor.needs),moneyCents:actor.moneyCents,payrollRemainder:actor.payrollRemainder,
-  ...(Object.hasOwn(actor,'monthlyPayroll')?{monthlyPayroll:clone(actor.monthlyPayroll)}:{})};
+  ...(Object.hasOwn(actor,'monthlyPayroll')?{monthlyPayroll:clone(actor.monthlyPayroll)}:{}),
+  ...(Object.hasOwn(actor,'npcFood')?{npcFood:clone(actor.npcFood)}:{})};
  return validateRecord(r,pool,catalog);
 }
 export function compactRoutinePosition(record){
@@ -75,7 +82,11 @@ export function compactRoutinePosition(record){
 function begin(r,pool,catalog,durations,report){
  const view=actorView(r,pool),p=planMinuteRoutine(view,catalog,durations),a=catalog[p.id];
  check(supported.has(p.id)&&a&&integer(p.duration,1,MINUTES_PER_WEEK),'COMPACT_DETAILED_REQUIRED');
- check(activityAllowedAtPlace(view,p.id,a)&&canAfford(r.moneyCents,a.costCents??'0'),'COMPACT_DETAILED_REQUIRED');
+ check(activityAllowedAtPlace(view,p.id,a)&&canAfford(r.moneyCents,r.npcFood&&p.id==='eat'?'0':a.costCents??'0'),'COMPACT_DETAILED_REQUIRED');
+ if(r.npcFood&&p.id==='eat'){
+  const meal=prepareNpcMeal(r.npcFood,r.moneyCents,r.minute);
+  r.npcFood=meal.state;r.moneyCents=meal.liquidCents;addLedger(report,meal.receipts);
+ }
  const activity={id:p.id,start:r.minute,end:addMinutes(r.minute,p.duration),practicePercent:p.id==='work'||a.skill?100:0};
  if(Object.hasOwn(p,'routineSlot'))activity.routineSlot=p.routineSlot;
  if(p.id==='travel'){
@@ -131,7 +142,8 @@ function settle(r,to,drink,catalog,report){
    hourlyRateCents:descriptor.incomeCents??'0',remainder:r.payrollRemainder});
   balance=pay.balance;r.payrollRemainder=pay.remainder;addLedger(report,pay.entries);
  }
- const end=settleMinuteEnd(balance,a.id,descriptor,to,completed);
+ const end=settleMinuteEnd(balance,a.id,r.npcFood&&a.id==='eat'?{...descriptor,costCents:'0'}:descriptor,to,completed);
+ if(completed&&r.npcFood&&a.id==='eat')r.npcFood=consumeNpcMeal(r.npcFood,to);
  r.needs=needs;r.moneyCents=end.balance;r.minute=to;
  addLedger(report,end.entries);
  report.elapsed+=elapsed;report.paid+=paidMinutes;
@@ -203,6 +215,7 @@ export function advanceCompactRoutines(initial,pool,catalog,durations,until,{aut
    Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===report.elapsed,'COMPACT_TIME_CONSERVATION');
   check(Object.values(report.ledger).reduce((a,b)=>a+BigInt(b),0n)===BigInt(r.moneyCents)-BigInt(source.moneyCents),
    'COMPACT_MONEY_CONSERVATION');
+  if(r.npcFood)check(BigInt(r.npcFood.totalSpentCents)-BigInt(source.npcFood.totalSpentCents)===-BigInt(report.ledger['npc.food.purchase']??'0'),'NPC_FOOD_MONEY_CONSERVATION');
   if(r.monthlyPayroll){
    const p=report.payroll??{accruedCents:'0',paidCents:'0'};
    check(BigInt(r.monthlyPayroll.pendingCents)-BigInt(source.monthlyPayroll.pendingCents)===BigInt(p.accruedCents)-BigInt(p.paidCents)&&
