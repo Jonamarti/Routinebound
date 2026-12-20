@@ -88,7 +88,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  select('action',entries.filter(([id])=>id!=='travel'),'water');
  select('talk-mode',[['exclusive','Solo conversar'],['secondary','Conversar durante la actividad']],'exclusive');
  select('talk-duration',conversationDurations.map(n=>[n,n+' min']),'5');
- select('destination',districtPlaces.map(p=>[p.id,p.name]),state.timeline.activity?.route?.mode==='bus'?state.timeline.activity.destination:'work');
+ select('destination',districtPlaces.map(p=>[p.id,p.name]),state.timeline.activity?.id==='travel'?state.timeline.activity.destination:'work');
  select('travel-mode',[['walk','A pie'],['bike','Bicicleta'],['car','Coche'],['bus','Autobús L1']],'walk');
  $('car-litres').value='10';
  select('auto-fuel-mode',[['manual','Solo manual'],['auto','Automático']],fuelPolicyAt(state).enabled?'auto':'manual');
