@@ -13,6 +13,7 @@ import {fuelPolicyAt,essentialReserveCents,autoFuelRules} from './domain/fuel-bu
 import {forecastFuelDemand} from './domain/minute-fuel-plan.mjs';
 import {isFoodBlock} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
+import {createPausedJumpStorage} from './ui/paused-jump-storage.mjs';
 import {perceivedNpcName} from './domain/npc-identities.mjs';
 import {activePopulationIds,neighborhoodEnabled,generatedNeighborhoodEnabled,districtPopulationEnabled,cityPopulationEnabled,urbanPopulationEnabled,studentEmploymentEnabled} from './application/minute-population.mjs';
 import {secondaryAvailable} from './domain/secondary-actions.mjs';
@@ -43,12 +44,13 @@ const labels={AID_BANK_REQUIRED:'Activa primero el banco de alimentos.',AID_ALRE
 
 export function mountMinuteLab({doc=globalThis.document,storage=globalThis.localStorage,
  schedule=(fn,ms)=>setTimeout(fn,ms),unschedule=id=>clearTimeout(id),
+ jumpStorage=createPausedJumpStorage(),
  confirmReset=()=>globalThis.confirm('¿Reiniciar únicamente la partida granular?'),
  confirmRoutine=message=>globalThis.confirm(message)}={}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
- let expectedStoredRaw,staleStorage=false,travelFinishDestination=null;
+ let expectedStoredRaw,staleStorage=false,travelFinishDestination=null,recoverableJump=false,recoveringJump=false,disposed=false;
  try{
   const raw=storage.getItem(minuteSaveKey);expectedStoredRaw=raw;
   if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
@@ -61,7 +63,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    if(expectedStoredRaw===undefined)return null;
    if(storage.getItem(minuteSaveKey)===expectedStoredRaw)return true;
   }catch{return null;}
-  staleStorage=true;locked=true;target=null;
+  staleStorage=true;locked=true;target=null;discardJump();
   storageWarning='Otra pestaña cambió el guardado granular. No se ha sobrescrito la partida. Recarga para seguir con el guardado actual.';
   return false;
  }
@@ -72,6 +74,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    const raw=JSON.stringify(state);storage.setItem(minuteSaveKey,raw);expectedStoredRaw=raw;storageWarning='';
   }catch{storageWarning='No se ha podido guardar localmente; el progreso sigue en memoria.';}
   return true;
+ }
+ function discardJump(){recoverableJump=false;jumpStorage.discard();}
+ function rememberJump(){
+  if(!recoverableJump||locked||storageWarning||target===null){discardJump();return;}
+  void jumpStorage.remember(expectedStoredRaw,target,state.timeline.minute);
  }
  function select(id,options,initial){
   $(id).replaceChildren(...options.map(([value,label])=>{const n=el('option',label);n.value=String(value);return n;}));
@@ -139,8 +146,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const r=apply({type:'routine.advance',minutes:Math.min(n,left)});
   if(!r.ok){stop();render();return;}
   collect(r);
-  if(target!==null&&state.timeline.minute>=target)target=null;
+  if(target!==null&&state.timeline.minute>=target){target=null;discardJump();}
   if(r.code==='EVENT_PENDING'||r.code==='INVITATION_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'){
+   if(mode==='fast'&&target!==null&&(r.code==='EVENT_PENDING'||r.code==='INVITATION_PENDING')){
+    recoverableJump=true;rememberJump();
+   }
    stop(labels[r.code]);render();return;
   }
   if(mode==='fast'&&target===null){
@@ -169,16 +179,17 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   return p.remaining;
  }
  function fast(minutes,{fromAuto=false}={}){
-  if(locked||state.event||state.initiative?.pending||(mode!==null&&!(fromAuto&&mode==='auto')))return;
+  if(locked||recoveringJump||state.event||state.initiative?.pending||(mode!==null&&!(fromAuto&&mode==='auto')))return;
   try{target=addMinutes(state.timeline.minute,minutes);}
   catch{status=labels.CLOCK_HORIZON;render();return;}
+  discardJump();
   if(mode==='auto')stop(); // invalidate the scheduled automatic tick
   newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);return true;
  }
  function manual(command,{clearTarget=false}={}){
-  if(locked||mode)return;
+  if(locked||recoveringJump||mode)return;
   const r=apply(command);
-  if(r.ok){if(clearTarget){target=null;report=null;}status=command.type==='foodBank.enable'?'Banco de alimentos experimental activado.':command.type==='foodBank.collect'?'Recogida iniciada. Avanza el reloj para recibir los ingredientes.':command.type==='neighborhood.expandUrban'?'Cincuenta habitantes incorporados al nuevo distrito.':command.type==='neighborhood.expandCity'?'Veinticinco habitantes incorporados al distrito.':command.type==='studentEmployment.enable'?'Turnos parciales de estudiantes asignados desde este momento.':command.type==='neighborhood.expandDistrict'?'Quince habitantes incorporados al distrito.':command.type==='neighborhood.generate'?'Seis habitantes generados incorporados al barrio.':command.type==='neighborhood.enable'?'Nuevos vecinos incorporados al barrio.':command.type==='npcSocial.configure'?(command.enabled?'Encuentros autónomos entre NPC activados.':'No se iniciarán nuevos encuentros entre NPC.'):command.type==='hydration.configure'?(command.enabled?'Hidratación simultánea automática activada.':'Hidratación simultánea automática desactivada.'):command.type==='initiative.configure'?(command.enabled?'Propuestas de conversación activadas.':'Propuestas de conversación desactivadas.'):command.type==='initiative.respond'?(command.accept?'Conversación iniciada. Puedes reanudar el reloj.':'Has declinado la propuesta. Puedes continuar.'):command.type==='relationships.enable'?'Relaciones dinámicas activadas sin alterar el historial.':command.type==='encounter.start'?'Conversación iniciada. El reloj avanza para ambos.':command.type==='activity.cancel'||command.type==='encounter.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='population.enable'?'Elena y Sara ya siguen sus propias rutinas.':command.type==='transit.configure'?'Configuración de autobús guardada.':command.type==='fuel.configure'?'Configuración de repostaje guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
+  if(r.ok){if(clearTarget){target=null;report=null;discardJump();}else if(recoverableJump)rememberJump();status=command.type==='foodBank.enable'?'Banco de alimentos experimental activado.':command.type==='foodBank.collect'?'Recogida iniciada. Avanza el reloj para recibir los ingredientes.':command.type==='neighborhood.expandUrban'?'Cincuenta habitantes incorporados al nuevo distrito.':command.type==='neighborhood.expandCity'?'Veinticinco habitantes incorporados al distrito.':command.type==='studentEmployment.enable'?'Turnos parciales de estudiantes asignados desde este momento.':command.type==='neighborhood.expandDistrict'?'Quince habitantes incorporados al distrito.':command.type==='neighborhood.generate'?'Seis habitantes generados incorporados al barrio.':command.type==='neighborhood.enable'?'Nuevos vecinos incorporados al barrio.':command.type==='npcSocial.configure'?(command.enabled?'Encuentros autónomos entre NPC activados.':'No se iniciarán nuevos encuentros entre NPC.'):command.type==='hydration.configure'?(command.enabled?'Hidratación simultánea automática activada.':'Hidratación simultánea automática desactivada.'):command.type==='initiative.configure'?(command.enabled?'Propuestas de conversación activadas.':'Propuestas de conversación desactivadas.'):command.type==='initiative.respond'?(command.accept?'Conversación iniciada. Puedes reanudar el reloj.':'Has declinado la propuesta. Puedes continuar.'):command.type==='relationships.enable'?'Relaciones dinámicas activadas sin alterar el historial.':command.type==='encounter.start'?'Conversación iniciada. El reloj avanza para ambos.':command.type==='activity.cancel'||command.type==='encounter.cancel'?'Actividad cancelada.':command.type==='event.resolve'?'Decisión resuelta.':command.type.startsWith('routine.')?'Rutina guardada.':command.type.startsWith('food.')?'Configuración de alimentación guardada.':command.type==='population.enable'?'Elena y Sara ya siguen sus propias rutinas.':command.type==='transit.configure'?'Configuración de autobús guardada.':command.type==='fuel.configure'?'Configuración de repostaje guardada.':command.type==='mobility.configure'?'Preferencia de transporte guardada.':command.type==='mobility.enable'?'Red peatonal activada.':command.type==='travel.redirect'?'Destino cambiado desde la posición actual.':'Actividad iniciada. Puedes avanzar el reloj.';}
   render();return r;
  }
  function bars(id,values,names){
@@ -194,7 +205,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const control=$('food-buy'),note=$('food-buy-note');
   control.disabled=true;
   note.textContent='';
-  if(locked||state.event||state.initiative?.pending||mode!==null||state.timeline.activity||!state.food||state.place!=='work')return;
+  if(locked||recoveringJump||state.event||state.initiative?.pending||mode!==null||state.timeline.activity||!state.food||state.place!=='work')return;
   const id='domestic.buy',params={quantities:buyQuantities()};
   const {food,timeline:{minute},place,moneyCents,monthlyPayroll}=state;
   try{
@@ -218,7 +229,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const control=$('food-cook'),note=$('food-cook-note');
   control.disabled=true;
   note.textContent='';
-  if(locked||state.event||state.initiative?.pending||mode!==null||state.timeline.activity||!state.food||state.place!=='home')return;
+  if(locked||recoveringJump||state.event||state.initiative?.pending||mode!==null||state.timeline.activity||!state.food||state.place!=='home')return;
   const id='domestic.cook',params={quantity:Number($('food-cook-quantity').value)};
   const {food,timeline:{minute},place,moneyCents,monthlyPayroll}=state;
   try{
@@ -248,13 +259,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('remaining').textContent=p?duration(p.remaining)+' restantes de '+duration(p.duration):'La rutina elegirá la próxima actividad al avanzar.';
   if(a?.route){const route=walkingProgress(a.route,p.elapsed);$('remaining').textContent+=' · '+route.remainingMeters+' m '+travelLabel(a.route.mode);
    if(a.route.mode==='bus')$('remaining').textContent+=' · '+({walk:'A pie',wait:'Esperando en la parada',ride:a.transitFarePaid?'A bordo':'Listo para subir',dwell:'En una parada'}[route.phase]??'Llegada');}
-  const pending=!!state.event,offer=state.initiative?.pending,busy=locked||pending||!!offer||mode!==null;
+  const pending=!!state.event,offer=state.initiative?.pending,busy=locked||recoveringJump||pending||!!offer||mode!==null;
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
   $('reset').disabled=staleStorage;
   for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
   $('pause').disabled=mode===null;
-  $('finish').disabled=locked||pending||!!offer||mode==='fast'||!a;
+  $('finish').disabled=locked||recoveringJump||pending||!!offer||mode==='fast'||!a;
   $('finish').textContent=a?.id==='sleep'?'Hasta despertar':'Hasta terminar actividad';
   $('resume').disabled=busy||target===null;$('cancel').disabled=busy||!a||!canCancelTravel(state);
   const secondary=a?.secondary;
@@ -263,11 +274,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('secondary-status').textContent=secondary?(secondary.id==='water'?'Bebiendo agua':'Conversando con '+perceivedNpcName(state,state.encounters.active.npcId))+' · '+duration(secondary.end-state.timeline.minute)+' restantes (simultáneos).':a?'Sin acción secundaria.':'';
   $('event').hidden=!pending;
   $('event-text').textContent=pending?(state.event==='project'?'Sara propone un proyecto.':'Sesión especial de judo.')+' ¿Invertir '+formatEuros(economyRules.opportunityCost)+' €?':'';
-  $('accept').disabled=locked||!pending||!canAfford(state.moneyCents,economyRules.opportunityCost);
-  $('reject').disabled=locked||!pending;
+  $('accept').disabled=locked||recoveringJump||!pending||!canAfford(state.moneyCents,economyRules.opportunityCost);
+  $('reject').disabled=locked||recoveringJump||!pending;
   $('invitation').hidden=!offer;
   $('invitation-text').textContent=offer?perceivedNpcName(state,offer.npcId)+' te propone conversar durante '+offer.duration+' min'+(offer.mode==='secondary'?' sin detener vuestra actividad. El salario no cambia; la atención se comparte.':'.')+' ¿Te apetece?':'';
-  $('invitation-accept').disabled=$('invitation-decline').disabled=locked||!!mode||!offer;
+  $('invitation-accept').disabled=$('invitation-decline').disabled=locked||recoveringJump||!!mode||!offer;
   const choiceId=$('action').value,choice=activities[choiceId],wrong=!!choice&&!activityAllowedAtPlace(state,choiceId,choice);
   const prepared=state.food!=null&&$('action').value==='eat';
   const affordable=choice&&(prepared?preparedPortionsAt(state.food,state.timeline.minute+minuteDurations.eat)>0:canAfford(state.moneyCents,choice.costCents??'0'));
@@ -449,7 +460,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  }
  const shell=mountMinuteShell({doc,getState:()=>state,render,
   getAvailability:(id,mode)=>mode==='secondary'?secondaryEncounterAvailability(state,id):encounterAvailability(state,id,activities,minuteDurations),
-  isBusy:()=>locked||!!state.event||!!state.initiative?.pending||mode!==null,
+  isBusy:()=>locked||recoveringJump||!!state.event||!!state.initiative?.pending||mode!==null,
   onTalk:(npcId,duration,mode)=>manual({type:'encounter.start',npcId,duration,...(mode==='secondary'?{mode}:{})},{clearTarget:true})});
  $('talk-duration').onchange=$('talk-mode').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
@@ -464,9 +475,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    travelFinishDestination=destination;$('status').focus();
   }
  };
- $('auto').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
+ $('auto').onclick=()=>{if(locked||recoveringJump||mode||state.event||state.initiative?.pending)return;target=null;discardJump();newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
- $('resume').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
+ $('resume').onclick=()=>{if(locked||recoveringJump||mode||state.event||state.initiative?.pending||target===null)return;discardJump();if(!report)newReport();mode='fast';status='Reanudando salto…';render();queue(0);};
  $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
  // A focused command becomes disabled on success; give keyboard or
  // assistive-technology activation a visible next control instead of BODY.
@@ -518,7 +529,20 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook-quantity').oninput=renderCook;
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});
- $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});locked=false;target=null;report=null;status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
+ $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});locked=false;recoveringJump=false;target=null;report=null;discardJump();status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
+ if(!locked&&typeof expectedStoredRaw==='string'&&jumpStorage.canRestore(state.timeline.minute)){
+  const raw=expectedStoredRaw;
+  recoveringJump=true;status='Comprobando el salto guardado…';
+  void jumpStorage.restore(raw,state.timeline.minute).then(savedTarget=>{
+   if(disposed||!recoveringJump)return;
+   recoveringJump=false;
+   status='Listo para avanzar.';
+   if(savedTarget!==null&&expectedStoredRaw===raw&&storageCurrent()===true){
+    target=savedTarget;recoverableJump=true;status='Salto guardado. Reanuda cuando quieras.';
+   }else discardJump();
+   render();
+  });
+ }
  render();
- return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>stop()};
+ return {getState:()=>structuredClone(state),getTarget:()=>target,isRunning:()=>mode!==null,dispose:()=>{disposed=true;stop();}};
 }
