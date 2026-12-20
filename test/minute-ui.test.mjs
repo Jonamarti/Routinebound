@@ -24,7 +24,7 @@ class Element{
  focus(){this.focused=true;}
  click(){if(!this.disabled)this.onclick?.();}
 }
-function session({state,data,failWrite=false,confirmReset=()=>true}={}){
+function session({state,data,failWrite=false,confirmReset=()=>true,jumpStorage}={}){
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
  function find(node,id){if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
  const doc={activeElement:null,getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>enableFocus(new Element())};
@@ -38,7 +38,7 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  if(state)data.set(minuteSaveKey,JSON.stringify(state));
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Error('quota');data.set(k,v);}};
  let serial=0;const queue=new Map();
- const app=mountMinuteLab({doc,storage,confirmReset,confirmRoutine:()=>true,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
+ const app=mountMinuteLab({doc,storage,confirmReset,jumpStorage,confirmRoutine:()=>true,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
  const get=id=>doc.getElementById('m-'+id);
  function step(){
   const item=queue.entries().next().value;
@@ -166,6 +166,31 @@ test('fast-forward stops on an event, retains its target and resumes only explic
   assert.equal(x.state().timeline.minute,60);assert.equal(x.state().event,null);
   assert.equal(x.state().moneyCents,'44000');assert.equal(x.app.getTarget(),null);
  }finally{x.dispose();}
+});
+test('rehydrating a paused event blocks early choice and never advances without Resume',async()=>{
+ const initial=createMinuteGame({place:'school',week:Array.from({length:7},()=>Array(24).fill('study'))});
+ initial.skills.coding=4.99;initial.memory.coding=4.99;
+ const paused=executeMinuteCommand(initial,{type:'routine.advance',minutes:60}).state;
+ assert.equal(paused.event,'project');
+ for(const reset of [false,true]){
+  let release, discarded=0;
+  const jumpStorage={canRestore:()=>true,restore:()=>new Promise(resolve=>release=resolve),discard:()=>{discarded++;},remember(){}};
+  const x=session({state:paused,jumpStorage});
+  try{
+   assert.equal(x.get('accept').disabled,true);x.get('accept').onclick();
+   assert.deepEqual(x.state(),paused);
+   if(reset)x.click('reset');
+   release(60);await Promise.resolve();
+   assert.equal(x.queue.size,0);
+   if(reset){assert.equal(x.app.getTarget(),null);assert.equal(x.state().timeline.minute,0);assert.ok(discarded);}
+   else{
+    assert.equal(x.app.getTarget(),60);assert.equal(x.get('resume').disabled,true);
+    x.click('accept');assert.equal(x.state().moneyCents,'44000');assert.equal(x.queue.size,0);
+    x.click('resume');x.drain();assert.equal(x.state().timeline.minute,60);
+    assert.equal(x.state().moneyCents,'44000');
+   }
+  }finally{x.dispose();}
+ }
 });
 test('auto mode uses selected simulated minutes per second and pauses immediately',()=>{
  const x=session({state:createMinuteGame({profile:'basic'})});
