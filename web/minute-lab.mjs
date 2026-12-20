@@ -48,7 +48,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
- let expectedStoredRaw,staleStorage=false;
+ let expectedStoredRaw,staleStorage=false,travelFinishDestination=null;
  try{
   const raw=storage.getItem(minuteSaveKey);expectedStoredRaw=raw;
   if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
@@ -103,7 +103,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  function stop(message){
   generation++;
   if(timer!==null){unschedule(timer);timer=null;}
-  mode=null;if(message)status=message;
+  mode=null;travelFinishDestination=null;if(message)status=message;
  }
  function queue(ms){
   const token=generation;
@@ -143,7 +143,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(r.code==='EVENT_PENDING'||r.code==='INVITATION_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'){
    stop(labels[r.code]);render();return;
   }
-  if(mode==='fast'&&target===null){stop('Salto completado.');render();return;}
+  if(mode==='fast'&&target===null){
+   const arrivalFocus=travelFinishDestination!==null&&state.place===travelFinishDestination&&!state.timeline.activity
+    &&doc.activeElement===$('status')&&!$('view-world').hidden;
+   stop('Salto completado.');render();
+   if(arrivalFocus&&!$('action').disabled)$('action').focus();
+   return;
+  }
   if(!r.elapsed){stop('El motor no ha podido avanzar.');render();return;}
   status=mode==='fast'?'Avanzando por bloques…':'Simulación automática en marcha.';
   render();queue(mode==='fast'?0:1000);
@@ -167,7 +173,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   try{target=addMinutes(state.timeline.minute,minutes);}
   catch{status=labels.CLOCK_HORIZON;render();return;}
   if(mode==='auto')stop(); // invalidate the scheduled automatic tick
-  newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);
+  newReport();mode='fast';status='Avanzando por bloques…';render();queue(0);return true;
  }
  function manual(command,{clearTarget=false}={}){
   if(locked||mode)return;
@@ -396,7 +402,16 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('talk-duration').onchange=$('talk-mode').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
  for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
- $('finish').onclick=()=>{const minutes=finishMinutes();if(minutes!==null)fast(minutes,{fromAuto:true});};
+ $('finish').onclick=event=>{
+  const minutes=finishMinutes(),activity=state.timeline.activity;
+  const destination=event?.detail===0&&doc.activeElement===$('finish')&&activity?.id==='travel'
+   ? activity.destination : null;
+  if(minutes!==null&&fast(minutes,{fromAuto:true})&&destination!==null){
+   // A stable focus while the button is disabled. A pause or a newer save
+   // leaves focus here; arrivals only hand it on if the user hasn't moved.
+   travelFinishDestination=destination;$('status').focus();
+  }
+ };
  $('auto').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending)return;target=null;newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
  $('resume').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};

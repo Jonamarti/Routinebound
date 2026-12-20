@@ -229,6 +229,29 @@ test('keyboard travel and cancellation keep focus on the next usable control onl
   assert.equal(x.focus(),x.get('travel'));
  }finally{x.dispose();}
 });
+test('keyboard finish moves from travel status only on unbroken arrival',()=>{
+ for(const mode of ['held','leave-world','external-save','pointer']){
+  const start=createMinuteGame({profile:'basic',walking:true,place:'home',minute:420});
+  const x=session({state:start});
+  try{
+   x.click('place-work');x.click('travel');x.get('finish').focus();
+   x.get('finish').onclick({detail:mode==='pointer'?1:0});
+   assert.equal(x.focus(),x.get(mode==='pointer'?'finish':'status'));
+   if(mode==='leave-world'){x.get('tab-profile').focus();x.click('tab-profile');}
+   const external=mode==='external-save'?executeMinuteCommand(x.state(),{type:'routine.advance',minutes:5}).state:null;
+   if(external)x.data.set(minuteSaveKey,JSON.stringify(external));
+   x.drain();
+   if(external){
+    assert.equal(x.focus(),x.get('status'));assert.equal(x.state().timeline.minute,420);
+    assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),external);
+   }else{
+    assert.equal(x.focus(),x.get(mode==='held'?'action':mode==='leave-world'?'tab-profile':'finish'));
+    assert.equal(x.state().timeline.minute,432);assert.equal(x.state().place,'work');
+    assert.equal(x.state().timeline.activity,null);
+   }
+  }finally{x.dispose();}
+ }
+});
 test('legacy confirmed map travel updates the current marker only after arrival',()=>{
  const x=session({state:createMinuteGame({food:true,walking:false})});
  try{
