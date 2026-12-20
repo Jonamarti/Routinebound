@@ -26,7 +26,13 @@ class Element{
 function session({state,data,failWrite=false,confirmReset=()=>true}={}){
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
  function find(node,id){if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
- const doc={getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>new Element()};
+ const doc={activeElement:null,getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>enableFocus(new Element())};
+ function enableFocus(node){
+  node.focus=()=>{if(doc.activeElement)doc.activeElement.focused=false;node.focused=true;doc.activeElement=node;};
+  return node;
+ }
+ for(const node of Object.values(nodes))enableFocus(node);
+ nodes['m-contact-detail'].append(nodes['m-contact-back']);
  data=data??new Map();
  if(state)data.set(minuteSaveKey,JSON.stringify(state));
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Error('quota');data.set(k,v);}};
@@ -39,7 +45,7 @@ function session({state,data,failWrite=false,confirmReset=()=>true}={}){
   const [id,{fn}]=item;queue.delete(id);fn();
  }
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
- return {app,get,data,queue,step,drain,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
+ return {app,get,data,queue,step,drain,focus:()=>doc.activeElement,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
 test('manual bank controls authorize a timed visit and persist the collected ingredients',()=>{
  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
@@ -1685,4 +1691,47 @@ test('Economy renders only the current player payroll when the save already opte
    assert.deepEqual(x.state(),before);
   }finally{x.dispose();}
  }
+});
+
+function nearbyUnknownFixture(leaves=false){
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const start=createMinuteGame({profile:'learning',walking:true,population:true,place:'park',minute:1200,week});
+ const expanded=executeMinuteCommand(start,{type:'neighborhood.enable'});
+ assert.equal(expanded.ok,true);
+ const state=expanded.state,n=state.population.actors.n1;
+ n.place='park';n.mobility.position={node:'park'};
+ n.week=leaves?Array.from({length:7},()=>Array(24).fill('work')):week;
+ n.activity=null;
+ return state;
+}
+test('returning from a nearby person restores the map and original focus without progressing time',()=>{
+ const x=session({state:nearbyUnknownFixture()});
+ try{
+  const before=x.data.get(minuteSaveKey);
+  x.click('nearby-n1');
+  assert.match(x.get('contact-info').textContent,/Todavía no sabes su nombre/);
+  assert.match(x.get('contact-back').textContent,/Volver al mapa/);
+  assert.equal(x.focus(),x.get('contact-back'));
+  x.click('contact-back');
+  assert.equal(x.get('view-world').hidden,false);
+  assert.equal(x.focus(),x.get('nearby-n1'));
+  x.click('tab-contacts');x.click('contact-m');
+  assert.match(x.get('contact-back').textContent,/Volver a contactos/);
+  x.click('contact-back');
+  assert.equal(x.get('view-contacts').hidden,false);
+  assert.equal(x.focus(),x.get('contact-m'));
+  assert.equal(x.data.get(minuteSaveKey),before);
+ }finally{x.dispose();}
+});
+test('a departing stranger closes their temporary detail and restores focus to the world tab',()=>{
+ const x=session({state:nearbyUnknownFixture(true)});
+ try{
+  x.click('nearby-n1');assert.equal(x.focus(),x.get('contact-back'));
+  x.click('plus1');x.drain();
+  assert.equal(x.state().timeline.minute,1201);
+  assert.equal(x.get('nearby-n1'),undefined);
+  assert.equal(x.get('contact-detail').hidden,true);
+  assert.equal(x.get('view-world').hidden,false);
+  assert.equal(x.focus(),x.get('tab-world'));
+ }finally{x.dispose();}
 });

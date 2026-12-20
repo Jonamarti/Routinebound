@@ -23,7 +23,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  const walker=el('span');walker.id='m-walker';walker.className='walking-marker';walker.hidden=true;walker.setAttribute('aria-label','Posición del personaje');scene.append(walker);
  const bicycle=el('span','🚲');bicycle.id='m-bicycle-marker';bicycle.className='bicycle-marker';bicycle.hidden=true;bicycle.setAttribute('aria-label','Bicicleta aparcada');scene.append(bicycle);
  const car=el('span','🚗');car.id='m-car-marker';car.className='car-marker';car.hidden=true;car.setAttribute('aria-label','Coche estacionado');scene.append(car);
- let camera=initialCamera(),view='world',contact=null;
+ let camera=initialCamera(),view='world',contact=null,contactOrigin='contacts';
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
  const relation=n=>player.parents.includes(n.id)?'Familia':player.friends.includes(n.id)?'Amistad':'Conocido';
@@ -75,7 +75,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   contactButtons.clear();$('contacts').replaceChildren();
   for(const n of list){
    const b=el('button',n.name);b.id='m-contact-'+n.id;b.className='contact-card';b.append(el('small',relation(n)));
-   b.onclick=()=>{contact=n.id;renderContact();$('contact-back').focus();};$('contacts').append(b);contactButtons.set(n.id,b);
+   b.onclick=()=>openContact(n.id,'contacts');$('contacts').append(b);contactButtons.set(n.id,b);
   }
  }
  function renderContact(){
@@ -85,11 +85,12 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   // An unidentified person has no remote profile. Leaving perception
   // removes their temporary detail, rather than tracking them by ID.
   const n=known??(observed?{id:observed.id,name:observed.name}:null);
+  const previous=contact,lostDetail=!!contact&&!n&&view==='contacts'&&$('contact-detail').contains(doc.activeElement);
   if(!n)contact=null;
   $('contacts').hidden=!!n;$('contact-detail').hidden=!n;
   const snapshot=state,views=list.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
   $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.length+' contactos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Amistad'||v.category==='Familia').length+' familia/amistad · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
-  if(!n){$('talk-start').disabled=true;$('talk-mode').disabled=true;$('contact-info').replaceChildren();$('talk-status').textContent='';return;}
+  if(!n){if(lostDetail)returnFocus(previous,contactOrigin);$('talk-start').disabled=true;$('talk-mode').disabled=true;$('contact-info').replaceChildren();$('talk-status').textContent='';return;}
   const near=!!observed,history=state.encounters?.history[n.id];
   $('contact-info').replaceChildren(el('h3',n.name),el('p',known?relation(n):'Persona desconocida'));
   if(!isStranger(n.id))$('contact-info').append(el('p',n.age+' años · '+n.job));
@@ -114,7 +115,17 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   $('talk-status').textContent=q.code==='OK'?'Disponible hasta '+q.availableMinutes+' min'+(mode==='secondary'?' sin detener la actividad principal':'')+(duration>q.availableMinutes?'. Elige una duración menor.':'.'):encounterMessages[q.code]??'No disponible.';
  }
  $('talk-start').onclick=()=>{if(contact&&!$('talk-start').disabled)onTalk(contact,Number($('talk-duration').value),$('talk-mode').value);};
- $('contact-back').onclick=()=>{const b=contactButtons.get(contact);contact=null;renderContact();b?.focus();};
+ function openContact(id,origin){
+  contact=id;contactOrigin=origin;
+  $('contact-back').textContent=origin==='world'?'← Volver al mapa':'← Volver a contactos';
+  showView('contacts');renderContact();if(contact)$('contact-back').focus();
+ }
+ function returnFocus(id,origin){
+  showView(origin);
+  const control=origin==='world'?$('nearby-'+id):contactButtons.get(id);
+  (control??$('tab-'+origin)).focus();
+ }
+ $('contact-back').onclick=()=>{const id=contact;contact=null;renderContact();returnFocus(id,contactOrigin);};
  $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),
   el('p','Familia: '+contacts.filter(n=>player.parents.includes(n.id)).map(n=>n.name).join(', ')),
   el('p','Intereses e historia personal: todavía no disponibles.'));
@@ -130,7 +141,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   const nearby=localNpcContacts(state);
   $('nearby-npcs').replaceChildren(...(nearby.length?nearby.map(n=>{
    const row=el('div'),b=el('button',n.name+(n.context==='street'?' · En la calle':' · En este lugar'));
-   b.id='m-nearby-'+n.id;b.onclick=()=>{contact=n.id;showView('contacts');renderContact();$('contact-back').focus();};
+   b.id='m-nearby-'+n.id;b.onclick=()=>openContact(n.id,'world');
    row.append(b);return row;
   }):[el('p',state.population?'No ves a nadie cerca.':'Población autónoma aún no activada.')]));
   for(const npcMeeting of npcSocialSessions(state.npcSocial))if(npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
