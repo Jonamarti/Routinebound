@@ -2075,3 +2075,19 @@ test('a queued advance stops before executing if another page committed since it
   assert.equal(data.get(minuteSaveKey),confirmed);
  }finally{winner.dispose();stale.dispose();}
 });
+
+test('opening the agenda from the map moves focus to the selected routine tab without changing the save',()=>{
+ const x=session({state:createMinuteGame({profile:'basic'})});
+ try{
+  const before=x.data.get(minuteSaveKey);
+  const state=x.state();
+  x.get('view-agenda').focus();
+  x.click('view-agenda');
+  assert.equal(x.get('view-world').hidden,true);
+  assert.equal(x.get('view-routine').hidden,false);
+  assert.equal(x.get('tab-routine').getAttribute('aria-current'),'page');
+  assert.equal(x.focus(),x.get('tab-routine'));
+  assert.deepEqual(x.state(),state);
+  assert.equal(x.data.get(minuteSaveKey),before);
+ }finally{x.dispose();}
+});

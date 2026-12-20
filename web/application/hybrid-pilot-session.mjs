@@ -30,6 +30,7 @@ export function createHybridPilotWorld(npcs){
 }
 export function createHybridPilotSession({storage=null,now=()=>performance.now()}={}){
  let owner=null,npcs=null,observation=null,detail=null,dirty=false,replaceRequired=false,storageWarning='',detailWarning='',timings=null;
+ let expectedStoredRaw,staleStorage=false;
  function install(candidate,count){
   const nextDetail=candidate.reconcilePlayerDetail(),nextObservation=candidate.observe();
   owner=candidate;npcs=count;detail=nextDetail;observation=nextObservation;
@@ -38,7 +39,7 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
  // Corrupt/unsupported saves are never erased or silently replaced.
  try{
   check(storage,'PILOT_STORAGE_UNAVAILABLE');
-  const raw=storage.getItem(hybridPilotSaveKey);
+  const raw=storage.getItem(hybridPilotSaveKey);expectedStoredRaw=raw;
   if(raw!==null){
    replaceRequired=true;
    const s=loadMinuteGame(raw),count=activePopulationIds(s.population).length;
@@ -80,11 +81,21 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
   const t=now();
   try{
    check(storage,'PILOT_STORAGE_UNAVAILABLE');
-   const raw=owner.saveCanonical();storage.setItem(hybridPilotSaveKey,raw);
+   check(!staleStorage,'PILOT_STALE_STORAGE');
+   check(expectedStoredRaw!==undefined,'PILOT_STORAGE_ORIGIN_UNKNOWN');
+   const raw=owner.saveCanonical();
+   // Only prevent overwriting a checkpoint already superseded by another
+   // page. This is not an atomic lock for simultaneous localStorage writes.
+   if(storage.getItem(hybridPilotSaveKey)!==expectedStoredRaw){
+    staleStorage=true;check(false,'PILOT_STALE_STORAGE');
+   }
+   storage.setItem(hybridPilotSaveKey,raw);expectedStoredRaw=raw;
    dirty=false;replaceRequired=true;storageWarning='';
    return {ok:true,ms:now()-t,characters:raw.length};
   }catch(e){
-   storageWarning='No se pudo guardar: '+(e.code??'PILOT_STORAGE_WRITE_FAILED')+'. El estado confirmado sigue en memoria.';
+   storageWarning=e.code==='PILOT_STALE_STORAGE'
+    ? 'Otra pestaña cambió el guardado experimental. No se ha sobrescrito; recarga para abrir la partida actual.'
+    : 'No se pudo guardar: '+(e.code??'PILOT_STORAGE_WRITE_FAILED')+'. El estado confirmado sigue en memoria.';
    return {ok:false,ms:now()-t,code:e.code??'PILOT_STORAGE_WRITE_FAILED'};
   }
  }

@@ -44,7 +44,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   }
  }
  for(const id of minuteViews)$('tab-'+id).onclick=()=>showView(id);
- $('view-agenda').onclick=()=>showView('routine');
+ $('view-agenda').onclick=()=>{showView('routine');$('tab-routine').focus();};
  function updateCamera(){
   scene.style.transform=cameraTransform(camera);frame.setAttribute('data-detail',camera.zoom>=2?'near':'district');
   $('map-zoom').textContent=Math.round(camera.zoom*100)+' %';
