@@ -106,7 +106,17 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  syncEdit();
  function syncFood(){const d=state.food;$('food-mode').value=d?.mode??'automatic';$('food-target').value=String(d?.target??14);$('food-budget').value=formatEuros(d?.budgetCents??'4400');$('food-rice').value='14';$('food-vegetables').value='14';$('food-cook-quantity').value='14';}
  syncFood();
- $('edit-day').onchange=$('edit-hour').onchange=syncEdit;
+ function renderRoutineEditor(now=clockParts(state.timeline.minute)){
+  const viewingServed=state.servedSlot===now.legacyHour&&Number($('edit-day').value)===now.dayIndex&&Number($('edit-hour').value)===now.hour;
+  const busy=locked||recoveringJump||state.event||state.initiative?.pending||mode!==null||!!state.timeline.activity;
+  const note=viewingServed?labels.SLOT_ALREADY_SERVED+' Elige otro bloque.':'';
+  $('edit').disabled=!!busy||viewingServed;
+  $('edit-action').disabled=viewingServed;
+  $('edit').setAttribute('title',note);
+  $('edit-note').textContent=note;
+  $('copydays').disabled=$('defaultdays').disabled=!!busy;
+ }
+ $('edit-day').onchange=$('edit-hour').onchange=()=>{syncEdit();renderRoutineEditor();};
  function stop(message){
   generation++;
   if(timer!==null){unschedule(timer);timer=null;}
@@ -375,7 +385,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    ' '+bikeAvailability+' '+carAvailability+' No se conducirán rutas sin acceso o sin combustible para regresar a repostar.'+(busPolicy.enabled?' Se compara también el horario y coste del autobús.':'');
   $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(requiredActivityPlace(state,choiceId,choice)):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
-  $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
+  renderRoutineEditor(time);
   const needs=readMinuteNeeds(state.needs);
   const urgent=Object.keys(needLabels).filter(key=>isCriticalNeed(key,needs[key])).map(key=>urgencyLabels[key]).join(' · ');
   const urgentStatus=$('urgent-needs');

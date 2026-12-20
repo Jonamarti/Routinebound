@@ -138,6 +138,34 @@ test('legacy travel changes place only upon completion and finish stops at exact
   assert.equal(x.state().timeline.activity,null);
  }finally{x.dispose();}
 });
+test('routine editor keeps an already served slot read-only after reload but allows editing the next slot',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week[1][0]='water';
+ const a=session({state:createMinuteGame({profile:'basic',week})});
+ a.click('plus1');a.drain();
+ assert.equal(a.state().timeline.minute,1);
+ assert.equal(a.state().servedSlot,0);
+ a.dispose();
+ const x=session({data:a.data});
+ try{
+  x.click('tab-routine');
+  x.get('edit-day').value='1';x.get('edit-day').onchange();
+  x.get('edit-hour').value='0';x.get('edit-hour').onchange();
+  assert.equal(x.get('edit').disabled,true);
+  assert.match(x.get('edit').getAttribute('title'),/ya se ha completado/);
+  assert.match(x.get('edit-note').textContent,/Elige otro bloque/);
+  assert.equal(x.get('edit-action').disabled,true);
+  const old=x.state();x.click('edit');assert.deepEqual(x.state(),old);
+  x.get('edit-hour').value='1';x.get('edit-hour').onchange();
+  assert.equal(x.get('edit').disabled,false);
+  assert.equal(x.get('edit-action').disabled,false);
+  assert.equal(x.get('edit-note').textContent,'');
+  x.get('edit-action').value='hygiene';x.click('edit');
+  assert.equal(x.state().week[1][1],'hygiene');
+  assert.equal(x.state().week[1][0],'water');
+  assert.equal(x.state().timeline.minute,1);
+  assert.equal(x.state().servedSlot,0);
+ }finally{x.dispose();}
+});
 test('weekly fast-forward yields between bounded chunks and can pause and resume',()=>{
  const start=createMinuteGame({profile:'learning'}),x=session({state:start});
  try{
