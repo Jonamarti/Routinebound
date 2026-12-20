@@ -1315,13 +1315,17 @@ test('contact can choose compatible conversation during paid work, reload and en
  try{
   assert.deepEqual(y.state(),before);
   assert.match(y.get('secondary-status').textContent,/Conversando con Elena.*5 min restantes/);
-  y.click('secondary-cancel');
+  const endSecondary=y.get('secondary-cancel');
+  endSecondary.focus();
+  endSecondary.onclick({detail:0});
   assert.equal(y.state().timeline.minute,546);assert.equal(y.state().timeline.activity.id,'work');
   assert.equal(y.state().population.actors.m.activity.id,'work');
   assert.equal(y.state().timeline.activity.secondary,undefined);
   assert.equal(y.state().population.actors.m.activity.secondary,undefined);
   assert.equal(y.state().encounters.history.m.minutes,5);
   assert.equal(y.state().moneyCents,'45090');assert.equal(y.get('secondary-cancel').hidden,true);
+  assert.match(y.get('status').textContent,/Conversación terminada.*actividad principal continúa/);
+  assert.equal(y.focus(),y.get('status'));
   y.click('plus5');y.drain();
   assert.equal(y.state().timeline.minute,551);assert.equal(y.state().moneyCents,'45165');
  }finally{y.dispose();}
@@ -2113,4 +2117,20 @@ test('automatic redraw moves keyboard focus to the world tab if the focused NPC 
   assert.equal(x.get('nearby-n1'),undefined);
   assert.equal(x.focus(),x.get('tab-world'));
  } finally{x.dispose();}
+});
+
+test('cancel initial simultaneous water returns accurate status without hydration, time or wage',()=>{
+ const state=createMinuteGame({profile:'basic',walking:true,place:'work'});
+ state.needs.hydration=20*6000;
+ const x=session({state});
+ try{
+  x.get('action').value='work';x.get('action').onchange();x.click('start');x.click('secondary-water');
+  const before=x.state();x.get('action').focus();x.click('secondary-cancel');
+  const after=x.state();assert.equal(after.timeline.minute,before.timeline.minute);
+  assert.equal(after.moneyCents,before.moneyCents);assert.deepEqual(after.needs,before.needs);
+  assert.equal(after.timeline.activity.end,before.timeline.activity.end);
+  assert.equal(after.timeline.activity.secondary,undefined);
+  assert.match(x.get('status').textContent,/Acción secundaria cancelada.*actividad principal continúa/);
+  assert.equal(x.focus(),x.get('action'));
+ }finally{x.dispose();}
 });
