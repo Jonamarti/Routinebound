@@ -2091,3 +2091,26 @@ test('opening the agenda from the map moves focus to the selected routine tab wi
   assert.equal(x.data.get(minuteSaveKey),before);
  }finally{x.dispose();}
 });
+
+test('automatic redraw keeps keyboard focus on the same nearby NPC while still visible',()=>{
+ const x=session({state:nearbyUnknownFixture()});
+ try {
+  x.get('speed').value='1';x.click('auto');
+  const contact=x.get('nearby-n1');
+  contact.focus();x.step();
+  assert.equal(x.state().timeline.minute,1201);
+  assert.equal(x.focus(),x.get('nearby-n1'));
+  assert.equal(x.get('nearby-n1'),contact);
+ } finally{x.dispose();}
+});
+test('automatic redraw moves keyboard focus to the world tab if the focused NPC leaves',()=>{
+ const x=session({state:nearbyUnknownFixture(true)});
+ try {
+  x.get('speed').value='1';x.click('auto');
+  const contact=x.get('nearby-n1');
+  contact.focus();x.step();
+  assert.equal(x.state().timeline.minute,1201);
+  assert.equal(x.get('nearby-n1'),undefined);
+  assert.equal(x.focus(),x.get('tab-world'));
+ } finally{x.dispose();}
+});
