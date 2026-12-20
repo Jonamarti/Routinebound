@@ -29,6 +29,9 @@ export const minuteSaveKey='routinebound-minute-lab-v2';
 export const fastChunkMinutes=120;
 const speeds=[1,5,15,60];
 const needLabels={energy:'Energía',satiety:'Saciedad',hydration:'Hidratación',hygiene:'Higiene',health:'Salud',stress:'Estrés'};
+const urgencyLabels={energy:'Energía baja',satiety:'Saciedad baja',hydration:'Hidratación baja',hygiene:'Higiene baja',health:'Salud baja',stress:'Estrés alto'};
+const isCriticalNeed=(key,value)=>Object.hasOwn(needLabels,key)&&(key==='stress'?value>75:value<25);
+
 const skillLabels={coding:'Programación',judo:'Judo',social:'Social'};
 const placeName=id=>districtPlaces.find(p=>p.id===id)?.name??'Vía pública';
 const hhmm=(h,m=0)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
@@ -158,7 +161,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $(id).replaceChildren(...Object.entries(names).map(([k,name])=>{
    const value=values[k],row=el('div',name+' '+value.toFixed(1));row.className='row';
    const p=el('progress');p.max=100;p.value=value;p.setAttribute('aria-label',name);
-   if(k==='stress'?value>75:value<25&&Object.hasOwn(needLabels,k))row.className+=' critical';
+   if(isCriticalNeed(k,value))row.className+=' critical';
    row.append(p);return row;
   }));
  }
@@ -289,6 +292,10 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(requiredActivityPlace(state,choiceId,choice)):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   $('edit').disabled=$('copydays').disabled=$('defaultdays').disabled=busy||!!a;
   const needs=readMinuteNeeds(state.needs);
+  const urgent=Object.keys(needLabels).filter(key=>isCriticalNeed(key,needs[key])).map(key=>urgencyLabels[key]).join(' · ');
+  const urgentStatus=$('urgent-needs');
+  if(urgentStatus.textContent!==urgent)urgentStatus.textContent=urgent;
+
   bars('needs',needs,needLabels);bars('world-needs',needs,needLabels);bars('skills',state.skills,skillLabels);
   $('plan').textContent='Plan actual: '+activities[minutePlannedAt(state.week,state.timeline.minute)].label;
   $('world-plan').textContent=$('plan').textContent;

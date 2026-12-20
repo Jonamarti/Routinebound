@@ -1735,3 +1735,21 @@ test('a departing stranger closes their temporary detail and restores focus to t
   assert.equal(x.focus(),x.get('tab-world'));
  }finally{x.dispose();}
 });
+
+test('urgent needs stay in the HUD across tabs and leave after actual self-care',()=>{
+ const state=createMinuteGame({profile:'basic',walking:true});
+ state.needs.hydration=108000;
+ const x=session({state});
+ try{
+  const before=x.data.get(minuteSaveKey);
+  for(const tab of ['profile','economy','world']){
+   x.click('tab-'+tab);
+   assert.equal(x.get('urgent-needs').textContent,'Hidratación baja');
+  }
+  assert.equal(x.data.get(minuteSaveKey),before);
+  x.get('action').value='water';x.get('action').onchange();x.click('start');x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,1);
+  assert.equal(x.get('urgent-needs').textContent,'');
+  assert.match(html,/id="m-urgent-needs"[^>]+role="status"/);
+ }finally{x.dispose();}
+});
