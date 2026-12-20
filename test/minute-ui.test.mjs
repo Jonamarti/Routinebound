@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {createPausedJumpStorage} from '../web/ui/paused-jump-storage.mjs';
 import {mountMinuteLab,minuteSaveKey,fastChunkMinutes} from '../web/minute-lab.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {createMinuteFood,planMinuteFood,forecastMinuteFood,foodDuration} from '../web/domain/minute-food.mjs';
@@ -1254,6 +1256,47 @@ test('contact can choose compatible conversation during paid work, reload and en
   y.click('plus5');y.drain();
   assert.equal(y.state().timeline.minute,551);assert.equal(y.state().moneyCents,'45165');
  }finally{y.dispose();}
+});
+
+test('accepting a secondary invitation rebinds the interrupted jump to the committed save before a second reload',async()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('work'));
+ const start=createMinuteGame({profile:'learning',walking:true,population:true,place:'work',minute:540,week});
+ const elena=start.population.actors.m;
+ elena.place='work';elena.mobility.position={node:'work'};elena.week=structuredClone(week);
+ const tab=new Map(),storage={getItem:k=>tab.get(k)??null,setItem:(k,v)=>tab.set(k,v),removeItem:k=>tab.delete(k)};
+ const make=()=>createPausedJumpStorage({getStorage:()=>storage,digest:async raw=>createHash('sha256').update(raw).digest('hex')});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ const x=session({state:start,jumpStorage:make()});
+ let y,z;
+ try{
+  x.click('initiative-toggle');x.click('initiative-secondary-toggle');
+  x.get('action').value='work';x.get('action').onchange();x.click('start');
+  x.click('hour');x.drain();await settle();
+  assert.equal(x.state().timeline.minute,555);
+  assert.equal(x.state().initiative.pending.mode,'secondary');
+  assert.equal(tab.size,1);
+  const old=tab.values().next().value;
+  x.dispose();
+  y=session({data:x.data,jumpStorage:make()});await settle();
+  assert.equal(y.app.getTarget(),600);assert.equal(y.get('resume').disabled,true);
+  y.click('invitation-accept');await settle();
+  const accepted=y.state(), raw=x.data.get(minuteSaveKey);
+  assert.equal(accepted.timeline.minute,555);assert.equal(accepted.timeline.activity.id,'work');
+  assert.equal(accepted.encounters.history.m??null,null);assert.equal(y.queue.size,0);
+  assert.equal(tab.size,1);assert.notEqual(tab.values().next().value,old);
+  y.dispose();
+  z=session({data:x.data,jumpStorage:make()});await settle();
+  assert.equal(x.data.get(minuteSaveKey),raw);
+  assert.deepEqual(z.state(),accepted);assert.equal(z.queue.size,0);
+  assert.equal(z.app.getTarget(),600);assert.equal(z.get('resume').disabled,false);
+  z.click('resume');z.drain();
+  const control=executeMinuteCommand(accepted,{type:'routine.advance',minutes:45});
+  assert.ok(control.ok);assert.deepEqual(z.state(),control.state);
+  assert.equal(z.state().timeline.minute,600);
+  assert.equal(z.state().moneyCents,'45900');
+  assert.deepEqual(z.state().encounters.history.m,{sessions:1,minutes:10,lastMinute:565});
+  assert.equal(tab.size,0);
+ }finally{x.dispose();y?.dispose();z?.dispose();}
 });
 
 test('optional automatic hydration applies in one actual paid minute and survives settings reload',()=>{
