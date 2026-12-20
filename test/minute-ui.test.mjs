@@ -539,7 +539,11 @@ test('car purchase, refuelling and parking restrictions work through the browser
   x.get('travel-mode').value='car';x.get('travel-mode').onchange();
   assert.equal(x.get('travel').disabled,true);assert.match(x.get('travel-quote').textContent,/No se puede aparcar/);
   assert.equal(x.get('walk-preview').getAttribute('points'),'');
+  const parked=x.state();
   x.click('place-gym');assert.match(x.get('travel-quote').textContent,/880 m · 3 min en coche/);
+  assert.match(x.get('travel-quote').textContent,/0,066 L del depósito · Sin cargo directo/);
+  assert.equal(x.get('travel').getAttribute('aria-describedby'),'m-travel-quote');
+  assert.deepEqual(x.state(),parked);
   x.click('travel');assert.equal(x.get('car-marker').hidden,true);
   x.click('finish');x.drain();
   assert.equal(x.state().timeline.minute,38);assert.equal(x.state().place,'gym');
@@ -550,6 +554,22 @@ test('car purchase, refuelling and parking restrictions work through the browser
   assert.equal(x.state().timeline.minute,54);assert.equal(x.state().place,'home');
   assert.match(x.get('car-status').textContent,/Coche estacionado: Dojo/);
   assert.equal(x.get('travel-mode').disabled,false);assert.equal(x.get('travel-mode').children.find(o=>o.value==='car').disabled,true);assert.equal(x.get('car-marker').style.left,'72%');
+ }finally{x.dispose();}
+});
+test('insufficient car fuel offers walking without changing the saved trip or balance',()=>{
+ const s=createMinuteGame({profile:'basic',walking:true,place:'work'});s.moneyCents='300000';
+ const w=session({state:s});w.click('car-buy');w.click('finish');w.drain();
+ const parked=w.state();w.dispose();parked.mobility.car=consumeCarFuel(parked.mobility.car,65800);
+ const x=session({state:parked});
+ try{
+  x.click('place-gym');x.get('travel-mode').value='car';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').disabled,true);
+  assert.match(x.get('travel-quote').textContent,/No hay combustible.*Puedes elegir A pie/);
+  assert.deepEqual(x.state(),parked);
+  x.get('travel-mode').value='walk';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').disabled,false);
+  assert.doesNotMatch(x.get('travel-quote').textContent,/depósito|cargo/i);
+  assert.deepEqual(x.state(),parked);
  }finally{x.dispose();}
 });
 test('in-progress car save reload preserves exact fuel and blocks illegal redirection',()=>{

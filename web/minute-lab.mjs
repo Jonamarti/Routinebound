@@ -241,7 +241,9 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    catch(e){
     travelError=selectedMode==='bus'&&e.code==='INSUFFICIENT_FUNDS'
      ? 'No tienes saldo para el billete de '+formatEuros(busRules.fareCents)+' €. Puedes elegir A pie.'
-     : labels[e.code]??('No se puede realizar este trayecto: '+e.code);
+     : selectedMode==='car'&&e.code==='INSUFFICIENT_FUEL'&&!walkingTrip
+      ? labels.INSUFFICIENT_FUEL+' Puedes elegir A pie.'
+      : labels[e.code]??('No se puede realizar este trayecto: '+e.code);
    }
   }
   const bikeStatus=!bike?'No tienes bicicleta. Puedes comprar una en Economía.':walkingTrip&&a.route.mode==='bike'?'Bicicleta en uso.':bikeHere?'Bicicleta disponible en tu ubicación.':'Bicicleta aparcada: '+placeName(bike.node)+(bike.node?'':' (consulta el marcador del mapa)')+'.';

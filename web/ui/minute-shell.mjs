@@ -9,6 +9,7 @@ import {playerKnowledge,isStranger} from '../domain/npc-identities.mjs';
 import {activePopulationIds} from '../application/minute-population.mjs';
 import {currentWalkingPosition,walkingCoordinates,walkingProgress,walkingRouteGeometry,currentBicyclePosition,currentCarPosition} from '../domain/walking.mjs';
 import {busRules} from '../domain/bus-service.mjs';
+import {carFuelRequired,microlitresPerLitre} from '../domain/car.mjs';
 import {clockParts,MAX_MINUTE} from '../domain/clock.mjs';
 import {dayNames} from '../domain/routines.mjs';
 import {initialCamera,zoomCamera,panCamera,centerCamera,cameraTransform} from './map-camera.mjs';
@@ -175,7 +176,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
    // the route in progress until the explicit redirect command succeeds.
    const preview=(!active||active.destination!==selected.id)&&route?.duration?walkingRouteGeometry(route).remaining:[];
    drawLine('walk-preview',preview);
-   $('travel-quote').textContent=travelError||(!route?'Selecciona un destino viable.':route.duration?route.meters+' m · '+route.duration+' min '+(route.mode==='car'?'en coche':route.mode==='bike'?'en bicicleta':route.mode==='bus'?'en autobús y a pie':'a pie')+' · '+arrivalLabel(route.mode==='bus'?route.startMinute:state.timeline.minute,route.duration):'Ya estás en este lugar.');
+   $('travel-quote').textContent=travelError||(!route?'Selecciona un destino viable.':route.duration?route.meters+' m · '+route.duration+' min '+(route.mode==='car'?'en coche':route.mode==='bike'?'en bicicleta':route.mode==='bus'?'en autobús y a pie':'a pie')+' · '+arrivalLabel(route.mode==='bus'?route.startMinute:state.timeline.minute,route.duration)+(route.mode==='car'?' · '+(carFuelRequired(route.meters)/microlitresPerLitre).toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:6})+' L del depósito · Sin cargo directo':''):'Ya estás en este lugar.');
    if(active){
     const elapsed=state.timeline.minute-active.start,p=walkingProgress(active.route,elapsed),geometry=walkingRouteGeometry(active.route,elapsed);
     drawLine('walk-done',geometry.traversed);drawLine('walk-ahead',geometry.remaining);
