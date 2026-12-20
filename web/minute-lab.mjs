@@ -401,7 +401,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
  $('resume').onclick=()=>{if(locked||mode||state.event||state.initiative?.pending||target===null)return;mode='fast';status='Reanudando salto…';render();queue(0);};
  $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
- $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value,mode:$('travel-mode').value},{clearTarget:true});
+ // A focused command becomes disabled on success; give keyboard or
+ // assistive-technology activation a visible next control instead of BODY.
+ $('travel').onclick=event=>{
+  const moveFocus=event?.detail===0&&doc.activeElement===$('travel');
+  const r=manual({type:'activity.start',id:'travel',destination:$('destination').value,mode:$('travel-mode').value},{clearTarget:true});
+  if(moveFocus&&r?.ok&&!$('finish').disabled)$('finish').focus();
+ };
  $('bicycle-buy').onclick=()=>manual({type:'activity.start',id:'bicycle.buy'},{clearTarget:true});
  $('car-buy').onclick=()=>manual({type:'activity.start',id:'car.buy'},{clearTarget:true});
  $('car-refuel').onclick=()=>manual({type:'activity.start',id:'car.refuel',litres:Number($('car-litres').value)},{clearTarget:true});
@@ -426,7 +432,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('auto-transport').onchange=()=>manual({type:'mobility.configure',preference:$('auto-transport').value});
  $('secondary-water').onclick=()=>manual({type:'secondary.start',id:'water'});
  $('secondary-cancel').onclick=()=>manual({type:'secondary.cancel'});
- $('cancel').onclick=()=>manual({type:'activity.cancel'});
+ $('cancel').onclick=event=>{
+  const moveFocus=event?.detail===0&&doc.activeElement===$('cancel')&&state.timeline.activity?.id==='travel';
+  const r=manual({type:'activity.cancel'});
+  if(moveFocus&&r?.ok&&!$('destination').disabled)$('destination').focus();
+ };
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});

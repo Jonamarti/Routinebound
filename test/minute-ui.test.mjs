@@ -208,6 +208,27 @@ test('map marker inspection, zoom and pan do not change simulation state',()=>{
   assert.deepEqual(x.state(),before);
  }finally{x.dispose();}
 });
+test('keyboard travel and cancellation keep focus on the next usable control only on success',()=>{
+ const state=createMinuteGame({profile:'basic',walking:true,place:'home',minute:420});
+ const x=session({state});
+ try{
+  x.click('place-work');assert.deepEqual(x.state(),state);
+  x.get('travel').focus();x.get('travel').onclick({detail:0});
+  assert.equal(x.focus(),x.get('finish'));assert.equal(x.state().timeline.minute,420);
+  assert.equal(x.state().timeline.activity.id,'travel');
+  x.click('plus5');x.drain();
+  x.get('cancel').focus();x.get('cancel').onclick({detail:0});
+  assert.equal(x.focus(),x.get('destination'));assert.equal(x.state().timeline.minute,425);
+  assert.equal(x.state().timeline.activity,null);assert.equal(x.state().place,null);
+  assert.deepEqual(x.state().mobility.position,{edge:'home:work',offset:400});
+  assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
+  x.get('cancel').focus();x.get('cancel').onclick({detail:0});
+  assert.equal(x.focus(),x.get('cancel'));
+  x.get('travel').focus();x.get('travel').onclick({detail:1});
+  assert.equal(x.state().timeline.activity.id,'travel');
+  assert.equal(x.focus(),x.get('travel'));
+ }finally{x.dispose();}
+});
 test('legacy confirmed map travel updates the current marker only after arrival',()=>{
  const x=session({state:createMinuteGame({food:true,walking:false})});
  try{
