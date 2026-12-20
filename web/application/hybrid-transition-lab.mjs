@@ -5,9 +5,10 @@
 // Default exact-continuity mode rejects skill practice. Opt-in reduced
 // mode models actual exposure with a calibrated approximation.
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
+import {bankStock} from '../domain/food-bank.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,stageHybridNpcAidArrivals,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -22,6 +23,8 @@ import {samePosition} from '../domain/walking.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
+import {aidActivityId,foodBankArrivals,nextFoodBankBoundary} from './food-bank-world.mjs';
+import {advanceDetailedHybridAidVisitor,stageHybridFoodBankBoundary} from './hybrid-food-bank-stage.mjs';
 import {hybridDetailPlan} from './hybrid-detail-policy.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
 const projected=new Set(['timeline','place','week','servedSlot','mobility','needs','moneyCents','payrollRemainder','monthlyPayroll','npcFood',
@@ -149,7 +152,7 @@ export function loadHybridPlayerTransactionLab(raw,options={}){
  const world=loadMinuteGame(raw);
  return createHybridTransitionLab({learningMode:'reduced',...options,ownedWorld:world,restoreOwned:true});
 }
-export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false,leanOwnedProjection=false,cacheOwnedValidation=false}={}){
+export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=false,reuseDetailedDrafts=false,ownedWorld=null,restoreOwned=false,reuseOwnedProjection=true,batchOwnedProjection=false,profileOwned=false,leanOwnedProjection=false,cacheOwnedValidation=false,experimentalOwnedAid=false}={}){
  check(['exact','reduced'].includes(learningMode),'INVALID_HYBRID_LEARNING_MODE');
  check(typeof deferQuietSleep==='boolean'&&(!deferQuietSleep||learningMode==='reduced'),'INVALID_QUIET_SLEEP_MODE');
  check(typeof reuseDetailedDrafts==='boolean','INVALID_HYBRID_DRAFT_MODE');
@@ -432,7 +435,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   execute:guard((command,options)=>(profileOwned?profileExecute:executeOwned)(command,options,false)),
   executeObserved:guard((command,options)=>publicObservedResult((profileOwned?profileExecute:executeOwned)(command,options,true))),
   observe:guard(ownedObservation),
-  reconcilePlayerDetail:guard(reconcilePlayerDetail),
+  reconcilePlayerDetail:guard(()=>{check(!owned.foodBank,'HYBRID_AID_OWNED_SCOPE');return reconcilePlayerDetail();}),
   snapshot:guard(ownedSnapshot),
   saveCanonical:guard(saveCanonical),
   handoffCanonical:guard(handoffCanonical),
@@ -441,15 +444,17 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   socialView:guard(api.socialView),
   playerEncounterView:guard(api.playerEncounterView),
   inspectRepresentations:guard(api.inspectRepresentations),
-  applyDetailPlan:guard(api.applyDetailPlan)
+  applyDetailPlan:guard((...args)=>{check(!owned.foodBank,'HYBRID_AID_OWNED_SCOPE');return api.applyDetailPlan(...args);})
  });
 
  function initializeIndexed(world,restore){
   check(!indexed&&entries.size===0&&learningMode==='reduced','INVALID_HYBRID_SOCIAL_INITIALIZATION');
   validateMinuteGame(world);
   // The world-owned institution is not an actor field. Until the indexed
-  // owner coordinates bank claims, reject this experimental world at ingress.
-  check(!Object.hasOwn(world,'foodBank'),'HYBRID_FOOD_BANK_UNSUPPORTED');
+  // owner explicitly enters this restricted restore-only lab, reject it.
+  check(!Object.hasOwn(world,'foodBank')||experimentalOwnedAid===true&&restore,'HYBRID_FOOD_BANK_UNSUPPORTED');
+  if(world.foodBank)check(!world.initiative?.enabled&&!world.initiative?.pending&&!world.encounters?.active&&
+   !npcSocialSessions(world.npcSocial).length&&!world.event,'HYBRID_AID_OWNED_SCOPE');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
@@ -464,7 +469,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    const actor={...clone(npcActor(world,id)),automaticHydration:world.automaticHydration===true};
    // A reserved partner is not a standalone save. The owning canonical
    // world above has already validated each actor and shared reservation.
-   if(!reserved.has(id))validateMinuteGame(actor);
+   if(!reserved.has(id)&&!(world.foodBank&&actor.timeline.activity?.id===aidActivityId))validateMinuteGame(actor);
    check(detailedAllowed(actor),'HYBRID_UNSUPPORTED_DETAIL');
    initial.set(id,{kind:'detailed',actor});
   }
@@ -493,6 +498,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  // No catch-and-retry on hybrid failures, no execution against a stale
  // saved copy. A canonical rejection leaves the hybrid owner untouched.
  function fallbackCanonical(command,{failBeforeCommit=false}={}){
+  check(!owned.foodBank,'HYBRID_AID_OWNED_SCOPE');
   check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
   const known=['hydration.configure','npcSocial.configure','routine.set','routine.copyWorkdays','routine.restore',
    'mobility.configure','travel.redirect','food.enable','food.configure','fuel.configure','transit.configure',
@@ -509,9 +515,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  }
 
  function splitWorld(world){
-  const {population,npcSocial,relationships,encounters,...player}=world;
+  const {population,npcSocial,relationships,encounters,foodBank,...player}=world;
   const {actors:ignored,...metadata}=population;
-  return {player,metadata};
+  return {player,metadata,...(foodBank?{foodBank}:{})};
  }
  // Private canonical projection, never read actor records from the oracle.
  // Materialization is deliberately retained for this correctness-first cut.
@@ -550,6 +556,11 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   timed('worldValidation',()=>validateMinuteGame(s));return s;
  }
  function ownedSnapshot(){
+  if(owned.foodBank){
+   const state={...projectWorld(owned.player,owned.metadata,entries,indexed.policy,indexed.relationships,indexed.encounters),
+    foodBank:clone(owned.foodBank)};
+   validateMinuteGame(state);return state;
+  }
   return projectValidatedWorld(owned.player,owned.metadata,entries,indexed.policy,indexed.relationships,indexed.encounters);
  }
  // No detached whole-world response is needed by a player observation.
@@ -640,8 +651,76 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   const r={ok:false,code,elapsed:0,...(unsupported?{unsupported:true}:{})};
   return observed?attachObservation(r,owned.player,indexed.encounters,indexed.spatial):{...r,state:ownedSnapshot()};
  }
+ function assertOwnedPopulation(staged,reports,elapsed){
+  const money=e=>e.kind==='detailed'?e.actor.moneyCents:e.record.moneyCents;
+  for(const [id,entry] of staged){
+   const initial=get(id),p=reports[id];
+   check(p.elapsed===elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===elapsed,'HYBRID_POPULATION_CONSERVATION');
+   check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(initial)),
+    'HYBRID_POPULATION_MONEY_CONSERVATION');
+   assertPayrollConservation(initial,entry,p);
+  }
+ }
+ function advanceOwnedAid(command,failBeforeCommit,observed){
+  if(!['advance','routine.advance'].includes(command.type)||!Number.isSafeInteger(command.minutes)||command.minutes<=0)
+   return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
+  const from=owned.player.timeline.minute,to=from+command.minutes,dateBoundary=nextInitiativeBoundary(from);
+  const travelToBank=a=>a?.id==='travel'&&a.destination===owned.foodBank.place;
+  const current=[...entries.values()];
+  const ownVisit=owned.player.timeline.activity?.id===aidActivityId;
+  const npcInFlight=current.some(e=>e.kind==='detailed'&&
+   (e.actor.timeline.activity?.id===aidActivityId||travelToBank(e.actor.timeline.activity)));
+  if(!validMinute(to)||dateBoundary===null||to>dateBoundary||(!ownVisit&&!npcInFlight)||
+    current.some(e=>e.kind!=='detailed')||(!ownVisit&&command.type!=='routine.advance'))
+   return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
+  const before=ownedSnapshot();
+  if(nextFoodBankBoundary(before,to)!==to)return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
+  const visitors=new Map();
+  for(const [id,e] of entries)if(e.actor.timeline.activity?.id===aidActivityId)
+   visitors.set(id,advanceDetailedHybridAidVisitor(before,{id,kind:'detailed'},to));
+  const self=advanceHybridPlayerPrefix(owned.player,command);
+  if(!self.ok)return rejectOwned(self.code,false,observed);
+  check(self.elapsed===to-from,'HYBRID_AID_OWNED_CLOCK');
+  const {staged,result}=stageHybrid(to,visitors);
+  const checkClock=(report)=>check(report.elapsed===self.elapsed&&
+   Object.values(report.activityMinutes).reduce((a,b)=>a+b,0)===self.elapsed,'HYBRID_AID_OWNED_CLOCK');
+  checkClock(self);
+  check(self.receipts.reduce((n,r)=>n+BigInt(r.deltaCents),0n)===
+   BigInt(self.state.moneyCents)-BigInt(owned.player.moneyCents),'HYBRID_PLAYER_MONEY_CONSERVATION');
+  assertOwnedPopulation(staged,result.reports,self.elapsed);
+  // Visitor dispatch returns detached NPC records with the world flag
+  // stripped. Restore the private lane's usual policy view, not its save.
+  for(const [id] of visitors)staged.get(id).actor.automaticHydration=owned.player.automaticHydration===true;
+  const prefix=projectWorld(self.state,owned.metadata,staged,indexed.policy,indexed.relationships,indexed.encounters);
+  const settlement=stageHybridFoodBankBoundary(before,{...self,state:prefix,npcReports:result.detailedReports});
+  const arrived=foodBankArrivals(before,settlement.state);
+  if(to===dateBoundary){
+   const b=settlement.state.foodBank;
+   const pending=[...staged.values()].filter(e=>e.actor.timeline.activity?.id===aidActivityId).length;
+   const arrivals=settlement.state.timeline.activity?.id===aidActivityId?1:0;
+   const slots=Math.min(b.rules.maxDailyVisits-b.dayVisits,
+    Math.floor(Math.min(bankStock(b,'rice'),bankStock(b,'vegetables'))/b.rules.packagePortions));
+   // Until scheduling is integrated, only allow a boundary where it is
+   // structurally impossible to launch a visit or match a pair.
+   if(arrived.length||staged.size-pending>=2||slots>pending+arrivals)
+    return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
+  }
+  const state=arrived.length?stageHybridNpcAidArrivals(before,settlement.state,result.reports):settlement.state;
+  for(const [id,e] of staged)e.actor={...npcActor(state,id),automaticHydration:owned.player.automaticHydration===true};
+  const next=splitWorld(state);
+  const changes=[...staged].filter(([id,e])=>!sameGeometry(geometry(get(id)),geometry(e)))
+   .map(([id,e])=>npcSpatialAnchor(id,geometry(e),indexed.order.get(id)));
+  const response=indexed.spatial.reconcile(to,changes,()=>{
+   const r={...self,state:observed?undefined:clone(state),aidReceipts:clone(settlement.playerAidReceipts),
+    populationAdvance:{...result,started:[],completed:[],promotions:[]}};
+   const ready=observed?attachObservation(r,next.player,indexed.encounters,indexed.spatial):r;
+   check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');return ready;
+  });
+  publish(staged);owned=next;return response;
+ }
  function executeOwned(command,{failBeforeCommit=false}={},observed=false){
   check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
+  if(owned.foodBank)return advanceOwnedAid(command??{},failBeforeCommit,observed);
   const type=command?.type,advancing=['advance','routine.advance'].includes(type);
   const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond'];
   // Unsupported scope is explicit and rejected before any staging. Never
@@ -769,13 +848,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    report.metrics={...report.metrics,ownedProjection:{materialized,reused,skippedScans,localCandidates,consolidatedChecks}};
    // Exact ledger conservation, including compact receipts aggregated by
    // reason. Learning approximation does not waive time or money.
-   if(r.elapsed)for(const [id,entry] of staged){
-    const money=e=>e.kind==='detailed'?e.actor.moneyCents:e.record.moneyCents;
-    const p=report.reports[id];
-    check(p.elapsed===r.elapsed&&Object.values(p.activityMinutes).reduce((a,b)=>a+b,0)===r.elapsed,'HYBRID_POPULATION_CONSERVATION');
-    check(Object.values(p.ledger).reduce((n,x)=>n+BigInt(x),0n)===BigInt(money(entry))-BigInt(money(get(id))),'HYBRID_POPULATION_MONEY_CONSERVATION');
-    assertPayrollConservation(get(id),entry,p);
-   }
+   if(r.elapsed)assertOwnedPopulation(staged,report.reports,r.elapsed);
    const nextOwned={player:clone(r.state),metadata:owned.metadata};
    const response=timed('detachedResponse',()=>({...clone(r),state:s,populationAdvance:observed?report:clone(report),
     ...(report.encounterCompleted?{encounterCompleted:clone(report.encounterCompleted)}:{}),

@@ -615,6 +615,32 @@ export function advanceHybridPlayerPrefix(actor,command,session=null){
  return executeMinuteActor(actor,command);
 }
 
+// Lab seam: an arrival comes from the same world owner's staged snapshot.
+// Reuse the canonical zero-time planner; nothing is admitted merely because
+// a player payload says somebody arrived. No stock or clock transfer here.
+export function stageHybridNpcAidArrivals(before,after,reports){
+ validateMinuteGame(before);
+ validateMinuteGame(after);
+ const from=before.timeline.minute,to=after.timeline.minute;
+ check(before.foodBank&&after.foodBank&&before.population&&after.population&&to>from&&
+  nextFoodBankBoundary(before,to)===to,'HYBRID_AID_ARRIVAL_FRONTIER');
+ // At a fixed world boundary the canonical scheduler considers every
+ // eligible resident before social decisions, not only physical arrivals.
+ // This narrow experiment must not claim equivalence at that boundary.
+ check(to<nextInitiativeBoundary(from),'HYBRID_AID_FIXED_BOUNDARY');
+ const arrived=foodBankArrivals(before,after);
+ if(!arrived.length)return after;
+ const ids=Object.keys(before.population.actors);
+ check(Object.keys(after.population.actors).length===ids.length&&Object.keys(reports??{}).length===ids.length&&
+  ids.every(id=>Object.hasOwn(after.population.actors,id)&&reports[id]?.elapsed===to-from),
+  'HYBRID_AID_ARRIVAL_ROSTER');
+ check(arrived.every(id=>reports[id].activityMinutes?.travel===to-from&&reports[id].walkedMeters>0),
+  'HYBRID_AID_ARRIVAL_TRAVEL');
+ const next=planWorldNpcAid(after,minuteActivities,executeMinuteActor,arrived);
+ validateMinuteGame(next);
+ return next;
+}
+
 function emptyResult(state){
  return {ok:true,code:'OK',state,elapsed:0,paid:0,practice:0,completed:false,receipts:[],
   activityMinutes:{},decisions:[],foodMovements:[],travelMeters:{walk:0,bike:0,car:0,bus:0},transitMinutes:{walk:0,wait:0,ride:0}};
