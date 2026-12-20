@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mountMinuteLab,minuteSaveKey,fastChunkMinutes} from '../web/minute-lab.mjs';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
+import {createMinuteFood,planMinuteFood,forecastMinuteFood,foodDuration} from '../web/domain/minute-food.mjs';
 import {consumeCarFuel} from '../web/domain/car.mjs';
 
 const html=readFileSync(new URL('../web/minute.html',import.meta.url),'utf8');
@@ -387,13 +388,44 @@ test('manual food controls use timed purchases, transport, storage, cooking and 
   x.click('tab-world');x.get('destination').value='home';x.get('destination').onchange();
   x.click('travel');x.click('finish');x.drain();
   x.click('tab-economy');x.click('food-store');x.click('finish');x.drain();
-  x.get('food-cook-quantity').value='2';x.click('food-cook');x.click('finish');x.drain();
+  x.get('food-cook-quantity').value='2';x.get('food-cook-quantity').oninput();x.click('food-cook');x.click('finish');x.drain();
   assert.equal(x.state().timeline.minute,97);assert.equal(x.state().food.cooked,2);
   assert.match(x.get('food-status').textContent,/Nevera: 2/);
   x.click('tab-world');x.get('action').value='eat';x.get('action').onchange();x.click('start');x.click('finish');x.drain();
   assert.equal(x.state().food.eaten,1);assert.equal(x.state().moneyCents,'44560');
   assert.equal(x.state().timeline.minute,122);
  }finally{x.dispose();}
+});
+test('manual cooking availability forecasts expiration at completion and updates when portion count changes',()=>{
+ const bought=planMinuteFood(createMinuteFood(0),'domestic.buy',{quantities:{rice:2,vegetables:2}},0,'work','45000').food;
+ const pantry=planMinuteFood(bought,'domestic.store',{},0,'home','45000').food;
+ const expiry=pantry.lots.find(l=>l.container==='pantry'&&l.product==='vegetables').expires;
+ const duration=foodDuration('domestic.cook',{quantity:2});
+ for(const offset of [-1,0]){
+  const minute=expiry-duration+offset,start=createMinuteGame({profile:'basic',walking:true,place:'home',food:true,minute});
+  start.food=forecastMinuteFood(pantry,0,minute);start.moneyCents='44560';
+  const x=session({state:start});
+  try{
+   const set=n=>{const el=x.get('food-cook-quantity');el.value=n;el.oninput();};
+   set('3');
+   assert.equal(x.get('food-cook').disabled,true);
+   assert.match(x.get('food-cook-note').textContent,/No hay ingredientes/);
+   set('2');
+   const expected=executeMinuteCommand(start,{type:'activity.start',id:'domestic.cook',quantity:2});
+   assert.equal(expected.ok,offset===-1);
+   assert.equal(x.get('food-cook').disabled,!expected.ok);
+   if(!expected.ok){
+    assert.equal(expected.code,'FOOD_STOCK');
+    assert.match(x.get('food-cook-note').textContent,/caducará/);
+    x.click('food-cook');assert.deepEqual(x.state(),start);
+    set('1');assert.equal(x.get('food-cook').disabled,false);
+    set('2');assert.equal(x.get('food-cook').disabled,true);
+   }else{
+    x.click('food-cook');assert.deepEqual(x.state(),expected.state);
+    x.click('finish');x.drain();assert.equal(x.state().food.cooked,2);assert.equal(x.state().moneyCents,'44560');
+   }
+  }finally{x.dispose();}
+ }
 });
 test('food shortage notice is visible across views and does not create abstract meals',()=>{
  const start=createMinuteGame({profile:'basic',food:true,week:Array.from({length:7},()=>Array(24).fill('eat'))});
