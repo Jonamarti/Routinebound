@@ -25,6 +25,7 @@ import {activityProgress} from './domain/timeline.mjs';
 import {minutePlannedAt} from './domain/minute-routines.mjs';
 import {readMinuteNeeds} from './domain/minute-needs.mjs';
 import {canAfford,economyRules,formatEuros,parseEuros} from './domain/economy.mjs';
+import {mountMinuteTemplateLibrary} from './ui/minute-template-library.mjs';
 
 export const minuteSaveKey='routinebound-minute-lab-v2';
 export const fastChunkMinutes=120;
@@ -529,6 +530,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  };
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
+ mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,getWeek:()=>state.week,canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
  $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
  $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};

@@ -6,3 +6,16 @@ Decisions explicitly distinguish pending-event block, explicit travel, urgent ca
 This is extraction, not the named routine library (#37), granular clock (#32), multimodal navigation or autonomous NPC planning. Those changes require separate acceptance. The planner uses an injected affordability query so the exact-cents migration can proceed independently. This increment retains whole euros and save v3; the exact-cents branch had no commits beyond main when reviewed, so the migration follows this extraction. Gate includes the routines suite and requires at least 63 tests.
 
 As of 0.2.7, the same planner receives an affordability query over canonical string cents (`costCents`), preserving decision ordering and the 21,600-cell parity matrix. Save v4 migration and gate are documented in ENGINEERING.md.
+
+## Minute agenda: named copies (#37, partial)
+
+In the minute view, open **Rutina → Plantillas de rutina** to name and save a
+copy of the active week, then list saved copies after reload. Capture only
+stores the explicit weekly blocks, name, version and generated ID. It does
+not save gameplay, copy NPC data, advance time or load a template.
+
+Each v1 copy uses its own local-storage key in the minute-mode namespace.
+Other save namespaces are untouched. A failed write does not replace an
+existing copy; unreadable entries remain untouched. This slice does not
+introduce edits to saved templates, import/export, legacy debug integration
+or application to the active or next week, and therefore does not complete #37.
