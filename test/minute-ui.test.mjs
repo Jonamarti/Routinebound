@@ -1753,3 +1753,23 @@ test('urgent needs stay in the HUD across tabs and leave after actual self-care'
   assert.match(html,/id="m-urgent-needs"[^>]+role="status"/);
  }finally{x.dispose();}
 });
+
+test('activity and remaining time stay in the shared HUD when switching between view tabs',()=>{
+ const header=html.split('<nav class="game-tabs"')[0];
+ for(const id of ['active','progress','remaining'])assert.ok(header.includes('id="m-'+id+'"'));
+ const x=session({state:createMinuteGame({profile:'basic',walking:false})});
+ try{
+  x.get('destination').value='gym';x.get('destination').onchange();x.click('travel');
+  const before=x.data.get(minuteSaveKey);x.click('tab-economy');
+  assert.match(x.get('active').textContent,/Desplazamiento → Dojo/);
+  assert.match(x.get('remaining').textContent,/30 min restantes/);
+  assert.equal(x.data.get(minuteSaveKey),before);
+  x.click('plus5');x.drain();
+  assert.match(x.get('remaining').textContent,/25 min restantes/);
+  assert.equal(x.get('progress').value,5);
+  x.click('finish');x.drain();
+  assert.equal(x.state().timeline.minute,30);assert.equal(x.state().place,'gym');
+  assert.equal(x.get('view-economy').hidden,false);
+  assert.match(x.get('active').textContent,/Sin actividad en curso/);
+ }finally{x.dispose();}
+});

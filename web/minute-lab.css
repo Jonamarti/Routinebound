@@ -38,3 +38,5 @@
 #m-nearby-npcs button{width:100%;text-align:left;margin:.2rem 0}#m-talk-status{color:var(--muted);font-size:.9em}
 
 .minute-urgent:empty{margin:0}
+
+.minute-activity{margin:6px 0}.minute-activity p{margin:2px 0}.minute-activity #m-active{font-weight:600}.minute-activity #m-remaining{font-size:.875em}.minute-activity #m-progress{display:block;height:7px}
