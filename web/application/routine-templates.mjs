@@ -1,0 +1,43 @@
+import {validDenseWeek} from '../domain/routines.mjs';
+
+export const minuteTemplatePrefix='routinebound-minute-templates-v1:';
+const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
+const validName=name=>typeof name==='string'&&name.length>0&&name.length<=80&&name===name.trim();
+const exactFields=['id','name','version','week'];
+
+// One storage key per copy keeps independent creates from overwriting one
+// another. This is not a general compare-and-swap or a template editor.
+export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThis.crypto.randomUUID()}){
+ const key=id=>minuteTemplatePrefix+id;
+ function isTemplate(entry,id){
+  return !!entry&&typeof entry==='object'&&Object.keys(entry).sort().join(',')===exactFields.join(',')&&
+   entry.id===id&&validId(id)&&entry.version===1&&validName(entry.name)&&validDenseWeek(entry.week,catalog);
+ }
+ function list(){
+  const entries=[];let unreadable=0;
+  const keys=[];
+  for(let i=0,length=storage.length;i<length;i++){
+   const k=storage.key(i);if(k?.startsWith(minuteTemplatePrefix))keys.push(k);
+  }
+  for(const k of new Set(keys)){
+   const raw=storage.getItem(k);
+   if(raw===null)continue; // An entry may have disappeared in another tab.
+   try{
+    const entry=JSON.parse(raw);
+    if(isTemplate(entry,k.slice(minuteTemplatePrefix.length)))entries.push(entry);else unreadable++;
+   }catch{unreadable++;}
+  }
+  entries.sort((a,b)=>a.name.localeCompare(b.name,'es')||a.id.localeCompare(b.id,'en'));
+  return {entries,unreadable};
+ }
+ function capture(rawName,week){
+  const name=typeof rawName==='string'?rawName.trim():null;
+  if(!validName(name)||!validDenseWeek(week,catalog))throw Error('INVALID_TEMPLATE');
+  const id=newId();
+  if(!validId(id)||storage.getItem(key(id))!==null)throw Error('TEMPLATE_ID_CONFLICT');
+  const entry={version:1,id,name,week:week.map(day=>[...day])};
+  storage.setItem(key(id),JSON.stringify(entry));
+  return entry;
+ }
+ return {list,capture};
+}
