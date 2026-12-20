@@ -238,7 +238,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   let walkQuote=null,travelError='';
   if(walking){
    try{if(walkingTrip&&a.route.mode==='bus'){if(selected===a.destination)walkQuote=a.route;else travelError=labels.BUS_REDIRECT;}else walkQuote=quotePhysicalTravel(state,selected,selectedMode);}
-   catch(e){travelError=labels[e.code]??('No se puede realizar este trayecto: '+e.code);}
+   catch(e){
+    travelError=selectedMode==='bus'&&e.code==='INSUFFICIENT_FUNDS'
+     ? 'No tienes saldo para el billete de '+formatEuros(busRules.fareCents)+' €. Puedes elegir A pie.'
+     : labels[e.code]??('No se puede realizar este trayecto: '+e.code);
+   }
   }
   const bikeStatus=!bike?'No tienes bicicleta. Puedes comprar una en Economía.':walkingTrip&&a.route.mode==='bike'?'Bicicleta en uso.':bikeHere?'Bicicleta disponible en tu ubicación.':'Bicicleta aparcada: '+placeName(bike.node)+(bike.node?'':' (consulta el marcador del mapa)')+'.';
   $('bicycle-status').textContent=bikeStatus;
@@ -260,6 +264,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('travel').disabled=busy||!!a||(walking?!walkQuote?.duration:selected===state.place);
   $('redirect').hidden=!walkingTrip||a.route.mode==='bus';$('redirect').disabled=busy||!walkingTrip||a.route.mode==='bus'||!walkQuote?.duration||selected===a?.destination;
   const busRoute=walkingTrip&&a.route.mode==='bus'?a.route:walkQuote?.mode==='bus'?walkQuote:null;
+  $('travel').setAttribute('aria-describedby',busRoute?'m-travel-quote m-bus-info':'m-travel-quote');
   $('bus-info').textContent=!walking?'':busRoute?'L1 · Subida: '+placeName(busRoute.boardStop)+' '+minuteLabel(busRoute.boardMinute)+' · Bajada: '+placeName(busRoute.alightStop)+' '+minuteLabel(busRoute.alightMinute)+' · A pie: '+busRoute.walkMinutes+' min · Espera: '+busRoute.waitMinutes+' min · Autobús: '+busRoute.rideMinutes+' min · Billete: '+formatEuros(busRoute.fareCents)+' €'+(walkingTrip&&a.route.mode==='bus'?(a.transitFarePaid?' (pagado)':' (pendiente de subir)'):''):
    'L1 · Casa – Comercio – Biblioteca – Dojo · Cada '+busRules.headwayMinutes+' min desde las 06:00 (últimas salidas terminales 22:40/22:50) · '+formatEuros(busRules.fareCents)+' € por viaje.';
   $('mobility-enable').hidden=walking;$('mobility-enable').disabled=busy||!!a||walking;

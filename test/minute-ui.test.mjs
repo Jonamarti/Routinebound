@@ -689,6 +689,7 @@ test('bus is available without property and shows exact schedule, paid boarding 
   assert.equal(x.get('bus-line').getAttribute('points'),'20,25 72,25 46,48 72,72');
   assert.match(x.get('place-home').getAttribute('aria-label'),/Parada L1/);
   x.click('place-gym');x.get('travel-mode').value='bus';x.get('travel-mode').onchange();
+  assert.equal(x.get('travel').getAttribute('aria-describedby'),'m-travel-quote m-bus-info');
   assert.match(x.get('travel-quote').textContent,/2240 m · 14 min en autobús y a pie · Llegada: Martes 06:09/);
   assert.match(x.get('bus-info').textContent,/Subida: Casa.*06:00.*Espera: 5 min.*Autobús: 9 min.*Billete: 1,50 €/);
   assert.equal(x.state().timeline.minute,355);assert.equal(x.state().moneyCents,'45000');
@@ -736,8 +737,15 @@ test('no service and unaffordable tickets are shown without starting a trip or c
  const y=session({state:s});
  try{
   y.click('place-gym');y.get('travel-mode').value='bus';y.get('travel-mode').onchange();
-  assert.equal(y.get('travel').disabled,true);assert.match(y.get('travel-quote').textContent,/Fondos insuficientes/);
-  assert.equal(y.state().timeline.minute,360);assert.equal(y.state().moneyCents,'149');
+  assert.equal(y.get('travel').disabled,true);
+  assert.equal(y.get('travel').getAttribute('aria-describedby'),'m-travel-quote');
+  assert.match(y.get('travel-quote').textContent,/billete de 1,50 €.*A pie/);
+  const before=y.state();
+  assert.equal(before.timeline.minute,360);assert.equal(before.moneyCents,'149');
+  y.get('travel-mode').value='walk';y.get('travel-mode').onchange();
+  assert.equal(y.get('travel').disabled,false);
+  assert.equal(y.get('travel').getAttribute('aria-describedby'),'m-travel-quote');
+  assert.deepEqual(y.state(),before);
  }finally{y.dispose();}
 });
 
