@@ -4,7 +4,7 @@ import {createFoodBank,advanceFoodBank,settleFoodAidClaims,foodAidEligibility,ba
 import {createNpcFood,receiveNpcFoodAid} from '../web/domain/npc-food.mjs';
 import {createMinuteFood,foodRules,foodQuantity} from '../web/domain/minute-food.mjs';
 import {planNpcFoodAid} from '../web/domain/npc-food-aid-plan.mjs';
-import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities,advanceHybridPlayerPrefix,advanceHybridOwnedActor} from '../web/application/minute-engine.mjs';
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame,validateMinuteGame,minuteActivities,advanceHybridPlayerPrefix,advanceHybridOwnedActor,stageHybridNpcAidArrivals} from '../web/application/minute-engine.mjs';
 import {npcActor,advancePopulation} from '../web/application/minute-population.mjs';
 
 import {aidActivityId,nextFoodBankBoundary} from '../web/application/food-bank-world.mjs';
@@ -376,4 +376,127 @@ test('indexed lab exposes only the player grant when Alex can collect the last p
  assert(!Object.hasOwn(r.observation.player,'foodBank'));
  assert.equal(r.npcReports,undefined);
  assert.deepEqual(lab.snapshot(),run(reload(before),{type:'advance',minutes:1}).state);
+});
+
+test('actual walking arrival can authorize zero-time collection without donating or advancing',()=>{
+ const departure=auto(world(),15).state;
+ const {foodBank,population,relationships,encounters,npcSocial,initiative,...actor}=departure;
+ const from=departure.timeline.minute;
+ const frame=(minutes)=>{
+  const self=advanceHybridPlayerPrefix(actor,{type:'routine.advance',minutes});
+  const npc=advancePopulation(population,from,self.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+  return {reports:npc.reports,stage:stageHybridFoodBankBoundary(departure,{...self,state:{...self.state,population:npc.population,relationships,
+   ...(encounters?{encounters}:{}),...(npcSocial?{npcSocial}:{}),...(initiative?{initiative}:{})},npcReports:npc.reports})};
+ };
+ const {stage:early,reports:earlyReports}=frame(10);
+ assert.equal(stageHybridNpcAidArrivals(departure,early.state,earlyReports),early.state);
+ assert.equal(npcActor(early.state,'m').timeline.activity.id,'travel');
+ const {stage:arrived,reports}=frame(11);
+ assert.equal(npcActor(arrived.state,'m').place,'food-bank');
+ assert.equal(npcActor(arrived.state,'m').timeline.activity,null);
+ const npcAt=npcActor(arrived.state,'m');
+ assert.equal(executeMinuteCommand(npcAt,{type:'activity.start',id:aidActivityId,duration:20}).code,
+  'AID_AUTHORIZATION_REQUIRED');
+ const raw=JSON.stringify(arrived.state);
+ assert.throws(()=>stageHybridNpcAidArrivals(departure,arrived.state,{}),{code:'HYBRID_AID_ARRIVAL_ROSTER'});
+ const falseReports=structuredClone(reports);falseReports.m.walkedMeters=0;
+ assert.throws(()=>stageHybridNpcAidArrivals(departure,arrived.state,falseReports),{code:'HYBRID_AID_ARRIVAL_TRAVEL'});
+ assert.throws(()=>stageHybridNpcAidArrivals(arrived.state,arrived.state,reports),{code:'HYBRID_AID_ARRIVAL_FRONTIER'});
+ const admitted=stageHybridNpcAidArrivals(departure,reload(arrived.state),reports);
+ assert.deepEqual(admitted,auto(reload(departure),11).state);
+ assert.equal(admitted.timeline.minute,491);
+ assert.deepEqual(npcActor(admitted,'m').timeline.activity,{id:aidActivityId,start:491,end:511,practicePercent:0});
+ assert.equal(npcActor(admitted,'m').npcFood.donated,0);
+ assert.equal(admitted.foodBank.totalVisits,0);
+ assert.equal(JSON.stringify(arrived.state),raw);
+});
+
+test('arrival during spoilage grants no admission or stock if the last vegetables expire',()=>{
+ const day=foodRules.vegetableMinutes;
+ const w=world(day+465);
+ w.foodBank=advanceFoodBank(createFoodBank({minute:491,rules:{capacityPerProduct:4,dailyDonationPortions:4}}).bank,day+465).bank;
+ const before=auto(w,15).state;
+ assert.equal(npcActor(before,'m').timeline.activity.id,'travel');
+ assert.equal(bankStock(before.foodBank,'vegetables'),4);
+ const {foodBank,population,relationships,encounters,npcSocial,initiative,...actor}=before;
+ const self=advanceHybridPlayerPrefix(actor,{type:'routine.advance',minutes:11});
+ const npc=advancePopulation(population,before.timeline.minute,self.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+ const arrived=stageHybridFoodBankBoundary(before,{...self,state:{...self.state,population:npc.population,relationships,
+  ...(encounters?{encounters}:{}),...(npcSocial?{npcSocial}:{}),...(initiative?{initiative}:{})},npcReports:npc.reports});
+ assert.equal(npcActor(arrived.state,'m').place,'food-bank');
+ const after=stageHybridNpcAidArrivals(before,arrived.state,npc.reports);
+ assert.deepEqual(after,auto(reload(before),11).state);
+ assert.equal(npcActor(after,'m').timeline.activity,null);
+ assert.equal(after.foodBank.waste.vegetables,4);
+ assert.equal(after.foodBank.totalVisits,0);
+ assert.equal(npcActor(after,'m').npcFood.donated,0);
+ assert.deepEqual(arrived.playerAidReceipts,[]);
+});
+
+test('arrival-only helper must stop at a fixed frontier where a resident can start a route',()=>{
+ const w=world();
+ const {foodBank,population,relationships,encounters,npcSocial,initiative,...actor}=w;
+ const self=advanceHybridPlayerPrefix(actor,{type:'routine.advance',minutes:15});
+ const npc=advancePopulation(population,w.timeline.minute,self.elapsed,(a,c)=>advanceHybridPlayerPrefix(a,c));
+ const prefix=stageHybridFoodBankBoundary(w,{...self,state:{...self.state,population:npc.population,relationships,
+  ...(encounters?{encounters}:{}),...(npcSocial?{npcSocial}:{}),...(initiative?{initiative}:{})},npcReports:npc.reports});
+ assert.equal(prefix.state.timeline.minute,480);
+ assert.notEqual(npcActor(prefix.state,'m').timeline.activity?.destination,'food-bank');
+ const before=JSON.stringify(prefix.state);
+ assert.throws(()=>stageHybridNpcAidArrivals(w,prefix.state,npc.reports),{code:'HYBRID_AID_FIXED_BOUNDARY'});
+ assert.equal(JSON.stringify(prefix.state),before);
+ const full=auto(reload(w),15).state;
+ assert.equal(npcActor(full,'m').timeline.activity.destination,'food-bank');
+ assert.equal(npcActor(full,'m').timeline.activity.end,491);
+ assert.equal(full.foodBank.totalVisits,0);
+});
+
+test('indexed owner stages physical arrival and admission atomically, including spoilage',()=>{
+ for(const spoils of [false,true]){
+  const day=spoils?foodRules.vegetableMinutes:0;
+  let initial=world(day+465);
+  if(spoils)initial.foodBank=advanceFoodBank(createFoodBank({minute:491,rules:{capacityPerProduct:4,dailyDonationPortions:4}}).bank,day+465).bank;
+  initial=run(initial,{type:'npcSocial.configure',enabled:true}).state;
+  const start=auto(initial,15).state;
+  assert.equal(npcActor(start,'m').timeline.activity.destination,'food-bank');
+  const owner=loadHybridPlayerTransactionLab(JSON.stringify(start),{experimentalOwnedAid:true});
+  const command={type:'routine.advance',minutes:11};
+  assert.throws(()=>owner.executeObserved(command,{failBeforeCommit:true}),{code:'HYBRID_TEST_PRECOMMIT_FAILURE'});
+  assert.deepEqual(owner.snapshot(),start);
+  const completed=owner.executeObserved(command);
+  assert(completed.ok,completed.code);
+  assert.equal(completed.observation.minute,day+491);
+  assert.deepEqual(completed.aidReceipts,[]);
+  assert.equal(completed.populationAdvance,undefined);
+  assert.equal(completed.observation.player.foodBank,undefined);
+  const end=owner.snapshot();
+  assert.equal(end.population.actors.m.activity?.id,spoils?undefined:aidActivityId);
+  assert.equal(end.foodBank.totalVisits,0);
+  assert.deepEqual(end,auto(reload(start),11).state);
+  const restored=loadHybridPlayerTransactionLab(owner.saveCanonical(),{experimentalOwnedAid:true});
+  assert.deepEqual(restored.snapshot(),end);
+ }
+});
+
+test('indexed walk through completed collection conserves the last stock across a real save',()=>{
+ let w=world();
+ w.foodBank=advanceFoodBank(createFoodBank({rules:{capacityPerProduct:4,dailyDonationPortions:4}}).bank,465).bank;
+ w=run(w,{type:'npcSocial.configure',enabled:true}).state;
+ const start=auto(w,15).state;
+ const load=s=>loadHybridPlayerTransactionLab(s,{experimentalOwnedAid:true});
+ let owner=load(JSON.stringify(start));
+ for(const [minutes,until] of [[11,491],[4,495],[15,510],[1,511]]){
+  const cmd={type:'routine.advance',minutes};
+  const r=owner.executeObserved(cmd);
+  assert(r.ok,r.code);assert.equal(r.observation.minute,until);
+  assert.deepEqual(r.aidReceipts,[]);
+  if(until===491||until===510)owner=load(owner.saveCanonical());
+ }
+ const end=owner.snapshot(),canonical=auto(reload(start),31).state;
+ assert.deepEqual(end,canonical);
+ assert.equal(end.foodBank.totalVisits,1);
+ assert.equal(end.population.actors.m.npcFood.donated,4);
+ assert.equal(bankStock(end.foodBank,'vegetables'),0);
+ assert.equal(owner.executeObserved({type:'routine.advance',minutes:1}).code,'HYBRID_AID_OWNED_SCOPE');
+ assert.deepEqual(owner.snapshot(),end);
 });

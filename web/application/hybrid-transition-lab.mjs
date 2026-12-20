@@ -8,7 +8,7 @@ import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {bankStock} from '../domain/food-bank.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,stageHybridNpcAidArrivals,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -23,7 +23,7 @@ import {samePosition} from '../domain/walking.mjs';
 import {npcIdentity,perceivedNpcName} from '../domain/npc-identities.mjs';
 import {createCompactAgendaPool} from './compact-agenda.mjs';
 import {createNpcDraftScope} from './npc-draft-scope.mjs';
-import {aidActivityId,nextFoodBankBoundary} from './food-bank-world.mjs';
+import {aidActivityId,foodBankArrivals,nextFoodBankBoundary} from './food-bank-world.mjs';
 import {advanceDetailedHybridAidVisitor,stageHybridFoodBankBoundary} from './hybrid-food-bank-stage.mjs';
 import {hybridDetailPlan} from './hybrid-detail-policy.mjs';
 import {quietSleepDescriptor,quietSleepMinute,deferQuietSleep as deferSleep,quietSleepReport,materializeQuietSleep} from './quiet-compact-sleep.mjs';
@@ -662,12 +662,16 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   }
  }
  function advanceOwnedAid(command,failBeforeCommit,observed){
-  if(command.type!=='advance'||!Number.isSafeInteger(command.minutes)||command.minutes<=0)
+  if(!['advance','routine.advance'].includes(command.type)||!Number.isSafeInteger(command.minutes)||command.minutes<=0)
    return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
   const from=owned.player.timeline.minute,to=from+command.minutes,dateBoundary=nextInitiativeBoundary(from);
   const travelToBank=a=>a?.id==='travel'&&a.destination===owned.foodBank.place;
-  if(!validMinute(to)||dateBoundary===null||to>dateBoundary||owned.player.timeline.activity?.id!==aidActivityId||
-    [...entries.values()].some(e=>e.kind!=='detailed'||travelToBank(e.actor.timeline.activity)))
+  const current=[...entries.values()];
+  const ownVisit=owned.player.timeline.activity?.id===aidActivityId;
+  const npcInFlight=current.some(e=>e.kind==='detailed'&&
+   (e.actor.timeline.activity?.id===aidActivityId||travelToBank(e.actor.timeline.activity)));
+  if(!validMinute(to)||dateBoundary===null||to>dateBoundary||(!ownVisit&&!npcInFlight)||
+    current.some(e=>e.kind!=='detailed')||(!ownVisit&&command.type!=='routine.advance'))
    return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
   const before=ownedSnapshot();
   if(nextFoodBankBoundary(before,to)!==to)return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
@@ -689,6 +693,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   for(const [id] of visitors)staged.get(id).actor.automaticHydration=owned.player.automaticHydration===true;
   const prefix=projectWorld(self.state,owned.metadata,staged,indexed.policy,indexed.relationships,indexed.encounters);
   const settlement=stageHybridFoodBankBoundary(before,{...self,state:prefix,npcReports:result.detailedReports});
+  const arrived=foodBankArrivals(before,settlement.state);
   if(to===dateBoundary){
    const b=settlement.state.foodBank;
    const pending=[...staged.values()].filter(e=>e.actor.timeline.activity?.id===aidActivityId).length;
@@ -697,15 +702,16 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
     Math.floor(Math.min(bankStock(b,'rice'),bankStock(b,'vegetables'))/b.rules.packagePortions));
    // Until scheduling is integrated, only allow a boundary where it is
    // structurally impossible to launch a visit or match a pair.
-   if(staged.size-pending>=2||slots>pending+arrivals)
+   if(arrived.length||staged.size-pending>=2||slots>pending+arrivals)
     return rejectOwned('HYBRID_AID_OWNED_SCOPE',true,observed);
   }
-  for(const [id,e] of staged)e.actor={...npcActor(settlement.state,id),automaticHydration:owned.player.automaticHydration===true};
-  const next=splitWorld(settlement.state);
+  const state=arrived.length?stageHybridNpcAidArrivals(before,settlement.state,result.reports):settlement.state;
+  for(const [id,e] of staged)e.actor={...npcActor(state,id),automaticHydration:owned.player.automaticHydration===true};
+  const next=splitWorld(state);
   const changes=[...staged].filter(([id,e])=>!sameGeometry(geometry(get(id)),geometry(e)))
    .map(([id,e])=>npcSpatialAnchor(id,geometry(e),indexed.order.get(id)));
   const response=indexed.spatial.reconcile(to,changes,()=>{
-   const r={...self,state:observed?undefined:clone(settlement.state),aidReceipts:clone(settlement.playerAidReceipts),
+   const r={...self,state:observed?undefined:clone(state),aidReceipts:clone(settlement.playerAidReceipts),
     populationAdvance:{...result,started:[],completed:[],promotions:[]}};
    const ready=observed?attachObservation(r,next.player,indexed.encounters,indexed.spatial):r;
    check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');return ready;
