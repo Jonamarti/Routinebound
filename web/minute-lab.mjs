@@ -338,9 +338,12 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const currentMinute=state.timeline.minute, atBank=!!bank&&state.place===bank.place;
   const serviceOpen=!!bank&&foodAidServiceOpen(bank.rules,currentMinute);
   const cooldown=bank?foodAidCooldownRemaining(bank,'p',currentMinute):0;
-  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!atBank||!serviceOpen||cooldown>0;
+  const eligibility=bank?foodAidEligibility(bank,state):null;
+  // Match the visible explanation before a click; actual eligibility and
+  // shared stock are still revalidated by the engine before any debit.
+  $('aid-collect').hidden=!bank;$('aid-collect').disabled=busy||!!a||!atBank||!serviceOpen||cooldown>0||!eligibility?.eligible;
   if(bank){
-   const rules=bank.rules,eligibility=foodAidEligibility(bank,state),clockText=n=>hhmm(Math.floor(n/60),n%60);
+   const rules=bank.rules,clockText=n=>hhmm(Math.floor(n/60),n%60);
    const lines=['Banco de alimentos · '+clockText(rules.openMinute)+'–'+clockText(rules.closeMinute)+' · '+rules.visitMinutes+' min de recogida.',
     'Lote: ingredientes para '+rules.packagePortions+' raciones. Hay que transportarlos a casa y cocinarlos.',
     eligibility.eligible?'Puedes solicitar ayuda según tus provisiones y efectivo.':labels[eligibility.reason]??'Sin derecho a recogida por ahora.'];

@@ -65,6 +65,42 @@ test('manual bank controls authorize a timed visit and persist the collected ing
   assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),x.state());
  }finally{x.dispose();}
 });
+test('food-bank button agrees with settled cash while accrued wages and a cancelled visit stay separate',()=>{
+ const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code);return r.state;};
+ const action=(s,id,options={})=>run(s,{type:'activity.start',id,...options});
+ const finish=s=>run(s,{type:'advance',minutes:s.timeline.activity.end-s.timeline.minute});
+ for(const [worked,wallet] of [[90,'150'],[120,'600']]){
+  let s=createMinuteGame({profile:'basic',food:true,walking:true,place:'work',minute:960});s.moneyCents='0';
+  s=run(s,{type:'payroll.monthly.enable',payDay:2});s=run(s,{type:'foodBank.enable'});
+  s=finish(action(s,'work',{duration:worked}));s=finish(action(s,'travel',{destination:'food-bank'}));
+  const pending=session({state:s});
+  try{
+   assert.equal(pending.state().monthlyPayroll.pendingCents,String(worked*15));
+   assert.equal(pending.get('aid-collect').disabled,false);
+   pending.click('aid-collect');pending.click('plus5');pending.drain();
+   const before=pending.state();pending.click('cancel');
+   assert.deepEqual(pending.state().foodBank,before.foodBank);
+   assert.deepEqual(pending.state().food.aidReceived,before.food.aidReceived);
+  }finally{pending.dispose();}
+  while(s.timeline.minute<1919)s=finish(action(s,'rest',{duration:Math.min(60,1919-s.timeline.minute)}));
+  const opening=session({state:action(s,'rest',{duration:1})});
+  try{
+   assert.equal(opening.get('aid-collect').disabled,true);
+   opening.click('plus1');opening.drain();
+   assert.equal(opening.state().moneyCents,wallet);
+   assert.equal(opening.state().monthlyPayroll.pendingCents,'0');
+   const richer=wallet==='600';
+   assert.equal(opening.get('aid-collect').disabled,richer);
+   assert.match(opening.get('aid-status').textContent,richer?/Puedes adquirir las provisiones mínimas/:/Puedes solicitar ayuda/);
+   if(richer){
+    const before=opening.state();
+    opening.click('aid-collect');assert.deepEqual(opening.state(),before);
+    const rejected=executeMinuteCommand(before,{type:'foodBank.collect'});
+    assert.equal(rejected.code,'AID_CAN_AFFORD_FOOD');
+   }
+  }finally{opening.dispose();}
+ }
+});
 test('granular browser page has unique controls, entry and a link from hourly prototype',()=>{
  assert.equal(new Set(ids).size,ids.length);
  for(const id of ['clock','money','active','remaining','progress','auto','pause','speed','plus1','plus5','hour','day','week','finish','resume','event','accept','reject','reset']){
