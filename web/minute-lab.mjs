@@ -50,7 +50,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
- let expectedStoredRaw,staleStorage=false,travelFinishDestination=null,recoverableJump=false,recoveringJump=false,disposed=false;
+ let expectedStoredRaw,staleStorage=false,unsaved=false,travelFinishDestination=null,recoverableJump=false,recoveringJump=false,disposed=false;
  try{
   const raw=storage.getItem(minuteSaveKey);expectedStoredRaw=raw;
   if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
@@ -71,8 +71,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const current=storageCurrent();if(current===false)return false;
   try{
    if(current!==true)throw Error('Storage unavailable');
-   const raw=JSON.stringify(state);storage.setItem(minuteSaveKey,raw);expectedStoredRaw=raw;storageWarning='';
-  }catch{storageWarning='No se ha podido guardar localmente; el progreso sigue en memoria.';}
+   const raw=JSON.stringify(state);storage.setItem(minuteSaveKey,raw);expectedStoredRaw=raw;unsaved=false;storageWarning='';
+  }catch{unsaved=true;storageWarning='No se ha podido guardar localmente; el progreso sigue en memoria.';}
   return true;
  }
  function discardJump(){recoverableJump=false;jumpStorage.discard();}
@@ -272,6 +272,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const pending=!!state.event,offer=state.initiative?.pending,busy=locked||recoveringJump||pending||!!offer||mode!==null;
   $('status').textContent=status+(target===null?'':' · Salto pendiente: '+duration(target-state.timeline.minute));
   $('storage-warning').textContent=storageWarning;
+  const retry=$('retry-save');
+  retry.hidden=!unsaved||locked;retry.disabled=retry.hidden||recoveringJump||mode!==null;
   $('reset').disabled=staleStorage;
   for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
   $('pause').disabled=mode===null;
@@ -539,6 +541,12 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook-quantity').oninput=renderCook;
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});
+ $('retry-save').onclick=()=>{
+  if(!unsaved||locked||recoveringJump||mode!==null)return;
+  if(save()&&!unsaved){status='Partida guardada localmente.';render();$('status').focus();return;}
+  render();
+  if(staleStorage)$('status').focus();
+ };
  $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});locked=false;recoveringJump=false;target=null;report=null;discardJump();status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
  if(!locked&&typeof expectedStoredRaw==='string'&&jumpStorage.canRestore(state.timeline.minute)){
   const raw=expectedStoredRaw;
