@@ -14,11 +14,13 @@ const acceptFirst=process.argv.includes('--accept-first-invitation'),compareFile
 assert(Number.isSafeInteger(days)&&days>=1&&days<=7,'Invalid audit duration');
 assert(Number.isSafeInteger(checkpointDay)&&checkpointDay>=0&&checkpointDay<days,'Invalid checkpoint day');
 const mobile=process.argv.includes('--mobile');
+const cpuSlowdown=Number(option('cpu-slowdown')??1);
+assert([1,4].includes(cpuSlowdown),'Use --cpu-slowdown=1 or --cpu-slowdown=4');
 assert([100,250,500,1000].includes(size),'Invalid audit population');
-const label=(mobile?'mobile-emulated':'desktop')+'-'+size+(days===1&&!acceptFirst?'':'-days-'+days+'-checkpoint-'+checkpointDay+(acceptFirst?'-accept':''));
+const label=(mobile?'mobile-emulated':'desktop')+'-'+size+(days===1&&!acceptFirst?'':'-days-'+days+'-checkpoint-'+checkpointDay+(acceptFirst?'-accept':''))+(cpuSlowdown===1?'':'-cpu'+cpuSlowdown);
 const dir='browser-results';
 const saveKey='routinebound-hybrid-pilot-v1',normalKey='routinebound-minute-lab-v2';
-const report={label,size,days,checkpointDay,acceptFirst,sha:process.env.GITHUB_SHA??null,node:process.version,
+const report={label,size,days,checkpointDay,acceptFirst,cpuSlowdown,sha:process.env.GITHUB_SHA??null,node:process.version,
  scope:'actual pilot UI; scheduled days; deterministic visible choices; emulation is not physical Android',
  complete:false,decisions:[],samples:[],longTasks:[]};
 await mkdir(dir,{recursive:true});
@@ -96,6 +98,8 @@ try{
  page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  cdp=await context.newCDPSession(page);
+ if(cpuSlowdown!==1)await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpuSlowdown});
+ report.chromium=browser.version();
  await page.goto('http://127.0.0.1:8080/hybrid-pilot.html');
  await page.evaluate(k=>localStorage.setItem(k,'ordinary-sentinel'),normalKey);
  await page.selectOption('#p-size',String(size));
@@ -197,7 +201,7 @@ try{
   const paired=JSON.parse(await readFile(compareFile,'utf8'));
   assert(paired.complete&&paired.sha&&paired.sha===report.sha,'Comparison requires the same verified SHA');
   assert(paired.days===days&&paired.size===size&&paired.acceptFirst===acceptFirst&&(paired.checkpointDay===0)!==(checkpointDay===0)
-   &&paired.label.startsWith(mobile?'mobile-emulated':'desktop'),'Not a matched reload comparison');
+   &&(paired.cpuSlowdown??1)===cpuSlowdown&&paired.label.startsWith(mobile?'mobile-emulated':'desktop'),'Not a matched reload comparison');
   assert.deepEqual(report.decisions,paired.decisions);
   assert.deepEqual(report.final,paired.final);
   assert.equal(report.playerEncounterSessions,paired.playerEncounterSessions);

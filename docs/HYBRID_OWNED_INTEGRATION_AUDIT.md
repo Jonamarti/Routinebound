@@ -327,3 +327,42 @@ fact digests matched. P95 engine plus DOM was 80.7/76.9 ms; 208/174 main-thread
 long tasks remained. A single pair is not performance acceptance, Android
 verification or evidence of complete economy/housing integration. The default
 one-day audit and its existing workflows keep their previous behavior.
+
+## I5 — mobile-layout CPU stress, 250 and 500 residents (#151/#152)
+
+The optional `--cpu-slowdown=4` uses Chromium's CPU emulation; it is not Pixel 7
+hardware and does not model its memory limits, GPU or thermals. The audit
+records the selected rate and Chromium version; a slowed run has a distinct
+output name and cannot be paired against an unthrottled reload run. Defaults
+and workflows are unchanged.
+
+Run one simulated day through the real hybrid pilot with a fresh browser for
+each repetition. Keep reports before the next repetition overwrites them:
+
+```sh
+export GITHUB_SHA="$(git rev-parse HEAD)"
+for rep in 1 2 3; do
+  for size in 250 500; do
+    node scripts/audit-hybrid-browser-day.mjs --mobile --cpu-slowdown=4 --size="$size" || exit 1
+    cp "browser-results/mobile-emulated-${size}-cpu4.json" "browser-results/mobile-emulated-${size}-cpu4-${rep}.json"
+  done
+done
+```
+
+Measured on game source `c491a72`, Chromium 131.0.6778.0, Node 24.24.0 on Linux,
+Pixel 7 viewport emulation, 4× CPU slowdown. Measurements are medians of three
+fresh runs per cohort. This is separate from the Node 22 headless budget.
+
+| Residents | Wall / simulated day | P95 engine + DOM | P95 DOM | Tasks >50 ms | Worst task (median of run maxima) | Reload |
+| --- | --- | --- | --- | --- | --- | --- |
+| 250 | 12.51 s | 164.7 ms | 3.9 ms | 93 | 386 ms | 0.79 s |
+| 500 | 22.38 s | 324.6 ms | 6.2 ms | 97 | 620 ms | 1.21 s |
+
+All six reached minute 1440, with Alex at home with EUR 461.20 and one
+visible invitation declined at minute 555. Final facts matched across repeats
+within each cohort; reloading the saved result kept those facts intact.
+The 250 and 500 states are not expected to match each other. Engine-step
+work dominates the measured blocks, rather than DOM rendering. No tested
+cohort met the provisional 100 ms p95 target in this stress setup. Treat
+smaller batches or off-thread execution as hypotheses, not acceptance on
+physical Android or authorization to change the shipped simulation.
