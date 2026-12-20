@@ -1773,3 +1773,37 @@ test('activity and remaining time stay in the shared HUD when switching between 
   assert.match(x.get('active').textContent,/Sin actividad en curso/);
  }finally{x.dispose();}
 });
+
+test('a granular tab whose local save was superseded cannot overwrite newer progress',()=>{
+ const data=new Map([[minuteSaveKey,JSON.stringify(createMinuteGame({profile:'basic'}))]]);
+ const winner=session({data}),stale=session({data});
+ try{
+  winner.click('plus5');winner.drain();
+  const confirmed=data.get(minuteSaveKey);
+  stale.click('plus1');stale.drain();
+  assert.equal(stale.state().timeline.minute,0);
+  assert.equal(data.get(minuteSaveKey),confirmed);
+  assert.match(stale.get('storage-warning').textContent,/Otra pestaña.*Recarga/);
+  assert.equal(stale.get('plus1').disabled,true);
+  assert.equal(stale.get('reset').disabled,true);
+  stale.click('reset');assert.equal(data.get(minuteSaveKey),confirmed);
+  const reopened=session({data});
+  try{reopened.click('plus1');reopened.drain();assert.equal(reopened.state().timeline.minute,6);}
+  finally{reopened.dispose();}
+ }finally{winner.dispose();stale.dispose();}
+});
+test('a queued advance stops before executing if another page committed since it was queued',()=>{
+ const data=new Map([[minuteSaveKey,JSON.stringify(createMinuteGame({profile:'basic'}))]]);
+ const winner=session({data}),stale=session({data});
+ try{
+  stale.click('hour');
+  assert.equal(stale.queue.size,1);
+  winner.click('plus5');winner.drain();
+  const confirmed=data.get(minuteSaveKey);
+  stale.step();
+  assert.equal(stale.queue.size,0);
+  assert.equal(stale.app.isRunning(),false);
+  assert.equal(stale.state().timeline.minute,0);
+  assert.equal(data.get(minuteSaveKey),confirmed);
+ }finally{winner.dispose();stale.dispose();}
+});
