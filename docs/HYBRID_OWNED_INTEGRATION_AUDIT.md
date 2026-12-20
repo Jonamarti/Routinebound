@@ -366,3 +366,23 @@ work dominates the measured blocks, rather than DOM rendering. No tested
 cohort met the provisional 100 ms p95 target in this stress setup. Treat
 smaller batches or off-thread execution as hypotheses, not acceptance on
 physical Android or authorization to change the shipped simulation.
+
+## I6 — worker protocol experiment (QA only)
+
+`node --test test/hybrid-worker-transport-lab.test.mjs` exercises the
+experimental transport without loading the game. It permits one request in
+flight. Pause stops the next mutation, not the one already sent. Only the
+caller may restore a durable checkpoint; a timeout, lost response, worker
+failure or malformed matching response closes the session without retry.
+Prior worker messages and prior deadlines cannot commit a result in the new
+session. The transport is not imported by the application.
+
+A local Chromium 131 prototype exercised the existing session with 500
+residents through minute 600 and the same response to the invitation at 555.
+The unthrottled worker/main pair produced byte-identical saves and the same
+15-minute boundaries; the initiating thread recorded 0 versus 4 tasks over
+50 ms (no claim about full renderer workload or physical Android). A separate
+100-resident UI prototype preserved the same save after pause and reload.
+Dropping the receipt after a real worker commit at minute 30 did not overwrite
+the confirmed minute-15 checkpoint or replay the command. These tests do not
+establish UI integration, multi-tab storage arbitration, or scale acceptance.
