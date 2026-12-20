@@ -100,3 +100,30 @@ test('pilot real conversation survives partial advance and explicit checkpoint w
  const saved=loadMinuteGame(storage.data.get(hybridPilotSaveKey));
  assert.equal(saved.encounters.history.m.minutes,10);assert.equal(saved.timeline.minute,1210);
 });
+
+test('an older experimental session cannot overwrite a newer checkpoint',()=>{
+ const storage=store({[minuteSaveKey]:'normal-sentinel','routinebound-v1':'hourly-sentinel'});
+ const initial=createHybridPilotSession({storage});initial.start(4);assert(initial.save().ok);
+ const a=createHybridPilotSession({storage}),b=createHybridPilotSession({storage});
+ assert(a.execute({type:'routine.advance',minutes:15}).ok);
+ assert(b.execute({type:'routine.advance',minutes:1}).ok);
+ assert(a.save().ok);
+ const winner=storage.data.get(hybridPilotSaveKey),writes=storage.writes.length;
+ const r=b.save();assert.equal(r.code,'PILOT_STALE_STORAGE');
+ assert.equal(b.view().observation.minute,1);assert(b.view().dirty);
+ assert.match(b.view().storageWarning,/Otra pestaña/);
+ b.start(4,{replace:true});assert.equal(b.save().code,'PILOT_STALE_STORAGE');
+ assert.equal(storage.data.get(hybridPilotSaveKey),winner);assert.equal(storage.writes.length,writes);
+ assert.equal(storage.data.get(minuteSaveKey),'normal-sentinel');
+ assert.equal(storage.data.get('routinebound-v1'),'hourly-sentinel');
+});
+
+test('confirmation cannot overwrite an experimental checkpoint that could not be read on start',()=>{
+ const storage=store({[hybridPilotSaveKey]:'previous'});
+ const read=storage.getItem.bind(storage);storage.getItem=()=>{throw Error('not available')};
+ const session=createHybridPilotSession({storage});assert(session.view().replaceRequired);
+ storage.getItem=read;
+ session.start(4,{replace:true});
+ assert.equal(session.save().code,'PILOT_STORAGE_ORIGIN_UNKNOWN');
+ assert.equal(storage.data.get(hybridPilotSaveKey),'previous');assert.equal(storage.writes.length,0);
+});
