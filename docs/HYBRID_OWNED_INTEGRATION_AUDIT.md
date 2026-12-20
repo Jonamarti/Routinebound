@@ -386,3 +386,22 @@ The unthrottled worker/main pair produced byte-identical saves and the same
 Dropping the receipt after a real worker commit at minute 30 did not overwrite
 the confirmed minute-15 checkpoint or replay the command. These tests do not
 establish UI integration, multi-tab storage arbitration, or scale acceptance.
+
+### Confirmación del guardado aislado
+
+`node --test test/hybrid-worker-checkpoint-lab.test.mjs` ensaya el intercambio
+entre dos escritores que cooperan. Cada escritor lee el checkpoint explícitamente,
+pide el mismo Web Lock exclusivo por clave, vuelve a leer dentro del bloqueo
+y solo escribe si coinciden los bytes esperados. Gana la primera escritura
+confirmada, no la partida cuyo reloj va más adelantado. Tras un conflicto
+hay que recargar; la intervención de una pestaña no cambia la ranura ordinaria.
+Un navegador sin Web Locks, una lectura fallida o un fallo de cuota no confirman
+el guardado. Confirmación significa que `setItem` terminó correctamente, no
+que los datos sobrevivan a borrar los del navegador. La prueba no coordina
+escritores que ignoren el bloqueo. Este módulo no se importa desde la web pública.
+
+En un prototipo local con Chromium (Pixel 7 emulado, 100 residentes), dos
+pestañas partieron del mismo minuto 0. Se confirmó el minuto 5 y se rechazó
+el 15 obsoleto; recargar recuperó exactamente la partida confirmada. La prueba
+con Web Locks deshabilitado y la de fallo simulado de cuota conservaron el
+checkpoint anterior. No es una validación de Android físico ni del modo normal.
