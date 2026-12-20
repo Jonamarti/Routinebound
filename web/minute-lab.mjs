@@ -189,6 +189,31 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    row.append(p);return row;
   }));
  }
+ const buyQuantities=()=>({rice:Number($('food-rice').value),vegetables:Number($('food-vegetables').value)});
+ function renderBuy(){
+  const control=$('food-buy'),note=$('food-buy-note');
+  control.disabled=true;
+  note.textContent='';
+  if(locked||state.event||state.initiative?.pending||mode!==null||state.timeline.activity||!state.food||state.place!=='work')return;
+  const id='domestic.buy',params={quantities:buyQuantities()};
+  const {food,timeline:{minute},place,moneyCents,monthlyPayroll}=state;
+  try{
+   planMinuteFood(food,id,params,minute,place,moneyCents);
+  }catch(error){
+   note.textContent=error.code==='INSUFFICIENT_FUNDS'?'El saldo disponible no cubre esta compra.':
+    error.code==='FOOD_BASKET'?'Indica cantidades enteras para una compra válida.':
+    labels[error.code]??'No se puede iniciar esta compra.';
+   return;
+  }
+  try{
+   const quote=quoteMinuteFoodCompletion(food,id,params,minute,place,moneyCents,monthlyPayroll);
+   note.textContent='Compra: '+formatEuros(quote.costCents)+' € · '+duration(foodDuration(id,params))+'.';
+   control.disabled=false;
+  }catch(error){
+   note.textContent=error.code==='INSUFFICIENT_FUNDS'?'No quedará saldo suficiente cuando termine esta compra.':
+    labels[error.code]??'No se puede completar esta compra.';
+  }
+ }
  function renderCook(){
   const control=$('food-cook'),note=$('food-cook-note');
   control.disabled=true;
@@ -354,7 +379,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('food-config').hidden=!food;$('food-save').disabled=busy||!!a||!food;
   $('food-target').disabled=$('food-budget').disabled=$('food-mode').disabled=busy||!!a||!food;
   $('food-rice').disabled=$('food-vegetables').disabled=$('food-cook-quantity').disabled=busy||!!a||!food;
-  $('food-buy').disabled=busy||!!a||!food||state.place!=='work';
+  renderBuy();
   $('food-store').disabled=busy||!!a||!food||state.place!=='home'||foodQuantity(food,'bag')===0;
   renderCook();
   const bank=state.foodBank;
@@ -488,7 +513,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('aid-collect').onclick=()=>manual({type:'foodBank.collect'},{clearTarget:true});
  $('food-enable').onclick=()=>{const r=manual({type:'food.enable'},{clearTarget:true});if(r?.ok)syncFood();};
  $('food-save').onclick=()=>{try{const target=Number($('food-target').value),budgetCents=parseEuros($('food-budget').value);const r=manual({type:'food.configure',mode:$('food-mode').value,target,budgetCents});if(r?.ok)syncFood();}catch{status=labels.FOOD_CONFIG;render();}};
- $('food-buy').onclick=()=>manual({type:'activity.start',id:'domestic.buy',quantities:{rice:Number($('food-rice').value),vegetables:Number($('food-vegetables').value)}},{clearTarget:true});
+ $('food-rice').oninput=$('food-vegetables').oninput=renderBuy;
+ $('food-buy').onclick=()=>manual({type:'activity.start',id:'domestic.buy',quantities:buyQuantities()},{clearTarget:true});
  $('food-store').onclick=()=>manual({type:'activity.start',id:'domestic.store'},{clearTarget:true});
  $('food-cook-quantity').oninput=renderCook;
  $('food-cook').onclick=()=>manual({type:'activity.start',id:'domestic.cook',quantity:Number($('food-cook-quantity').value)},{clearTarget:true});

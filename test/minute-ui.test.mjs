@@ -380,7 +380,7 @@ test('manual food controls use timed purchases, transport, storage, cooking and 
  try{
   x.click('tab-economy');x.get('food-mode').value='manual';x.click('food-save');
   assert.equal(x.state().food.mode,'manual');assert.equal(x.state().timeline.minute,0);
-  x.get('food-rice').value='2';x.get('food-vegetables').value='2';x.click('food-buy');
+  x.get('food-rice').value='2';x.get('food-vegetables').value='2';x.get('food-vegetables').oninput();x.click('food-buy');
   assert.equal(x.state().timeline.activity.id,'domestic.buy');
   assert.equal(x.state().moneyCents,'45000');
   x.click('finish');x.drain();assert.equal(x.state().moneyCents,'44560');
@@ -395,6 +395,25 @@ test('manual food controls use timed purchases, transport, storage, cooking and 
   assert.equal(x.state().food.eaten,1);assert.equal(x.state().moneyCents,'44560');
   assert.equal(x.state().timeline.minute,122);
  }finally{x.dispose();}
+});
+test('purchase controls distinguish initial funds and pre-completion housing settlement without charging on input',()=>{
+ for(const [minute,cash,accepted,final,reason] of [
+  [1420,'440',true,'-1200',/4,40/],[1430,'440',false,'440',/cuando termine/],
+  [1430,'1640',true,'0',/4,40/],[420,'439',false,'439',/saldo disponible/],
+ ]){
+  const s=createMinuteGame({profile:'basic',walking:true,place:'work',food:true,minute});s.moneyCents=cash;
+  const x=session({state:s});
+  try{
+   x.get('food-rice').value='2';x.get('food-rice').oninput();x.get('food-vegetables').value='2';x.get('food-vegetables').oninput();
+   assert.deepEqual(x.state(),s);
+   assert.equal(x.get('food-buy').disabled,!accepted);assert.match(x.get('food-buy-note').textContent,reason);
+   const expected=executeMinuteCommand(s,{type:'activity.start',id:'domestic.buy',quantities:{rice:2,vegetables:2}});
+   assert.equal(expected.ok,accepted);
+   x.click('food-buy');assert.deepEqual(x.state(),expected.state);
+   if(accepted){x.click('finish');x.drain();assert.equal(x.state().food.bought.rice,2);assert.equal(x.state().food.bought.vegetables,2);}
+   assert.equal(x.state().moneyCents,final);
+  }finally{x.dispose();}
+ }
 });
 test('manual cooking availability forecasts expiration at completion and updates when portion count changes',()=>{
  const bought=planMinuteFood(createMinuteFood(0),'domestic.buy',{quantities:{rice:2,vegetables:2}},0,'work','45000').food;
