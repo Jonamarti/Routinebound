@@ -812,6 +812,8 @@ test('in-progress car save reload preserves exact fuel and blocks illegal redire
  const y=session({data:x.data});
  try{
   assert.deepEqual(y.state(),before);assert.equal(y.get('travel-mode').value,'car');
+  assert.equal(y.get('destination').value,'gym');
+  assert.equal(y.get('redirect').disabled,true);
   assert.equal(y.get('car-marker').hidden,true);assert.match(y.get('remaining').textContent,/480 m en coche/);
   y.click('place-park');assert.equal(y.get('redirect').disabled,true);
   assert.match(y.get('travel-quote').textContent,/No se puede aparcar/);
