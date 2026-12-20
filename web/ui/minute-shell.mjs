@@ -23,7 +23,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  const walker=el('span');walker.id='m-walker';walker.className='walking-marker';walker.hidden=true;walker.setAttribute('aria-label','Posición del personaje');scene.append(walker);
  const bicycle=el('span','🚲');bicycle.id='m-bicycle-marker';bicycle.className='bicycle-marker';bicycle.hidden=true;bicycle.setAttribute('aria-label','Bicicleta aparcada');scene.append(bicycle);
  const car=el('span','🚗');car.id='m-car-marker';car.className='car-marker';car.hidden=true;car.setAttribute('aria-label','Coche estacionado');scene.append(car);
- let camera=initialCamera(),view='world',contact=null,contactOrigin='contacts';
+ let camera=initialCamera(),view='world',contact=null,contactOrigin='contacts',nearbySignature=null;
  const player=world.npcs.find(n=>n.id==='p');
  const contacts=world.npcs.filter(n=>player.parents.includes(n.id)||player.friends.includes(n.id));
  const relation=n=>player.parents.includes(n.id)?'Familia':player.friends.includes(n.id)?'Amistad':'Conocido';
@@ -139,13 +139,21 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  }
  function refresh(state,route=null,travelError=''){
   const nearby=localNpcContacts(state);
-  $('nearby-npcs').replaceChildren(...(nearby.length?nearby.map(n=>{
-   const row=el('div'),b=el('button',n.name+(n.context==='street'?' · En la calle':' · En este lugar'));
-   b.id='m-nearby-'+n.id;b.onclick=()=>openContact(n.id,'world');
-   row.append(b);return row;
-  }):[el('p',state.population?'No ves a nadie cerca.':'Población autónoma aún no activada.')]));
-  for(const npcMeeting of npcSocialSessions(state.npcSocial))if(npcMeeting.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place'))){
-   $('nearby-npcs').append(el('p',npcMeeting.participants.map(id=>nearby.find(n=>n.id===id).name).join(' y ')+' están conversando.'));
+  const meetings=npcSocialSessions(state.npcSocial)
+   .filter(m=>m.participants.every(id=>nearby.some(n=>n.id===id&&n.context==='place')))
+   .map(m=>m.participants.map(id=>nearby.find(n=>n.id===id).name).join(' y ')+' están conversando.');
+  const signature=JSON.stringify([!!state.population,nearby.map(n=>[n.id,n.name,n.context]),meetings]);
+  if(signature!==nearbySignature){
+   const list=$('nearby-npcs'),focused=doc.activeElement;
+   const focusedNearby=view==='world'&&focused?.id.startsWith('m-nearby-')&&list.contains(focused);
+   list.replaceChildren(...(nearby.length?nearby.map(n=>{
+    const row=el('div'),b=el('button',n.name+(n.context==='street'?' · En la calle':' · En este lugar'));
+    b.id='m-nearby-'+n.id;b.onclick=()=>openContact(n.id,'world');
+    row.append(b);return row;
+   }):[el('p',state.population?'No ves a nadie cerca.':'Población autónoma aún no activada.')]),
+    ...meetings.map(message=>el('p',message)));
+   nearbySignature=signature;
+   if(focusedNearby)(doc.getElementById(focused.id)??$('tab-world')).focus();
   }
   for(const n of nearby)ensureNpcMarker(n.id);
   for(const [id,marker] of npcMarkers){
