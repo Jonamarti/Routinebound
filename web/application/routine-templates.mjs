@@ -39,5 +39,16 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   storage.setItem(key(id),JSON.stringify(entry));
   return entry;
  }
- return {list,capture};
+ // Duplicate makes a new copy only. It never writes to the selected source.
+ // Require the selected revision still to match before creating the copy.
+ function duplicate(selected,name){
+  if(!isTemplate(selected,selected?.id))throw Error('INVALID_TEMPLATE');
+  const raw=storage.getItem(key(selected.id));
+  let current;
+  try{current=JSON.parse(raw);}catch{throw Error('TEMPLATE_SOURCE_CHANGED');}
+  if(!isTemplate(current,selected.id)||JSON.stringify(current)!==JSON.stringify(selected))
+   throw Error('TEMPLATE_SOURCE_CHANGED');
+  return capture(name,current.week);
+ }
+ return {list,capture,duplicate};
 }
