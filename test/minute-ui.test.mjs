@@ -2134,3 +2134,38 @@ test('cancel initial simultaneous water returns accurate status without hydratio
   assert.equal(x.focus(),x.get('action'));
  }finally{x.dispose();}
 });
+
+test('contact search persists after viewing and returning to a filtered contact',()=>{
+ const x=session();
+ const before=x.state(), raw=x.data.get(minuteSaveKey);
+ x.click('tab-contacts');
+ const search=x.get('contact-search');
+ assert.ok(search,'labeled contact search is present');
+ search.value='  ÉLÉNA  ';search.oninput();
+ assert.equal(x.get('contact-f').hidden,true);
+ assert.equal(x.get('contact-m').hidden,false);
+ x.click('contact-m');
+ assert.equal(x.get('contact-filter').hidden,true);
+ x.click('contact-back');
+ assert.equal(search.value,'  ÉLÉNA  ');
+ assert.equal(x.focus(),x.get('contact-m'));
+ assert.equal(x.get('contact-f').hidden,true);
+ assert.deepEqual(x.state(),before);
+ assert.equal(x.data.get(minuteSaveKey),raw);
+});
+test('contact search does not show unknown names, occupations or simulation data',()=>{
+ const x=session();
+ x.click('tab-contacts');
+ const search=x.get('contact-search');
+ assert.ok(search);
+ search.value='an unknown name';search.oninput();
+ assert.equal(x.get('contact-no-matches').hidden,false);
+ search.value='electricista';search.oninput();
+ assert.equal(x.get('contact-f').hidden,true);
+ assert.equal(x.get('contact-m').hidden,true);
+ assert.equal(x.get('contact-no-matches').hidden,false);
+ search.value='';search.oninput();
+ assert.equal(x.get('contact-no-matches').hidden,true);
+ assert.equal(x.get('contact-f').hidden,false);
+ assert.equal(x.get('contact-m').hidden,false);
+});
