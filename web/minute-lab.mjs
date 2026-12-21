@@ -49,6 +49,10 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  confirmRoutine=message=>globalThis.confirm(message)}={}){
  const $=id=>doc.getElementById('m-'+id);
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
+ const foodConfigNote=el('p');
+ foodConfigNote.id='m-food-config-note';foodConfigNote.setAttribute('role','status');foodConfigNote.hidden=true;
+ $('food-config').append(foodConfigNote);
+ for(const id of ['food-mode','food-target','food-budget','food-save'])$(id).setAttribute('aria-describedby',foodConfigNote.id);
  let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
  let expectedStoredRaw,staleStorage=false,unsaved=false,travelFinishDestination=null,recoverableJump=false,recoveringJump=false,disposed=false;
  try{
@@ -401,6 +405,14 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('food-enable').hidden=!!food;$('food-enable').disabled=busy||!!a||!!food;
   $('food-config').hidden=!food;$('food-save').disabled=busy||!!a||!food;
   $('food-target').disabled=$('food-budget').disabled=$('food-mode').disabled=busy||!!a||!food;
+  const foodConfigReason=!food?'':locked?'Recupera el guardado antes de cambiar el menú.':
+   pending?'Resuelve la decisión pendiente antes de cambiar el menú.':
+   offer?'Responde a la propuesta pendiente antes de cambiar el menú.':
+   recoveringJump||mode!==null?'Detén o espera a que termine el avance antes de cambiar el menú.':
+   a?.id==='domestic.cook'?'Termina o cancela la cocina antes de cambiar el menú.':
+   a?'Termina o cancela la actividad antes de cambiar el menú.':'';
+  if(foodConfigNote.textContent!==foodConfigReason)foodConfigNote.textContent=foodConfigReason;
+  foodConfigNote.hidden=!foodConfigReason;
   $('food-rice').disabled=$('food-vegetables').disabled=$('food-cook-quantity').disabled=busy||!!a||!food;
   renderBuy();
   $('food-store').disabled=busy||!!a||!food||state.place!=='home'||foodQuantity(food,'bag')===0;

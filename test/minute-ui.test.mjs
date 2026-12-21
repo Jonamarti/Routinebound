@@ -2195,3 +2195,37 @@ test('leaving Contacts for another tab discards its pending scroll restoration',
   assert.equal(x.focus(),x.get('contact-m'));
  }finally{x.dispose();}
 });
+
+test('food configuration describes and clears the cooking lock without changing stored ingredients',()=>{
+ const init=createMinuteGame({profile:'basic',week:Array.from({length:7},()=>Array(24).fill('rest')),food:true});
+ const started=executeMinuteCommand(init,{type:'routine.advance',minutes:120});
+ assert.equal(started.state.timeline.activity.id,'domestic.cook');
+ const x=session({state:started.state});
+ try{
+  x.click('tab-economy');
+  const note=x.get('food-config-note'),before=x.data.get(minuteSaveKey);
+  assert.match(note.textContent,/cocina/);
+  assert.equal(note.hidden,false);
+  for(const id of ['food-mode','food-target','food-budget','food-save']){
+   assert.equal(x.get(id).disabled,true);
+   assert.equal(x.get(id).getAttribute('aria-describedby'),note.id);
+  }
+  x.click('tab-journal');x.click('tab-economy');assert.equal(x.data.get(minuteSaveKey),before);
+  x.click('finish');x.drain();
+  assert.equal(note.hidden,true);assert.equal(note.textContent,'');
+  assert.equal(x.get('food-save').disabled,false);
+  assert.equal(x.state().food.cooked,14);assert.equal(x.state().moneyCents,'41920');
+ }finally{x.dispose();}
+});
+test('a pending decision has priority over the general food configuration lock',()=>{
+ const init=createMinuteGame({food:true,place:'school',week:Array.from({length:7},()=>Array(24).fill('study'))});
+ init.skills.coding=4.99;init.memory.coding=4.99;
+ const x=session({state:init});
+ try{
+  x.get('action').value='study';x.get('action').onchange();x.click('start');x.click('finish');x.drain();
+  assert.equal(x.state().event,'project');x.click('tab-economy');
+  assert.match(x.get('food-config-note').textContent,/decisión pendiente/);
+  x.click('reject');assert.match(x.get('food-config-note').textContent,/actividad/);
+  assert.equal(x.get('food-save').disabled,true);
+ }finally{x.dispose();}
+});
