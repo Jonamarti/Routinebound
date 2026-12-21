@@ -19,3 +19,4 @@ Other save namespaces are untouched. A failed write does not replace an
 existing copy; unreadable entries remain untouched. This slice does not
 introduce edits to saved templates, import/export, legacy debug integration
 or application to the active or next week, and therefore does not complete #37.
+\nA saved template can also be duplicated from its row. The duplication\ncreates an independent ID and keeps the selected source unchanged. If\nthe selected entry has changed or is no longer readable, refresh the\nlist and choose again; this check does not make browser storage a\ncross-tab transaction. Neither the active game nor an unfinished name\nin the capture form is changed by duplication.\n

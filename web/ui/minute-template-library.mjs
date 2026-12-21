@@ -6,12 +6,35 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
  const status=doc.getElementById('m-template-status');
  const library=createMinuteTemplateLibrary({storage,catalog});
- function render(){
+ status.tabIndex=-1;
+ function duplicate(item){
+  const copyName='Copia de '+item.name.slice(0,71).replace(/[\uD800-\uDBFF]$/,'').trimEnd();
+  try{
+   const copy=library.duplicate(item,copyName);
+   status.textContent='Copia creada.'+render(copy.id);
+  }catch(error){
+   status.textContent=error?.message==='TEMPLATE_SOURCE_CHANGED'
+    ? 'La plantilla ha cambiado o ya no está disponible.'+render()
+    : 'No se ha podido duplicar la plantilla. No se han cambiado la partida ni las copias anteriores.';
+   status.focus();
+  }
+ }
+ function render(focusId){
   try{
    const {entries,unreadable}=library.list();
+   let selected;
    list.replaceChildren(...entries.map(item=>{
-    const row=doc.createElement('li');row.textContent=item.name;return row;
+    const row=doc.createElement('li');
+    const label=doc.createElement('span');label.textContent=item.name;
+    const button=doc.createElement('button');button.type='button';
+    button.textContent='Duplicar';button.setAttribute('aria-label','Duplicar «'+item.name+'»');
+    button.onclick=()=>duplicate(item);
+    row.append(label,' ',button);
+    if(item.id===focusId){row.tabIndex=-1;selected=row;}
+    return row;
    }));
+   if(selected)selected.focus();
+   else if(focusId)status.focus();
    return unreadable?' Algunas plantillas no se pudieron leer; se han conservado.':'';
   }catch{return ' No se ha podido leer el almacenamiento de plantillas.';}
  }
