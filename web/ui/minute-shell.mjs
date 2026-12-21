@@ -69,7 +69,20 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   $(id).onclick=()=>{camera=panCamera(camera,dx,dy);updateCamera();};
  mountMapGestures(frame,{surface:scene,getCamera:()=>camera,setCamera:c=>{camera=c;updateCamera();}});
  const encounterMessages={SECONDARY_INCOMPATIBLE:'Necesitas una actividad principal compatible en este lugar.',SECONDARY_BUSY:'Ya hay una acción secundaria en curso.',POPULATION_DISABLED:'Activa primero la población autónoma.',NPC_NOT_NEARBY:'Debéis coincidir físicamente.',NPC_IN_TRANSIT:'Está en tránsito; conversa cuando coincidáis en un lugar.',NPC_BUSY:'Ahora no está disponible.',NPC_NO_TIME:'No hay tiempo suficiente antes de otra actividad.',ACTIVITY_BUSY:'Termina tu actividad antes de conversar.',ENCOUNTER_BUSY:'Ya hay una conversación en curso.',EVENT_PENDING:'Resuelve la decisión pendiente.'};
- const contactButtons=new Map();
+ const contactButtons=new Map(),contactSearch=$('contact-search'),contactFilter=$('contact-filter'),noContacts=$('contact-no-matches');
+ const searchText=value=>String(value??'').trim().normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('es');
+ function filterPublicContacts(list){
+  if(!contactSearch)return;
+  const query=searchText(contactSearch.value);
+  let matches=0;
+  for(const n of list){
+   const b=contactButtons.get(n.id),shown=!query||searchText(n.name).includes(query);
+   if(b)b.hidden=!shown;
+   if(shown)matches++;
+  }
+  noContacts.hidden=!query||matches>0;
+ }
+ if(contactSearch)contactSearch.oninput=()=>filterPublicContacts(knownContacts(getState()));
  function refreshContactButtons(list){
   if(list.length===contactButtons.size&&list.every(n=>contactButtons.has(n.id)))return;
   contactButtons.clear();$('contacts').replaceChildren();
@@ -80,14 +93,14 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  }
  function renderContact(){
   const state=getState(),list=knownContacts(state),local=localNpcContacts(state);
-  refreshContactButtons(list);
+  refreshContactButtons(list);filterPublicContacts(list);
   const known=list.find(p=>p.id===contact),observed=local.find(p=>p.id===contact);
   // An unidentified person has no remote profile. Leaving perception
   // removes their temporary detail, rather than tracking them by ID.
   const n=known??(observed?{id:observed.id,name:observed.name}:null);
   const previous=contact,lostDetail=!!contact&&!n&&view==='contacts'&&$('contact-detail').contains(doc.activeElement);
   if(!n)contact=null;
-  $('contacts').hidden=!!n;$('contact-detail').hidden=!n;
+  $('contacts').hidden=!!n;$('contact-detail').hidden=!n;if(contactFilter)contactFilter.hidden=!!n;
   const snapshot=state,views=list.map(person=>playerRelationship(snapshot,person.id)).filter(Boolean);
   $('relationships-summary').textContent=views.length?'Tus vínculos · '+views.length+' contactos · '+views.filter(v=>v.category.endsWith('cercana')).length+' cercanos · '+views.filter(v=>v.category==='Amistad'||v.category==='Familia').length+' familia/amistad · '+views.filter(v=>v.category==='Contacto conocido').length+' conocidos.':snapshot.population?'Relaciones dinámicas aún no activadas.':'Contactos conocidos.';
   if(!n){if(lostDetail)returnFocus(previous,contactOrigin);$('talk-start').disabled=true;$('talk-mode').disabled=true;$('contact-info').replaceChildren();$('talk-status').textContent='';return;}
@@ -123,7 +136,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
  function returnFocus(id,origin){
   showView(origin);
   const control=origin==='world'?$('nearby-'+id):contactButtons.get(id);
-  (control??$('tab-'+origin)).focus();
+  (control&&!control.hidden?control:(origin==='contacts'?contactSearch:null)??$('tab-'+origin)).focus();
  }
  $('contact-back').onclick=()=>{const id=contact;contact=null;renderContact();returnFocus(id,contactOrigin);};
  $('player-profile').replaceChildren(el('p',player.name+' · '+player.age+' años · '+player.job),
@@ -208,7 +221,7 @@ export function mountMinuteShell({doc,getState,render,getAvailability=()=>({avai
   }else{walker.hidden=true;bicycle.hidden=true;car.hidden=true;$('walk-overlay').style.display='none';drawLine('walk-done',[]);drawLine('walk-ahead',[]);drawLine('walk-preview',[]);drawLine('bus-line',[]);$('travel-quote').textContent=selected.id===state.place?'Ya estás en este lugar.':'Duración provisional: 30 min';}
   updateCamera();
  }
- function reset(){contact=null;renderContact();camera=initialCamera();showView('world');}
+ function reset(){contact=null;if(contactSearch)contactSearch.value='';renderContact();camera=initialCamera();showView('world');}
  showView(view);renderContact();updateCamera();
  return {refresh,reset,getView:()=>view};
 }
