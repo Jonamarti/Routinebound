@@ -48,7 +48,7 @@ function session({state,data,failWrite=false,confirmReset=()=>true,jumpStorage}=
   const [id,{fn}]=item;queue.delete(id);fn();
  }
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
- return {app,get,data,queue,step,drain,focus:()=>doc.activeElement,state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
+ return {app,get,data,queue,step,drain,focus:()=>doc.activeElement,setScrollingElement:element=>{doc.scrollingElement=element;},state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
 test('manual bank controls authorize a timed visit and persist the collected ingredients',()=>{
  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
@@ -2168,4 +2168,30 @@ test('contact search does not show unknown names, occupations or simulation data
  assert.equal(x.get('contact-no-matches').hidden,true);
  assert.equal(x.get('contact-f').hidden,false);
  assert.equal(x.get('contact-m').hidden,false);
+});
+
+test('returning from a contact restores the long list page position including zero',()=>{
+ for(const position of [0,734]){
+  const page={scrollTop:position},x=session();x.setScrollingElement(page);
+  try{
+   const before=x.state(), raw=x.data.get(minuteSaveKey);
+   x.click('tab-contacts');x.click('contact-m');
+   page.scrollTop=111; // Detail changes document height.
+   x.click('contact-back');
+   assert.equal(page.scrollTop,position);
+   assert.equal(x.focus(),x.get('contact-m'));
+   assert.deepEqual(x.state(),before);
+   assert.equal(x.data.get(minuteSaveKey),raw);
+  }finally{x.dispose();}
+ }
+});
+test('leaving Contacts for another tab discards its pending scroll restoration',()=>{
+ const page={scrollTop:735},x=session();x.setScrollingElement(page);
+ try{
+  x.click('tab-contacts');x.click('contact-m');page.scrollTop=114;
+  x.click('tab-profile');x.click('tab-contacts');page.scrollTop=143;
+  x.click('contact-back');
+  assert.equal(page.scrollTop,143);
+  assert.equal(x.focus(),x.get('contact-m'));
+ }finally{x.dispose();}
 });
