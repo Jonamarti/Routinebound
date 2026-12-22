@@ -68,5 +68,14 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   const current=readSelected(selected);
   storage.removeItem(key(current.id));
  }
- return {list,capture,duplicate,rename,remove};
+ // Replace only the named template's week, never the active game.
+ function replaceWeek(selected,week){
+  if(!validDenseWeek(week,catalog))throw Error('INVALID_TEMPLATE');
+  const current=readSelected(selected);
+  if(current.week.every((day,d)=>day.every((id,h)=>id===week[d][h])))return current;
+  const entry={...current,week:week.map(day=>[...day])};
+  storage.setItem(key(current.id),JSON.stringify(entry));
+  return entry;
+ }
+ return {list,capture,duplicate,rename,remove,replaceWeek};
 }

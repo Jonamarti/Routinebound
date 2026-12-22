@@ -530,7 +530,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  };
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
- mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,getWeek:()=>state.week,canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true});
+ mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,activityLabel:id=>activities[id].label,getWeek:()=>state.week,canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
  $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
  $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};
