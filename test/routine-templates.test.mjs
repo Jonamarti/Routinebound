@@ -18,7 +18,8 @@ test('different tabs create durable independent copies, never the active save',(
  const got=adapted(storage,'c').list();
  assert.deepEqual(got.entries.map(x=>[x.name,x.week[1][11]]),[['Estudio','study'],['Segunda',base.week[1][11]]]);
  assert.equal(storage.getItem(gameKey),before);
- assert.deepEqual(Object.keys(got.entries[0]).sort(),['id','name','version','week']);
+ assert.deepEqual(Object.keys(got.entries[0]).sort(),['description','goals','id','name','version','week']);
+ assert.equal(got.entries[0].version,2);assert.equal(got.entries[0].description,'');assert.deepEqual(got.entries[0].goals,[]);
 });
 test('invalid name, duplicate and injected quota preserve existing bytes and unknown versions',()=>{
  const storage=memory(),a=adapted(storage,'a');a.capture('Original',base.week);
