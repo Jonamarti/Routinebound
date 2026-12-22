@@ -7,7 +7,7 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport,readyScheduledRoutine,scheduledRoutinePrefix} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -450,7 +450,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   // The world-owned institution is not an actor field. Until the indexed
   // owner coordinates bank claims, reject this experimental world at ingress.
   check(!Object.hasOwn(world,'foodBank'),'HYBRID_FOOD_BANK_UNSUPPORTED');
-  check(!Object.hasOwn(world,'routineSchedule'),'HYBRID_ROUTINE_SCHEDULE_UNSUPPORTED');
+  // A schedule belongs to the owned player transaction, never to the
+  // NPC-only indexed/shadow adapter, which has no authoritative player clock.
+  check(ownedWorld!==null||!Object.hasOwn(world,'routineSchedule'),'HYBRID_ROUTINE_SCHEDULE_UNSUPPORTED');
   const minute=world.timeline.minute,p=world.npcSocial;
   check(world.population&&world.relationships&&p?.enabled,
    restore?'HYBRID_CANONICAL_REENTRY_UNSUPPORTED':'HYBRID_SOCIAL_FRESH_WORLD_REQUIRED');
@@ -644,7 +646,8 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function executeOwned(command,{failBeforeCommit=false}={},observed=false){
   check(typeof failBeforeCommit==='boolean','INVALID_HYBRID_FAULT_MODE');
   const type=command?.type,advancing=['advance','routine.advance'].includes(type);
-  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond'];
+  const zeroTime=['encounter.start','encounter.cancel','activity.start','activity.cancel','secondary.start','secondary.cancel','event.resolve','initiative.configure','initiative.respond',
+   'routine.applyWeek','routine.scheduleWeek','routine.cancelScheduledWeek'];
   // Unsupported scope is explicit and rejected before any staging. Never
   // turn a failed invariant or a rejected command into a fallback attempt.
   if(!advancing&&!zeroTime.includes(type))return rejectOwned('HYBRID_OWNED_UNSUPPORTED',true,observed);
@@ -671,7 +674,9 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
   if(!validMinute(end))return rejectOwned('CLOCK_OVERFLOW',false,observed);
   const deadline=nextInitiativeBoundary(from);
   check(deadline!==null,'INVALID_HYBRID_SOCIAL_WINDOW');
-  if(end<=deadline)return advanceOwnedSlice(command,failBeforeCommit,observed);
+  // A due activity may finish inside even a single social slice. Keep
+  // every prefix private until the entire public request can commit.
+  if(end<=deadline&&!owned.player.routineSchedule)return advanceOwnedSlice(command,failBeforeCommit,observed);
   return advanceOwnedWindow(command,end,failBeforeCommit,observed);
  }
  // Retain only aggregate reports and the last detached world, not a
@@ -718,8 +723,11 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
    indexed={...indexed,spatial:indexed.spatial.fork()};
    detailedDraftScope=reuseDetailedDrafts?createNpcDraftScope({freezeOwnedWeeks:true}):null;
    while(owned.player.timeline.minute<end){
-    const minute=owned.player.timeline.minute,stop=boundaries.nextMinute;
-    const r=advanceOwnedSlice({...command,minutes:stop-minute},false,observed);
+    const ready=readyScheduledRoutine(owned.player);
+    if(ready!==owned.player)owned={...owned,player:ready};
+    const minute=owned.player.timeline.minute;
+    const {stop,type}=scheduledRoutinePrefix(owned.player,boundaries.nextMinute,command.type);
+    const r=advanceOwnedSlice({...command,type,minutes:stop-minute},false,observed);
     if(!r.ok){failure=r.code;break;}
     total=mergeHybridAdvanceReport(total,r);
     if(observed)total.observation=r.observation;
@@ -753,14 +761,19 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
  function advanceOwnedSlice(command,failBeforeCommit,observed){
   const from=owned.player.timeline.minute,deadline=nextInitiativeBoundary(from);
   check(deadline!==null&&command.minutes<=deadline-from,'INVALID_HYBRID_SOCIAL_WINDOW');
-  // Initiative is world policy, not an actor-local command or clock.
-  const {initiative,...actor}=owned.player;
+  // Initiative and the scheduled calendar are world policy, not
+  // actor-local data. They are restored before boundary settlement.
+  const {initiative,routineSchedule,...actor}=owned.player;
   const r=timed('playerKernel',()=>advanceHybridPlayerPrefix(actor,command,indexed.encounters?.active??null));
   if(!r.ok)return rejectOwned(r.code,false,observed);
   if(initiative!==undefined)r.state={...r.state,initiative:clone(initiative)};
+  if(routineSchedule!==undefined)r.state={...r.state,routineSchedule:clone(routineSchedule)};
   const until=r.state.timeline.minute;
   check(until-from===r.elapsed&&r.elapsed>=0&&until<=deadline,'HYBRID_PLAYER_TIME_CONSERVATION');
   const finish=({staged,policy,relationships,encounters,report,projection=newProjection()})=>{
+   // The old activity and all social boundary decisions have settled.
+   // The canonical rule now decides whether it is safe to switch weeks.
+   r.state=readyScheduledRoutine(r.state);
    let s;
    if(observed)validatePrivateWorld(r.state,owned.metadata,staged,policy,relationships,encounters,projection);
    else s=projectValidatedWorld(r.state,owned.metadata,staged,policy,relationships,encounters,projection);
