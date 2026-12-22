@@ -32,5 +32,13 @@ to leave it untouched. The same template ID and all 168 weekly blocks are
 preserved; the capture form and active game are independent. If the entry
 changed or disappeared, the library refreshes without overwriting it. Invalid
 names and failed writes keep the editor open for correction. The stale-entry
-check remains non-atomic across tabs. Deletion, block editing and application
-are not implemented here.
+check remains non-atomic across tabs. Block editing and application are not implemented here.
+
+Use **Eliminar** on a saved row and then **Eliminar definitivamente** to
+remove exactly that saved copy, or **Cancelar** to keep it. The confirmation
+initially focuses the cancel button; after removal, focus returns to the
+status message. A changed, missing or unreadable selection is not removed:
+the list is refreshed. Other templates, unknown storage versions, active
+game and capture draft remain independent. Storage operations are not
+atomic across tabs; a concurrent write between validation and deletion is
+outside this contract. No undo or bulk deletion is introduced.

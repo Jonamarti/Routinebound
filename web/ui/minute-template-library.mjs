@@ -47,6 +47,30 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   };
   row.replaceChildren(editor);input.focus();
  }
+ function openRemove(row,item){
+  const message=doc.createElement('p');
+  message.textContent='¿Eliminar definitivamente la plantilla «'+item.name+'»? La rutina activa no cambiará.';
+  const confirm=doc.createElement('button');confirm.type='button';confirm.textContent='Eliminar definitivamente';
+  confirm.setAttribute('aria-label','Eliminar definitivamente «'+item.name+'»');
+  const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
+  cancel.onclick=()=>{status.textContent='Eliminación cancelada.'+render(item.id);};
+  confirm.onclick=()=>{
+   try{
+    library.remove(item);
+    status.textContent='Plantilla eliminada.'+render();
+    status.focus();
+   }catch(error){
+    if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
+     status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();
+     status.focus();
+    }else{
+     status.textContent='No se ha podido eliminar la plantilla. No se han cambiado la partida ni las otras copias.';
+     cancel.focus();
+    }
+   }
+  };
+  row.replaceChildren(message,confirm,' ',cancel);cancel.focus();
+ }
  function render(focusId){
   try{
    const {entries,unreadable}=library.list();
@@ -60,7 +84,10 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
     const rename=doc.createElement('button');rename.type='button';
     rename.textContent='Renombrar';rename.setAttribute('aria-label','Renombrar «'+item.name+'»');
     rename.onclick=()=>openRename(row,item);
-    row.append(label,' ',button,' ',rename);
+    const remove=doc.createElement('button');remove.type='button';remove.textContent='Eliminar';
+    remove.setAttribute('aria-label','Eliminar «'+item.name+'»');
+    remove.onclick=()=>openRemove(row,item);
+    row.append(label,' ',button,' ',rename,' ',remove);
     if(item.id===focusId){row.tabIndex=-1;selected=row;}
     return row;
    }));

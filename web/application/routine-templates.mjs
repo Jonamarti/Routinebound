@@ -63,5 +63,10 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   storage.setItem(key(current.id),JSON.stringify(entry));
   return entry;
  }
- return {list,capture,duplicate,rename};
+ // Explicit deletion targets only the selected, still-readable template.
+ function remove(selected){
+  const current=readSelected(selected);
+  storage.removeItem(key(current.id));
+ }
+ return {list,capture,duplicate,rename,remove};
 }
