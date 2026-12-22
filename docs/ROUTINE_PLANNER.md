@@ -16,9 +16,8 @@ not save gameplay, copy NPC data, advance time or load a template.
 
 Each v1 copy uses its own local-storage key in the minute-mode namespace.
 Other save namespaces are untouched. A failed write does not replace an
-existing copy; unreadable entries remain untouched. This slice does not yet introduce editing weekly blocks of saved templates,
-import/export, legacy debug integration or application to the active or next
-week, and therefore does not complete #37.
+existing copy; unreadable entries remain untouched. This slice does not yet introduce import/export, legacy debug integration or
+application to the active or next week, and therefore does not complete #37.
 
 A saved template can also be duplicated from its row. The duplication
 creates an independent ID and keeps the selected source unchanged. If
@@ -32,7 +31,7 @@ to leave it untouched. The same template ID and all 168 weekly blocks are
 preserved; the capture form and active game are independent. If the entry
 changed or disappeared, the library refreshes without overwriting it. Invalid
 names and failed writes keep the editor open for correction. The stale-entry
-check remains non-atomic across tabs. Block editing and application are not implemented here.
+check remains non-atomic across tabs. Application is not implemented here.
 
 Use **Eliminar** on a saved row and then **Eliminar definitivamente** to
 remove exactly that saved copy, or **Cancelar** to keep it. The confirmation
@@ -42,3 +41,15 @@ the list is refreshed. Other templates, unknown storage versions, active
 game and capture draft remain independent. Storage operations are not
 atomic across tabs; a concurrent write between validation and deletion is
 outside this contract. No undo or bulk deletion is introduced.
+
+Use **Editar semana** to select a day and hour and change the activity in a
+detached draft of all 168 blocks. The editor uses the same minute activity
+catalogue and Spanish labels as the active routine editor. Moving between
+days/hours preserves the draft; the displayed count compares it with the
+selected template. **Guardar semana** validates and replaces only its week,
+preserving ID/name; **Cancelar** discards every unsaved change. Other library
+actions are blocked while an editor or deletion confirmation is open so they
+cannot silently discard a draft. An unchanged valid week performs no write.
+A stale source is rejected and refreshed; a storage failure keeps the draft
+available. No active-game read, time advance, application or new save format
+is introduced; cross-tab validation and write are still non-atomic.
