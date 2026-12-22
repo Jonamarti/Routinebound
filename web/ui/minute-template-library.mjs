@@ -1,12 +1,12 @@
 import {createMinuteTemplateLibrary,minuteTemplateJSONLimit} from '../application/routine-templates.mjs';
 import {dayNames} from '../domain/routines.mjs';
 
-export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication,previewSchedule,commitSchedule}){
+export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication,previewSchedule,commitSchedule,templatePrefix}){
  const form=doc.getElementById('m-template-form');
  if(!form)return; // Existing embedding/test harnesses may omit the panel.
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
  const status=doc.getElementById('m-template-status');
- const library=createMinuteTemplateLibrary({storage,catalog});
+ const library=createMinuteTemplateLibrary({storage,catalog,prefix:templatePrefix});
  const transfer=doc.getElementById('m-template-transfer');
  const importForm=doc.getElementById('m-template-import-form');
  const importText=doc.getElementById('m-template-import-text');
@@ -180,7 +180,7 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
     status.focus();return;
    }
    const result=scheduled?commitSchedule(preview.command):commitApplication(preview.command);
-   if(result.ok){status.textContent=(scheduled?'Rutina programada y partida guardada.':'Rutina aplicada y partida guardada.')+render(item.id);return;}
+   if(result.ok){status.textContent=(result.message??(scheduled?'Rutina programada y partida guardada.':'Rutina aplicada y partida guardada.'))+render(item.id);return;}
    if(result.retry){status.textContent=result.message;cancel.focus();return;}
    status.textContent=result.message+render(item.id);status.focus();
   };
