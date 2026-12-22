@@ -121,9 +121,35 @@ later changes to or deletion of a template. A failed command rejects all
 its prefixes, including the scheduled transition; a normal decision pause
 commits only the actual prefix. No pending record enters NPC actor drafts.
 
-This is the engine and save contract, not yet a browser scheduling control.
 Hybrid indexed ingress explicitly rejects worlds with a pending schedule;
 the legacy hourly mode does not support it. There are no independent
 future appointment contracts or multi-week schedules here. The optional
 record is compatible with older saves in the new reader, not a guarantee
 that an older game executable will respect a newly scheduled save.
+
+## Schedule next Monday: minute UI (#37, partial)
+
+Use **Programar próximo lunes** in a saved template row to preview its
+simulated date, changed blocks and changed work/study/sleep blocks.
+Confirmation saves the canonical pending snapshot before publishing it
+in memory. A failed write leaves the prior state unchanged and permits
+retry. The template is reread immediately before confirmation. A changed
+template, active week, simulated minute or newer external save is rejected.
+
+The **Programación pendiente** area is derived from the loaded game, not
+another local-storage key. It reports the scheduled name and date, a due
+but blocked state, and an in-session application or cancellation notice.
+Cancellation requires explicit confirmation, is durable, and preserves
+the currently active week. It can also be requested while a jump is
+paused; the target and recoverable jump association are preserved.
+The active-week editor explains and blocks edits while a schedule exists.
+Saved copies remain editable, since the schedule owns its own snapshot.
+After automatic activation the selected slot in the active editor is
+resynchronized. The sleep-until-wake shortcut considers the queued
+calendar at the weekly boundary. Reset clears the game's pending schedule
+and its transient notice, not the separate library.
+
+Scheduling and cancellation are not cross-tab atomic. Automatic time
+advances retain the established in-memory/failed-save behavior and the
+existing retry control. Browser and mobile physical validation, hourly
+debug parity, integration with main and hybrid support remain outstanding.
