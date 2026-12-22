@@ -16,8 +16,8 @@ not save gameplay, copy NPC data, advance time or load a template.
 
 Each v1 copy uses its own local-storage key in the minute-mode namespace.
 Other save namespaces are untouched. A failed write does not replace an
-existing copy; unreadable entries remain untouched. This slice does not yet introduce legacy debug integration or application to
-the active or next week, and therefore does not complete #37.
+existing copy; unreadable entries remain untouched. This slice does not yet introduce legacy debug integration or scheduled
+application at the next week boundary, and therefore does not complete #37.
 
 A saved template can also be duplicated from its row. The duplication
 creates an independent ID and keeps the selected source unchanged. If
@@ -31,7 +31,7 @@ to leave it untouched. The same template ID and all 168 weekly blocks are
 preserved; the capture form and active game are independent. If the entry
 changed or disappeared, the library refreshes without overwriting it. Invalid
 names and failed writes keep the editor open for correction. The stale-entry
-check remains non-atomic across tabs. Application is not implemented here.
+check remains non-atomic across tabs.
 
 Use **Eliminar** on a saved row and then **Eliminar definitivamente** to
 remove exactly that saved copy, or **Cancelar** to keep it. The confirmation
@@ -71,3 +71,27 @@ version, unexpected fields or storage failure cannot overwrite existing
 data. Unknown versions are rejected, not silently migrated. Failed import
 keeps the input available. A late file read cannot replace newer edits.
 No network, bulk transfer, game mutation or automatic routine application.
+
+## Apply immediately (#37, partial)
+
+Use **Aplicar ahora** on a saved row to preview the number of changed recurring
+blocks and those involving work, study or sleep. Confirmation is explicit;
+identical weeks need no write. The preview and commit both use the same
+canonical `routine.applyWeek` command, which validates a dense week and
+requires the expected minute, served slot and entire old week to still match.
+It changes only Alex's recurring calendar. Elapsed time, cash, inventory,
+needs, NPCs, relationships, histories and the saved template are unchanged.
+Earlier slots take effect on their next occurrence, not retroactively.
+
+A running or paused advance, an active activity/travel, an unresolved event
+or invitation, a previously served current slot that would change, or a stale
+preview prevents application. There are no independent future appointments
+in this slice; an active encounter is protected as an activity. The preview
+counts changes to scheduled obligations, not a guarantee of future feasibility.
+
+Confirmation rereads the selected template; a stale selection is rejected.
+The minute UI commits the canonical candidate to storage before publishing it
+in memory; a failed write preserves the prior active week and permits retry.
+Other storage keys and the capture draft remain untouched. This is not a
+cross-tab atomic transaction. No scheduled next-week change, legacy debug
+binding, hybrid-pilot support or save-schema migration is added here.

@@ -1,7 +1,7 @@
 import {createMinuteTemplateLibrary,minuteTemplateJSONLimit} from '../application/routine-templates.mjs';
 import {dayNames} from '../domain/routines.mjs';
 
-export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id}){
+export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication}){
  const form=doc.getElementById('m-template-form');
  if(!form)return; // Existing embedding/test harnesses may omit the panel.
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
@@ -146,6 +146,40 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   editor.append(heading,day.label,' ',hour.label,' ',action.label,summary,save,' ',cancel);
   row.replaceChildren(editor);refresh();day.select.focus();
  }
+ function openApply(row,item){
+  if(!canChangeList())return;
+  let preview;
+  try{preview=previewApplication(library.weekForApplication(item));}
+  catch(error){
+   status.textContent=error?.message==='TEMPLATE_SOURCE_CHANGED'
+    ?'La plantilla ha cambiado o ya no está disponible.'+render()
+    :'No se ha podido leer la plantilla.';
+   status.focus();return;
+  }
+  if(!preview.ok){status.textContent=preview.message;status.focus();return;}
+  if(preview.changed===0){status.textContent='La rutina activa ya coincide con esta plantilla.';status.focus();return;}
+  editorOpen=true;
+  const message=doc.createElement('p');
+  message.textContent='¿Aplicar «'+item.name+'» ahora? Cambiarán '+preview.changed+' de 168 bloques recurrentes; '+preview.obligations+' afectan a trabajo, estudio o sueño. El tiempo ya transcurrido no cambia: los bloques pasados solo se ejecutarán cuando vuelvan a llegar.';
+  const confirm=doc.createElement('button');confirm.type='button';confirm.textContent='Confirmar aplicación';
+  confirm.setAttribute('aria-label','Confirmar aplicación de «'+item.name+'»');
+  const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
+  cancel.onclick=()=>{status.textContent='Aplicación cancelada.'+render(item.id);};
+  confirm.onclick=()=>{
+   try{library.weekForApplication(item);}
+   catch(error){
+    status.textContent=error?.message==='TEMPLATE_SOURCE_CHANGED'
+     ?'La plantilla ha cambiado o ya no está disponible.'+render()
+     :'No se ha podido leer la plantilla.';
+    status.focus();return;
+   }
+   const result=commitApplication(preview.command);
+   if(result.ok){status.textContent='Rutina aplicada y partida guardada.'+render(item.id);return;}
+   if(result.retry){status.textContent=result.message;cancel.focus();return;}
+   status.textContent=result.message+render(item.id);status.focus();
+  };
+  row.replaceChildren(message,confirm,' ',cancel);cancel.focus();
+ }
  function exportCopy(item){
   if(!canChangeList())return;
   try{
@@ -222,6 +256,12 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
     edit.setAttribute('aria-label','Editar semana de «'+item.name+'»');
     edit.onclick=()=>openWeek(row,item);
     row.append(label,' ',button,' ',rename,' ',edit,' ',remove);
+    if(typeof previewApplication==='function'&&typeof commitApplication==='function'){
+     const applyButton=doc.createElement('button');applyButton.type='button';applyButton.textContent='Aplicar ahora';
+     applyButton.setAttribute('aria-label','Aplicar ahora «'+item.name+'»');
+     applyButton.onclick=()=>openApply(row,item);
+     row.append(' ',applyButton);
+    }
     if(canTransfer){
      const exportButton=doc.createElement('button');exportButton.type='button';exportButton.textContent='Exportar JSON';
      exportButton.setAttribute('aria-label','Exportar JSON de «'+item.name+'»');

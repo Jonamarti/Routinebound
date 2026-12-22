@@ -96,5 +96,9 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   // Always allocate a new local ID. An import can never replace an existing key.
   return capture(entry.name,entry.week);
  }
- return {list,capture,duplicate,rename,remove,replaceWeek,exportJSON,importJSON};
+ // Read only a still-current template, and detach its week for confirmation.
+ function weekForApplication(selected){
+  return readSelected(selected).week.map(day=>[...day]);
+ }
+ return {list,capture,duplicate,rename,remove,replaceWeek,exportJSON,importJSON,weekForApplication};
 }
