@@ -1,10 +1,10 @@
 import {createDebug,normalKey,toolkitVersion} from './core.mjs';
-export function mountDebug({getState,commit,pause,setSpeed,loadNormal,getTrace,appendTrace}){
- const api=createDebug({getState,commit,pause,setSpeed,getTrace,appendTrace});
+export function mountDebug({getState,commit,commitRoutine,pause,setSpeed,loadNormal,getTrace,appendTrace,listRoutines,getRoutineWeek}){
+ const api=createDebug({getState,commit,commitRoutine,pause,setSpeed,getTrace,appendTrace,listRoutines,getRoutineWeek});
  Object.defineProperty(window,'RoutineboundDebug',{value:api,configurable:false,writable:false});
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
  const button=(label,fn)=>{const b=node('button',label);b.type='button';b.onclick=fn;return b};
- const header=document.querySelector('header');const launch=button('DEV · F2',()=>toggle());launch.className='dev-launch';header.append(launch);
+ const header=document.querySelector('header')??document.querySelector('.hud');const launch=button('DEV · F2',()=>toggle());launch.className='dev-launch';header.append(launch);
  const panel=node('section');panel.className='panel dev-panel';panel.hidden=true;panel.setAttribute('aria-label','Herramientas de desarrollo');
  const title=node('h2','Routinebound Developer Toolkit '+toolkitVersion);panel.append(title,node('p','Partida de pruebas independiente. Los cambios no afectan a la partida normal.'));
  const actions=node('div');actions.className='buttons';

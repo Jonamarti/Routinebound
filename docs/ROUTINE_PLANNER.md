@@ -233,3 +233,36 @@ This change does not enable the pilot by default, alter the normal mode's
 auto-save semantics, or provide a shared live template namespace. Real
 browser/mobile acceptance, hourly debug support and specialized hybrid
 audits remain pending.
+
+## Hourly and developer toolkit: immediate application (#37, partial)
+
+The hourly page and its developer mode reuse the template renderer with
+different storage namespaces: `routinebound-hourly-templates-v1:` and
+`routinebound-hourly-debug-templates-v1:`. Transfer explicit JSON copies
+between modes. Capture, rename, delete, duplicate and edit never write
+the active game; the application command checks the hourly catalog and
+rejects unknown minute-only activities rather than silently translating them.
+
+Both UI and debug use the same hourly `routine.applyWeek` command, which
+shares dense-week validation, detached copying and expected-week comparison
+with the minute engine. The hourly clock has atomic one-hour actions and
+no unfinished minute activity. Application preserves all other facts,
+emits a zero-time trace with no receipts, and refuses pending events.
+UI confirmation also checks a session revision and expected hour. It writes
+the new save before publishing the replacement, rejects stale/unreadable
+save origins and keeps memory and checkpoint unchanged on write failure.
+The regular hourly advance/save paths retain their existing semantics;
+there is no cross-tab atomic transaction.
+
+The developer console exposes `routine.list` (ID and name only) and
+`routine.applyWeek <id>`. The explicit command selects a current snapshot
+from the isolated debug library; it uses the same durable application
+boundary, normal debug trace and undo mechanism. Failed applications do
+not create undo entries. Developer undo retains the existing debug
+commit behavior. The developer launcher mounts in the hourly HUD when
+there is no header element.
+
+This slice does not implement a pending next-Monday schedule for hourly
+worlds, alter their save schema, or migrate older template formats.
+Real-browser and mobile acceptance, full integrated CI, metadata
+(description/goals), and specialized hybrid audits remain outstanding.

@@ -12,7 +12,7 @@ import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from 
 import {createNpcFood,validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
-import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
+import {defaultWeek,validDenseWeek,confirmedRoutineWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
@@ -843,9 +843,8 @@ export function executeMinuteCommand(state,command){return executeMinuteCommandI
 const sameRoutineWeek=(a,b)=>a.every((day,d)=>day.every((id,h)=>id===b[d][h]));
 const routineEditCommands=new Set(['routine.set','routine.copyWorkdays','routine.restore','routine.applyWeek']);
 function checkRoutinePreview(state,command){
- check(validDenseWeek(command.week,minuteDurations)&&validDenseWeek(command.expectedWeek,minuteDurations),'INVALID_WEEK');
- check(command.expectedMinute===state.timeline.minute&&command.expectedServedSlot===state.servedSlot&&
-  sameRoutineWeek(state.week,command.expectedWeek),'ROUTINE_PREVIEW_STALE');
+ return confirmedRoutineWeek(state.week,command.week,command.expectedWeek,minuteDurations,
+  command.expectedMinute===state.timeline.minute&&command.expectedServedSlot===state.servedSlot);
 }
 // Shared pure boundary rule for the canonical and owned hybrid clocks.
 export function readyScheduledRoutine(state){
@@ -926,12 +925,12 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   if(command?.type==='routine.scheduleWeek'){
    check(!state.routineSchedule,'ROUTINE_SCHEDULE_EXISTS');
    check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
-   checkRoutinePreview(state,command);
+   const week=checkRoutinePreview(state,command);
    const name=command.name,at=nextRoutineMonday(state.timeline.minute);
    check(typeof name==='string'&&name.length>0&&name.length<=80&&name.trim()===name,'INVALID_ROUTINE_SCHEDULE');
    check(at!==null,'CLOCK_HORIZON');
    const next=structuredClone(state);
-   next.routineSchedule={version:1,createdAt:state.timeline.minute,at,name,week:command.week.map(day=>[...day])};
+   next.routineSchedule={version:1,createdAt:state.timeline.minute,at,name,week};
    validateMinuteGame(next);return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
   }
   if(command?.type==='routine.cancelScheduledWeek'){
@@ -972,10 +971,10 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   if(command?.type==='routine.applyWeek'){
    check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');
-   checkRoutinePreview(state,command);
+   const week=checkRoutinePreview(state,command);
    const now=clockParts(state.timeline.minute);
    check(state.servedSlot!==now.legacyHour||command.week[now.dayIndex][now.hour]===state.week[now.dayIndex][now.hour],'SLOT_ALREADY_SERVED');
-   const next=structuredClone(state);next.week=command.week.map(day=>[...day]);
+   const next=structuredClone(state);next.week=week;
    validateMinuteGame(next);
    return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
   }
