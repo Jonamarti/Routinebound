@@ -121,8 +121,9 @@ later changes to or deletion of a template. A failed command rejects all
 its prefixes, including the scheduled transition; a normal decision pause
 commits only the actual prefix. No pending record enters NPC actor drafts.
 
-Hybrid indexed ingress explicitly rejects worlds with a pending schedule;
-the legacy hourly mode does not support it. There are no independent
+The NPC-only indexed shadow rejects worlds with a pending player schedule;
+the owned hybrid player transaction supports it as described below. The
+legacy hourly mode does not support it. There are no independent
 future appointment contracts or multi-week schedules here. The optional
 record is compatible with older saves in the new reader, not a guarantee
 that an older game executable will respect a newly scheduled save.
@@ -153,3 +154,31 @@ Scheduling and cancellation are not cross-tab atomic. Automatic time
 advances retain the established in-memory/failed-save behavior and the
 existing retry control. Browser and mobile physical validation, hourly
 debug parity, integration with main and hybrid support remain outstanding.
+
+## Owned hybrid routine application (#37 / #152)
+
+The owned hybrid player API now accepts `routine.applyWeek`,
+`routine.scheduleWeek` and `routine.cancelScheduledWeek` through the same
+canonical zero-time authorization transaction as other player commands.
+It retains a pending schedule in the player projection and canonical save.
+The indexed NPC-only shadow still rejects it, because that adapter does
+not own the player's clock.
+
+The canonical and hybrid owners share the safe activation and prefix
+selection rules. Hybrid advances still dispatch every NPC through its
+own detailed or compact representation. A scheduled advance uses the
+existing private window fork even for a request inside one social slice.
+It completes any protected activity, preserves absolute social-boundary
+ordering, and publishes the calendar only after the actual committed
+prefix and invitation decision. The actor kernel never receives the
+pending world-policy record. A precommit fault discards all prefixes.
+No canonical fallback or owner retirement is performed for these commands.
+
+The pilot session API accepts the same three commands; it retains its
+existing explicit checkpoint save behavior and isolated storage key.
+This cut does not add routine-library controls to the pilot screen.
+Detailed-epoch parity tests compare canonical facts exactly. Compact
+tests check preservation of representation ownership and exact time,
+money and player state, not numerical equivalence of approximated learning.
+Full CI, specialized hybrid audits and real-browser acceptance remain
+necessary before enabling or publishing anything.

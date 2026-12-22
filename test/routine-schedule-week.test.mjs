@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {nextRoutineMonday,MAX_MINUTE} from '../web/domain/clock.mjs';
-import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
+import {createHybridTransitionLab} from '../web/application/hybrid-transition-lab.mjs';
 const monday=8640,weekOf=id=>Array.from({length:7},()=>Array(24).fill(id));
 const game=(opts={})=>createMinuteGame({profile:'basic',week:weekOf('rest'),minute:monday-5,...opts});
 const run=(s,c)=>{const r=executeMinuteCommand(s,c);assert(r.ok,r.code+': '+r.error);return r;};
@@ -95,9 +95,9 @@ test('decision pause before the boundary retains the scheduled snapshot after re
  const cancelled=run(blocked.state,cancel(queued.routineSchedule));assert.equal(cancelled.state.event,stopped.state.event);
  assert.equal(cancelled.state.routineSchedule,undefined);
 });
-test('indexed hybrid explicitly rejects pending schedule rather than silently ignoring it',()=>{
+test('NPC-only indexed shadow explicitly rejects a pending player schedule',()=>{
  let s=game({minute:monday-15,walking:true,population:true});
  s=run(s,{type:'npcSocial.configure',enabled:true}).state;
- const q=schedule(s);assert.throws(()=>createHybridPlayerTransactionLab(q),{code:'HYBRID_ROUTINE_SCHEDULE_UNSUPPORTED'});
- assert.throws(()=>loadHybridPlayerTransactionLab(JSON.stringify(q)),{code:'HYBRID_ROUTINE_SCHEDULE_UNSUPPORTED'});
+ const q=schedule(s),shadow=createHybridTransitionLab({learningMode:'reduced'});
+ assert.throws(()=>shadow.enableIndexedSocial(q),{code:'HYBRID_ROUTINE_SCHEDULE_UNSUPPORTED'});
 });

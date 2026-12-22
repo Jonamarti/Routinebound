@@ -847,13 +847,32 @@ function checkRoutinePreview(state,command){
  check(command.expectedMinute===state.timeline.minute&&command.expectedServedSlot===state.servedSlot&&
   sameRoutineWeek(state.week,command.expectedWeek),'ROUTINE_PREVIEW_STALE');
 }
-function readyScheduledRoutine(state){
+// Shared pure boundary rule for the canonical and owned hybrid clocks.
+export function readyScheduledRoutine(state){
  const q=state.routineSchedule;
  if(!q||state.timeline.minute<q.at||state.timeline.activity||state.event||state.initiative?.pending)return state;
  const now=clockParts(state.timeline.minute);
  if(state.servedSlot===now.legacyHour&&state.week[now.dayIndex][now.hour]!==q.week[now.dayIndex][now.hour])return state;
  const {routineSchedule,...world}=state;
  return {...world,week:routineSchedule.week.map(day=>[...day])};
+}
+// Choose the same scheduled prefix in both owners. The hybrid caller also
+// limits end to its next absolute social boundary. No clock is advanced here.
+export function scheduledRoutinePrefix(state,end,requestedType){
+ const from=state.timeline.minute,q=state.routineSchedule,a=state.timeline.activity;
+ let stop=end,type=requestedType;
+ if(q){
+  if(from<q.at)stop=Math.min(stop,q.at);
+  else if(a){
+   // Complete the current activity without planning another old one.
+   stop=Math.min(stop,a.end);type='advance';
+  }else if(!state.event&&!state.initiative?.pending){
+   // A served discrete slot cannot be changed within the same hour.
+   stop=Math.min(stop,(clockParts(from).legacyHour+1)*60);
+  }
+ }
+ check(stop>from,'INVALID_ROUTINE_SCHEDULE_BOUNDARY');
+ return {stop,type};
 }
 // Split only worlds with an explicitly scheduled change. Each old/new prefix
 // is executed by the existing canonical world transaction. The schedule is
@@ -878,19 +897,8 @@ function executeScheduledRoutine(state,command,metrics){
  const end=addMinutes(state.timeline.minute,command.minutes);
  let current=readyScheduledRoutine(detached),total=null;
  while(current.timeline.minute<end){
-  const from=current.timeline.minute,q=current.routineSchedule,a=current.timeline.activity;
-  let stop=end,type=command.type;
-  if(q){
-   if(from<q.at)stop=Math.min(stop,q.at);
-   else if(a){
-    // Complete the current activity without planning another old one.
-    stop=Math.min(stop,a.end);type='advance';
-   }else if(!current.event&&!current.initiative?.pending){
-    // A served discrete slot cannot be changed within the same hour.
-    stop=Math.min(stop,(clockParts(from).legacyHour+1)*60);
-   }
-  }
-  check(stop>from,'INVALID_ROUTINE_SCHEDULE_BOUNDARY');
+  const from=current.timeline.minute,a=current.timeline.activity;
+  const {stop,type}=scheduledRoutinePrefix(current,end,command.type);
   const r=part(current,{...command,type,minutes:stop-from});
   if(!r.ok)return rollback(r);
   if(total)mergeAdvance(total,r);else total=r;

@@ -9,7 +9,7 @@ export const hybridPilotSizes=Object.freeze([4,10,25,50,100,250,500,1000]);
 const options=Object.freeze({deferQuietSleep:true,reuseDetailedDrafts:true,leanOwnedProjection:true,cacheOwnedValidation:true});
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const clone=structuredClone;
-const allowed=new Set(['advance','routine.advance','activity.start','activity.cancel','secondary.start','secondary.cancel','encounter.start','encounter.cancel','event.resolve','initiative.configure','initiative.respond']);
+const allowed=new Set(['advance','routine.advance','activity.start','activity.cancel','secondary.start','secondary.cancel','encounter.start','encounter.cancel','event.resolve','initiative.configure','initiative.respond','routine.applyWeek','routine.scheduleWeek','routine.cancelScheduledWeek']);
 export function hybridPilotStops(result){
  return !result.ok||!result.elapsed||!!result.detailWarning||['EVENT_PENDING','INVITATION_PENDING','CLOCK_HORIZON'].includes(result.code)||isFoodBlock(result.code);
 }
