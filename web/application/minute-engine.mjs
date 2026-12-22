@@ -856,6 +856,20 @@ function executeMinuteCommandInternal(state,command,metrics=null){
    check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
    command={...command,minutes:Math.min(command.minutes,state.timeline.activity.end-state.timeline.minute)};
   }
+  // Explicit whole-week replacement is a zero-time world transaction.
+  // The confirmed preview must still describe the current calendar.
+  if(command?.type==='routine.applyWeek'){
+   check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   check(validDenseWeek(command.week,minuteDurations)&&validDenseWeek(command.expectedWeek,minuteDurations),'INVALID_WEEK');
+   check(command.expectedMinute===state.timeline.minute&&command.expectedServedSlot===state.servedSlot&&
+    state.week.every((day,d)=>day.every((id,h)=>id===command.expectedWeek[d][h])),'ROUTINE_PREVIEW_STALE');
+   const now=clockParts(state.timeline.minute);
+   check(state.servedSlot!==now.legacyHour||command.week[now.dayIndex][now.hour]===state.week[now.dayIndex][now.hour],'SLOT_ALREADY_SERVED');
+   const next=structuredClone(state);next.week=command.week.map(day=>[...day]);
+   validateMinuteGame(next);
+   return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
+  }
   if(command?.type==='payroll.monthly.enable'){
    check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
    check(!state.timeline.activity,'ACTIVITY_BUSY');

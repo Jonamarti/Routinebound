@@ -530,7 +530,51 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  };
  $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
- mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,activityLabel:id=>activities[id].label,getWeek:()=>state.week,canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true});
+ // Applying a saved week is explicit and durable. Unlike ordinary ticking,
+ // a failed storage write must not publish the new calendar in memory.
+ function applicationAvailability(){
+  if(disposed||locked||recoveringJump||mode!==null||target!==null)
+   return {ok:false,message:'Detén o finaliza el avance pendiente antes de aplicar una plantilla.'};
+  if(unsaved)return {ok:false,message:'Guarda primero los cambios pendientes de la partida.'};
+  if(storageCurrent()!==true){render();return {ok:false,message:'El guardado de la partida no está disponible o ha cambiado. Recarga antes de aplicar.'};}
+  return null;
+ }
+ function routineApplicationError(code){
+  const messages={ROUTINE_PREVIEW_STALE:'La hora o la rutina activa cambió desde la confirmación. Abre otra vez la plantilla.',
+   INVALID_WEEK:'La plantilla contiene una semana no válida.',
+   SLOT_ALREADY_SERVED:'El bloque actual ya se ha completado. Espera al siguiente bloque para aplicar esta plantilla.',
+   ACTIVITY_BUSY:'Termina la actividad o el viaje actual antes de aplicar la plantilla.'};
+  return {ok:false,message:messages[code]??labels[code]??('No se pudo aplicar la plantilla: '+code)};
+ }
+ function previewRoutineWeek(week){
+  const blocked=applicationAvailability();if(blocked)return blocked;
+  const command={type:'routine.applyWeek',week:week.map(day=>[...day]),expectedMinute:state.timeline.minute,
+   expectedServedSlot:state.servedSlot,expectedWeek:state.week.map(day=>[...day])};
+  const r=executeMinuteCommand(state,command);
+  if(!r.ok)return routineApplicationError(r.code);
+  let changed=0,obligations=0;
+  const obligationsIds=new Set(['work','study','sleep']);
+  for(let day=0;day<7;day++)for(let hour=0;hour<24;hour++){
+   const before=state.week[day][hour],after=week[day][hour];
+   if(before!==after){changed++;if(obligationsIds.has(before)||obligationsIds.has(after))obligations++;}
+  }
+  return {ok:true,command,changed,obligations};
+ }
+ function commitRoutineWeek(command){
+  const blocked=applicationAvailability();if(blocked)return blocked;
+  const r=executeMinuteCommand(state,command);
+  if(!r.ok)return routineApplicationError(r.code);
+  const raw=JSON.stringify(r.state);
+  if(storageCurrent()!==true){render();return {ok:false,message:'El guardado cambió. No se aplicó la plantilla.'};}
+  try{storage.setItem(minuteSaveKey,raw);}
+  catch{return {ok:false,retry:true,message:'No se pudo guardar la partida. La rutina activa no ha cambiado; puedes reintentar o cancelar.'};}
+  state=r.state;expectedStoredRaw=raw;unsaved=false;storageWarning='';
+  status='Rutina aplicada y guardada.';syncEdit();render();
+  return {ok:true};
+ }
+ mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,activityLabel:id=>activities[id].label,getWeek:()=>state.week,
+  canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true,
+  previewApplication:previewRoutineWeek,commitApplication:commitRoutineWeek});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
  $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
  $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};
