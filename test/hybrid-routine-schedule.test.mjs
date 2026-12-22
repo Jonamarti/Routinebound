@@ -121,3 +121,120 @@ test('pilot API persists a scheduled snapshot only through its isolated explicit
  assert(reopened.save().ok);assert.equal(loadMinuteGame(bytes.get(hybridPilotSaveKey)).routineSchedule,undefined);
  assert.equal(bytes.get('routinebound-minute-lab-v2'),'ordinary-sentinel');
 });
+
+test('real walking travel crossing Monday preserves route, exact distance and arrival before activation',()=>{
+ const l=createHybridPlayerTransactionLab(fixture(),options);
+ compare(l,{type:'routine.advance',minutes:10});
+ compare(l,{type:'activity.cancel'});
+ const started=compare(l,{type:'activity.start',id:'travel',destination:'work'}).state;
+ const arrival=started.timeline.activity.end;
+ assert.equal(started.timeline.minute,monday-5);assert(arrival>monday);
+ const originalRoute=structuredClone(started.timeline.activity.route);
+ compare(l,schedule(l.snapshot(),weekOf('work')));
+ const boundary=compare(l,{type:'advance',minutes:5});
+ assert.equal(boundary.state.timeline.minute,monday);
+ assert.equal(boundary.state.place,null);assert(boundary.state.routineSchedule);
+ assert.deepEqual(boundary.state.timeline.activity.route,originalRoute);
+ assert.deepEqual(boundary.state.week,started.week);
+ const reloaded=loadHybridPlayerTransactionLab(l.saveCanonical(),options);
+ const before=checkpoint(reloaded),command={type:'advance',minutes:arrival-monday+10};
+ assert.throws(()=>reloaded.execute(command,{failBeforeCommit:true}),{code:'HYBRID_TEST_PRECOMMIT_FAILURE'});
+ assert.deepEqual(checkpoint(reloaded),before);
+ const done=compare(reloaded,command);
+ assert.equal(done.elapsed,arrival-monday);assert.equal(done.state.timeline.minute,arrival);
+ assert.equal(done.state.place,'work');assert.equal(done.state.timeline.activity,null);
+ assert.equal(done.state.routineSchedule,undefined);assert.deepEqual(done.state.week,weekOf('work'));
+ assert.equal(boundary.travelMeters.walk+done.travelMeters.walk,960);
+ assert.deepEqual(loadMinuteGame(reloaded.saveCanonical()),done.state);
+});
+test('confirmed exclusive conversation ending exactly on Monday settles once before switching calendars',()=>{
+ const l=createHybridPlayerTransactionLab(fixture(),options);
+ const started=compare(l,{type:'encounter.start',npcId:'m',duration:15}).state;
+ assert.equal(started.encounters.active.end,monday);
+ const beforeSchedule=started.encounters.active;
+ const queued=compare(l,schedule(started,weekOf('sleep'))).state;
+ assert.deepEqual(queued.encounters.active,beforeSchedule);
+ assert.equal(queued.encounters.history.m,undefined);
+ const partial=compare(l,{type:'advance',minutes:7});
+ assert(partial.state.routineSchedule);assert.equal(partial.state.encounters.history.m,undefined);
+ assert.equal(partial.state.encounters.active.end,monday);
+ const reopened=loadHybridPlayerTransactionLab(l.saveCanonical(),options);
+ assert(reopened.view('m').pinned);
+ const finished=compare(reopened,{type:'advance',minutes:8});
+ assert.equal(finished.state.timeline.minute,monday);
+ assert.equal(finished.state.encounters.active,null);
+ assert.deepEqual(finished.state.encounters.history.m,{sessions:1,minutes:15,lastMinute:monday});
+ assert.equal(finished.state.routineSchedule,undefined);assert.deepEqual(finished.state.week,weekOf('sleep'));
+ assert.equal(partial.activityMinutes.conversation+finished.activityMinutes.conversation,15);
+ const next=compare(reopened,{type:'routine.advance',minutes:3});
+ assert.deepEqual(next.state.encounters.history.m,finished.state.encounters.history.m);
+});
+test('an invitation at the Monday boundary pauses the old week; accepting, declining and cancelling remain distinct',()=>{
+ const l=createHybridPlayerTransactionLab(fixture(),options);
+ compare(l,{type:'initiative.configure',enabled:true});
+ compare(l,schedule(l.snapshot(),weekOf('sleep')));
+ const r=compare(l,{type:'routine.advance',minutes:30});
+ assert.equal(r.code,'INVITATION_PENDING');assert.equal(r.elapsed,15);
+ assert.equal(r.state.timeline.minute,monday);assert(r.state.initiative.pending);assert(r.state.routineSchedule);
+ assert.deepEqual(r.state.week,weekOf('rest'));
+ const offer=r.state.initiative.pending;
+ const bytes=l.saveCanonical(),accept=loadHybridPlayerTransactionLab(bytes,options),
+  decline=loadHybridPlayerTransactionLab(bytes,options),cancel=loadHybridPlayerTransactionLab(bytes,options);
+ for(const owner of [accept,decline,cancel]){
+  const frozen=checkpoint(owner),pause=compare(owner,{type:'routine.advance',minutes:15});
+  assert.equal(pause.code,'INVITATION_PENDING');assert.equal(pause.elapsed,0);
+  assert.deepEqual(checkpoint(owner),frozen);
+ }
+ const rejected=compare(decline,{type:'initiative.respond',accept:false});
+ assert.equal(rejected.elapsed,0);assert.equal(rejected.state.initiative.pending,null);
+ assert.equal(rejected.state.routineSchedule,undefined);assert.deepEqual(rejected.state.week,weekOf('sleep'));
+ const cancelled=compare(cancel,cancellation(r.state.routineSchedule));
+ assert.deepEqual(cancelled.state.initiative.pending,offer);
+ assert.deepEqual(cancelled.state.week,weekOf('rest'));assert.equal(cancelled.state.routineSchedule,undefined);
+ const accepted=compare(accept,{type:'initiative.respond',accept:true});
+ assert.equal(accepted.elapsed,0);assert(accepted.state.routineSchedule);assert(accepted.state.encounters.active);
+ assert.equal(accepted.state.encounters.history[offer.npcId],undefined);
+ const end=compare(accept,{type:'advance',minutes:offer.duration});
+ assert.equal(end.state.timeline.minute,monday+offer.duration);
+ assert.deepEqual(end.state.encounters.history[offer.npcId],{sessions:1,minutes:offer.duration,lastMinute:monday+offer.duration});
+ assert.equal(end.state.routineSchedule,undefined);assert.deepEqual(end.state.week,weekOf('sleep'));
+ assert.deepEqual(l.snapshot(),r.state);
+});
+test('a valid overdue checkpoint with an already served meal waits for the next hour without replaying it',()=>{
+ // Exercise a defensive load case: a pending snapshot from Sunday is
+ // paired with an otherwise valid Monday checkpoint generated using the old week.
+ // This is a deliberately constructed checkpoint, not a normal gameplay path.
+ const start=fixture({week:weekOf('eat')});
+ const queued=run(start,schedule(start,weekOf('sleep'))).state;
+ const old=run(start,{type:'routine.advance',minutes:40}).state;
+ assert.equal(old.timeline.minute,monday+25);
+ assert.equal(old.timeline.activity,null);assert.equal(old.servedSlot,monday/60);
+ const pending=loadMinuteGame(JSON.stringify({...old,routineSchedule:queued.routineSchedule}));
+ const l=loadHybridPlayerTransactionLab(JSON.stringify(pending),options);
+ const before=checkpoint(l),command={type:'routine.advance',minutes:35};
+ const r=compare(l,command);
+ assert.equal(r.elapsed,35);assert.equal(r.state.timeline.minute,monday+60);
+ assert.equal(r.activityMinutes.eat,undefined);
+ assert.equal(r.receipts.filter(x=>x.reason==='activity.eat').length,0);
+ assert.equal(r.state.moneyCents,old.moneyCents);
+ assert.equal(r.state.routineSchedule,undefined);assert.deepEqual(r.state.week,weekOf('sleep'));
+ assert.deepEqual(before.state,pending);
+ assert.deepEqual(loadMinuteGame(l.saveCanonical()),r.state);
+});
+
+test('automatic protected completion reports OK independent of internal manual prefixes; manual completion remains explicit',()=>{
+ const l=createHybridPlayerTransactionLab(fixture({place:'work'}),options);
+ compare(l,{type:'activity.start',id:'work',duration:20});
+ compare(l,schedule(l.snapshot(),weekOf('rest')));
+ compare(l,{type:'advance',minutes:15});
+ const bytes=l.saveCanonical(),manual=loadHybridPlayerTransactionLab(bytes,options);
+ const automatic=loadHybridPlayerTransactionLab(bytes,options),observed=loadHybridPlayerTransactionLab(bytes,options);
+ const a=compare(automatic,{type:'routine.advance',minutes:5});
+ const b=compare(manual,{type:'advance',minutes:5});
+ const c=observed.executeObserved({type:'routine.advance',minutes:5});
+ assert.equal(a.code,'OK');assert.equal(b.code,'ACTIVITY_COMPLETE');assert.equal(c.code,'OK');
+ assert.deepEqual(a.state,b.state);assert.deepEqual(observed.snapshot(),a.state);
+ assert.equal(a.elapsed,5);assert.equal(a.paid,5);assert.equal(a.completed,true);
+ assert.equal(a.state.routineSchedule,undefined);assert.deepEqual(a.state.week,weekOf('rest'));
+ assert.deepEqual(a.receipts,b.receipts);assert.deepEqual(c.receipts,a.receipts);
+});

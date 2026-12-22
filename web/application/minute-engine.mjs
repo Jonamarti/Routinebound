@@ -874,6 +874,12 @@ export function scheduledRoutinePrefix(state,end,requestedType){
  check(stop>from,'INVALID_ROUTINE_SCHEDULE_BOUNDARY');
  return {stop,type};
 }
+// A protected prefix may use manual advance internally. Its normal
+// completion must not leak a different public code merely because an
+// automatic request was split at a weekly or social boundary.
+export function scheduledRoutineCompletionCode(requestedType,code){
+ return requestedType==='routine.advance'&&code==='ACTIVITY_COMPLETE'?'OK':code;
+}
 // Split only worlds with an explicitly scheduled change. Each old/new prefix
 // is executed by the existing canonical world transaction. The schedule is
 // world-owned and never passed into an actor, NPC or hybrid registry draft.
@@ -912,7 +918,7 @@ function executeScheduledRoutine(state,command,metrics){
  check(total.receipts.reduce((n,r)=>n+BigInt(r.deltaCents),0n)===BigInt(current.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
  check(Object.values(total.activityMinutes).reduce((n,v)=>n+v,0)===total.elapsed,'ACTIVITY_TIME_CONSERVATION');
  for(const p of Object.values(total.npcReports??{}))check(p.elapsed===total.elapsed,'NPC_TIME_CONSERVATION');
- return {...total,state:current};
+ return {...total,state:current,code:scheduledRoutineCompletionCode(command.type,total.code)};
 }
 function executeMinuteCommandInternal(state,command,metrics=null){
  try{
