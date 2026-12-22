@@ -6,3 +6,150 @@ Decisions explicitly distinguish pending-event block, explicit travel, urgent ca
 This is extraction, not the named routine library (#37), granular clock (#32), multimodal navigation or autonomous NPC planning. Those changes require separate acceptance. The planner uses an injected affordability query so the exact-cents migration can proceed independently. This increment retains whole euros and save v3; the exact-cents branch had no commits beyond main when reviewed, so the migration follows this extraction. Gate includes the routines suite and requires at least 63 tests.
 
 As of 0.2.7, the same planner receives an affordability query over canonical string cents (`costCents`), preserving decision ordering and the 21,600-cell parity matrix. Save v4 migration and gate are documented in ENGINEERING.md.
+
+## Minute agenda: named copies (#37, partial)
+
+In the minute view, open **Rutina → Plantillas de rutina** to name and save a
+copy of the active week, then list saved copies after reload. Capture only
+stores the explicit weekly blocks, name, version and generated ID. It does
+not save gameplay, copy NPC data, advance time or load a template.
+
+Each v1 copy uses its own local-storage key in the minute-mode namespace.
+Other save namespaces are untouched. A failed write does not replace an
+existing copy; unreadable entries remain untouched. This slice does not yet introduce legacy debug integration or scheduled
+application at the next week boundary, and therefore does not complete #37.
+
+A saved template can also be duplicated from its row. The duplication
+creates an independent ID and keeps the selected source unchanged. If
+the selected entry has changed or is no longer readable, refresh the
+list and choose again; this check does not make browser storage a
+cross-tab transaction. Neither the active game nor an unfinished name
+in the capture form is changed by duplication.
+
+Use **Renombrar** on a saved row to edit its name explicitly, or **Cancelar**
+to leave it untouched. The same template ID and all 168 weekly blocks are
+preserved; the capture form and active game are independent. If the entry
+changed or disappeared, the library refreshes without overwriting it. Invalid
+names and failed writes keep the editor open for correction. The stale-entry
+check remains non-atomic across tabs.
+
+Use **Eliminar** on a saved row and then **Eliminar definitivamente** to
+remove exactly that saved copy, or **Cancelar** to keep it. The confirmation
+initially focuses the cancel button; after removal, focus returns to the
+status message. A changed, missing or unreadable selection is not removed:
+the list is refreshed. Other templates, unknown storage versions, active
+game and capture draft remain independent. Storage operations are not
+atomic across tabs; a concurrent write between validation and deletion is
+outside this contract. No undo or bulk deletion is introduced.
+
+Use **Editar semana** to select a day and hour and change the activity in a
+detached draft of all 168 blocks. The editor uses the same minute activity
+catalogue and Spanish labels as the active routine editor. Moving between
+days/hours preserves the draft; the displayed count compares it with the
+selected template. **Guardar semana** validates and replaces only its week,
+preserving ID/name; **Cancelar** discards every unsaved change. Other library
+actions are blocked while an editor or deletion confirmation is open so they
+cannot silently discard a draft. An unchanged valid week performs no write.
+A stale source is rejected and refreshed; a storage failure keeps the draft
+available. No active-game read, time advance, application or new save format
+is introduced; cross-tab validation and write are still non-atomic.
+
+## Portable minute templates (#37, partial)
+
+Use **Exportar JSON** on a saved row to prepare a read-only JSON field
+and a local download. The v1 envelope contains exactly format
+("routinebound-minute-template"), version (1), name and week (7 x 24
+known activity IDs). It excludes the local ID, game, NPCs and all other
+storage. Export verifies that the selected saved snapshot is still current.
+
+Under **Importar / exportar JSON**, paste the document or read a selected
+local file into the field. Reading does not import it. **Importar como copia**
+validates the full v1 envelope (maximum 8192 UTF-16 code units; file read
+also bounded) and creates a fresh local ID. Repeated imports create copies;
+an ID collision, malformed/oversize JSON, unknown activities, unsupported
+version, unexpected fields or storage failure cannot overwrite existing
+data. Unknown versions are rejected, not silently migrated. Failed import
+keeps the input available. A late file read cannot replace newer edits.
+No network, bulk transfer, game mutation or automatic routine application.
+
+## Apply immediately (#37, partial)
+
+Use **Aplicar ahora** on a saved row to preview the number of changed recurring
+blocks and those involving work, study or sleep. Confirmation is explicit;
+identical weeks need no write. The preview and commit both use the same
+canonical `routine.applyWeek` command, which validates a dense week and
+requires the expected minute, served slot and entire old week to still match.
+It changes only Alex's recurring calendar. Elapsed time, cash, inventory,
+needs, NPCs, relationships, histories and the saved template are unchanged.
+Earlier slots take effect on their next occurrence, not retroactively.
+
+A running or paused advance, an active activity/travel, an unresolved event
+or invitation, a previously served current slot that would change, or a stale
+preview prevents application. There are no independent future appointments
+in this slice; an active encounter is protected as an activity. The preview
+counts changes to scheduled obligations, not a guarantee of future feasibility.
+
+Confirmation rereads the selected template; a stale selection is rejected.
+The minute UI commits the canonical candidate to storage before publishing it
+in memory; a failed write preserves the prior active week and permits retry.
+Other storage keys and the capture draft remain untouched. This is not a
+cross-tab atomic transaction. No scheduled next-week change, legacy debug
+binding, hybrid-pilot support or save-schema migration is added here.
+
+## Schedule next Monday: canonical contract (#37, partial)
+
+The canonical `routine.scheduleWeek` command accepts a named detached
+week and the same expected minute/served slot/current week as immediate
+application. It creates exactly one optional versioned `routineSchedule`
+record in the existing granular save, with a strict next Monday 00:00
+computed from the Tuesday epoch. Existing saves without this record are
+unchanged. Scheduling during an activity is allowed; it does not cancel
+or change it. Pending decisions block creating a schedule. Explicit
+`routine.cancelScheduledWeek` checks the whole expected schedule
+identity and week before removing it, including if a decision is pending.
+Manual routine edits, immediate application, and second schedules are
+rejected until the existing schedule is applied or explicitly cancelled.
+
+The old calendar runs to the boundary, with real world receipts and NPC
+time; the new calendar becomes active before the next newly planned
+activity when no active activity, unresolved event or invitation, or
+conflicting served slot prevents it. Work, travel, visits and conversations
+already under way complete under their existing contracts. A due schedule
+can persist beyond Monday if blocked, and applies at the first safe
+boundary; it never replays a served slot. No new calendar is inferred from
+later changes to or deletion of a template. A failed command rejects all
+its prefixes, including the scheduled transition; a normal decision pause
+commits only the actual prefix. No pending record enters NPC actor drafts.
+
+Hybrid indexed ingress explicitly rejects worlds with a pending schedule;
+the legacy hourly mode does not support it. There are no independent
+future appointment contracts or multi-week schedules here. The optional
+record is compatible with older saves in the new reader, not a guarantee
+that an older game executable will respect a newly scheduled save.
+
+## Schedule next Monday: minute UI (#37, partial)
+
+Use **Programar próximo lunes** in a saved template row to preview its
+simulated date, changed blocks and changed work/study/sleep blocks.
+Confirmation saves the canonical pending snapshot before publishing it
+in memory. A failed write leaves the prior state unchanged and permits
+retry. The template is reread immediately before confirmation. A changed
+template, active week, simulated minute or newer external save is rejected.
+
+The **Programación pendiente** area is derived from the loaded game, not
+another local-storage key. It reports the scheduled name and date, a due
+but blocked state, and an in-session application or cancellation notice.
+Cancellation requires explicit confirmation, is durable, and preserves
+the currently active week. It can also be requested while a jump is
+paused; the target and recoverable jump association are preserved.
+The active-week editor explains and blocks edits while a schedule exists.
+Saved copies remain editable, since the schedule owns its own snapshot.
+After automatic activation the selected slot in the active editor is
+resynchronized. The sleep-until-wake shortcut considers the queued
+calendar at the weekly boundary. Reset clears the game's pending schedule
+and its transient notice, not the separate library.
+
+Scheduling and cancellation are not cross-tab atomic. Automatic time
+advances retain the established in-memory/failed-save behavior and the
+existing retry control. Browser and mobile physical validation, hourly
+debug parity, integration with main and hybrid support remain outstanding.

@@ -7,6 +7,7 @@ import {mountMinuteLab,minuteSaveKey,fastChunkMinutes} from '../web/minute-lab.m
 import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {createMinuteFood,planMinuteFood,forecastMinuteFood,foodDuration} from '../web/domain/minute-food.mjs';
 import {consumeCarFuel} from '../web/domain/car.mjs';
+import {minuteTemplatePrefix} from '../web/application/routine-templates.mjs';
 
 const html=readFileSync(new URL('../web/minute.html',import.meta.url),'utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
@@ -20,15 +21,15 @@ class Element{
  removeAttribute(k){delete this.attrs[k];}
  getAttribute(k){return this.attrs[k]??null;}
  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
- contains(node){return node===this||this.children.some(c=>c.contains(node));}
+ contains(node){return node===this||this.children.some(c=>c?.contains?.(node));}
  getBoundingClientRect(){return {left:0,top:0,width:400,height:300};}
  setPointerCapture(){}
  focus(){this.focused=true;}
  click(){if(!this.disabled)this.onclick?.();}
 }
-function session({state,data,failWrite=false,confirmReset=()=>true,jumpStorage}={}){
+function session({state,data,failWrite=false,confirmReset=()=>true,confirmRoutine=()=>true,jumpStorage}={}){
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
- function find(node,id){if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
+ function find(node,id){if(!node||typeof node!=='object')return null;if(node.id===id)return node;for(const child of node.children){const found=find(child,id);if(found)return found;}return null;}
  const doc={activeElement:null,getElementById:id=>nodes[id]??Object.values(nodes).map(n=>find(n,id)).find(Boolean),createElement:()=>enableFocus(new Element())};
  function enableFocus(node){
   node.focus=()=>{if(doc.activeElement)doc.activeElement.focused=false;node.focused=true;doc.activeElement=node;};
@@ -38,9 +39,9 @@ function session({state,data,failWrite=false,confirmReset=()=>true,jumpStorage}=
  nodes['m-contact-detail'].append(nodes['m-contact-back']);
  data=data??new Map();
  if(state)data.set(minuteSaveKey,JSON.stringify(state));
- const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(typeof failWrite==='function'?failWrite():failWrite)throw Error('quota');data.set(k,v);}};
+ const storage={get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(typeof failWrite==='function'?failWrite():failWrite)throw Error('quota');data.set(k,v);}};
  let serial=0;const queue=new Map();
- const app=mountMinuteLab({doc,storage,confirmReset,jumpStorage,confirmRoutine:()=>true,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
+ const app=mountMinuteLab({doc,storage,confirmReset,jumpStorage,confirmRoutine,schedule:(fn,delay)=>{const id=++serial;queue.set(id,{fn,delay});return id;},unschedule:id=>queue.delete(id)});
  const get=id=>doc.getElementById('m-'+id);
  function step(){
   const item=queue.entries().next().value;
@@ -2227,5 +2228,203 @@ test('a pending decision has priority over the general food configuration lock',
   assert.match(x.get('food-config-note').textContent,/decisión pendiente/);
   x.click('reject');assert.match(x.get('food-config-note').textContent,/actividad/);
   assert.equal(x.get('food-save').disabled,true);
+ }finally{x.dispose();}
+});
+
+function savedRoutineApplicationFixture(){
+ const state=createMinuteGame({profile:'basic',walking:true,minute:1430});
+ const template={version:1,id:'saved-application',name:'Nueva semana',week:state.week.map(day=>[...day])};
+ template.week[1][10]='rest';template.week[2][8]='study';
+ const key=minuteTemplatePrefix+template.id;
+ const data=new Map([[key,JSON.stringify(template)],['routinebound-v1','legacy']]);
+ return {state,template,key,data};
+}
+function openSavedRoutineApplication(x){
+ const row=x.get('template-list').children[0];
+ const button=row.children.find(n=>n.textContent==='Aplicar ahora');assert(button);
+ button.onclick();
+ return {row,confirm:row.children.find(n=>n.textContent==='Confirmar aplicación'),cancel:row.children.find(n=>n.textContent==='Cancelar')};
+}
+test('saved routine confirmation is durable and never modifies a stored copy or advances the world',()=>{
+ const {state,template,key,data}=savedRoutineApplicationFixture(),x=session({state,data});
+ try{
+  x.get('template-name').value='Borrador';
+  const before=[...data],cancelled=openSavedRoutineApplication(x);
+  assert(cancelled.confirm);assert.equal(x.focus(),cancelled.cancel);
+  assert.match(cancelled.row.children[0].textContent,/2 de 168 bloques/);
+  cancelled.cancel.onclick();assert.deepEqual([...data],before);
+  const confirmed=openSavedRoutineApplication(x);confirmed.confirm.onclick();
+  assert.deepEqual(x.state(),{...state,week:template.week});
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),x.state());
+  assert.equal(data.get(key),JSON.stringify(template));assert.equal(data.get('routinebound-v1'),'legacy');
+  assert.equal(x.get('template-name').value,'Borrador');
+  assert.match(x.get('template-status').textContent,/Rutina aplicada/);
+  const next= openSavedRoutineApplication(x);assert.equal(next.confirm,undefined);
+  assert.match(x.get('template-status').textContent,/ya coincide/);
+ }finally{x.dispose();}
+});
+test('failed save keeps the prior active week and confirmation can retry',()=>{
+ const {state,template,data}=savedRoutineApplicationFixture();let failing=false;
+ const x=session({state,data,failWrite:()=>failing});
+ try{
+  const before=[...data],p=openSavedRoutineApplication(x);failing=true;p.confirm.onclick();
+  assert.deepEqual(x.state(),state);assert.deepEqual([...data],before);
+  assert.match(x.get('template-status').textContent,/No se pudo guardar/);assert.equal(x.focus(),p.cancel);
+  failing=false;p.confirm.onclick();assert.deepEqual(x.state().week,template.week);
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
+test('a changed template or an edited active calendar invalidates confirmation without overwriting',()=>{
+ for(const staleTemplate of [true,false]){
+  const {state,template,key,data}=savedRoutineApplicationFixture(),x=session({state,data});
+  try{
+   const p=openSavedRoutineApplication(x);
+   if(staleTemplate)data.set(key,JSON.stringify({...template,name:'Otra pestaña'}));
+   else{x.get('edit-day').value='3';x.get('edit-hour').value='12';x.get('edit-action').value='rest';x.click('edit');}
+   const before=[...data],current=x.state();p.confirm.onclick();
+   assert.deepEqual([...data],before);assert.deepEqual(x.state(),current);
+   assert.match(x.get('template-status').textContent,/ha cambiado|cambió desde/);
+  }finally{x.dispose();}
+ }
+});
+test('applying a template does not cancel a running activity or a paused advance',()=>{
+ const {state,data}=savedRoutineApplicationFixture(),x=session({state,data});
+ try{
+  x.click('start');const before=x.state(),bytes=[...data];
+  const blocked=openSavedRoutineApplication(x);assert.equal(blocked.confirm,undefined);
+  assert.match(x.get('template-status').textContent,/Termina la actividad/);assert.deepEqual(x.state(),before);assert.deepEqual([...data],bytes);
+  x.click('cancel');x.click('hour');x.click('pause');
+  const paused=x.state(),target=x.app.getTarget();
+  assert.notEqual(target,null);assert.equal(openSavedRoutineApplication(x).confirm,undefined);
+  assert.match(x.get('template-status').textContent,/avance pendiente/);assert.deepEqual(x.state(),paused);assert.equal(x.app.getTarget(),target);
+ }finally{x.dispose();}
+});
+
+function scheduledRoutineUiFixture({minute=8635,weekId='rest',nextId='water',place='home'}={}){
+ const week=Array.from({length:7},()=>Array(24).fill(weekId));
+ const state=createMinuteGame({profile:'basic',walking:true,minute,week,place});
+ const template={version:1,id:'saved-schedule',name:'Semana nueva',week:Array.from({length:7},()=>Array(24).fill(nextId))};
+ const key=minuteTemplatePrefix+template.id;
+ return {state,template,key,data:new Map([[key,JSON.stringify(template)],['routinebound-v1','legacy']])};
+}
+function openSavedRoutineSchedule(x){
+ const row=x.get('template-list').children[0];
+ const button=row.children.find(n=>n.textContent==='Programar próximo lunes');assert(button);
+ button.onclick();
+ return {row,confirm:row.children.find(n=>n.textContent==='Confirmar programación'),cancel:row.children.find(n=>n.textContent==='Cancelar')};
+}
+test('scheduling displays the exact simulated Monday and restores after reload',()=>{
+ const {state,template,key,data}=scheduledRoutineUiFixture();let x=session({state,data});
+ try{
+  x.get('template-name').value='Borrador';
+  const before=[...data],cancelled=openSavedRoutineSchedule(x);
+  assert(cancelled.confirm);assert.equal(x.focus(),cancelled.cancel);
+  assert.match(cancelled.row.children[0].textContent,/lunes 2030-01-07 a las 00:00/);
+  cancelled.cancel.onclick();assert.deepEqual([...data],before);
+  openSavedRoutineSchedule(x).confirm.onclick();
+  const scheduled=x.state();assert.deepEqual(scheduled.week,state.week);
+  assert.equal(scheduled.timeline.minute,8635);
+  assert.deepEqual(scheduled.routineSchedule,{version:1,createdAt:8635,at:8640,name:template.name,week:template.week});
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),scheduled);
+  assert.equal(data.get(key),JSON.stringify(template));assert.equal(data.get('routinebound-v1'),'legacy');
+  assert.equal(x.get('template-name').value,'Borrador');
+  assert.match(x.get('routine-schedule-note').textContent,/2030-01-07/);
+  assert.equal(x.get('edit').disabled,true);assert.equal(x.get('copydays').disabled,true);assert.equal(x.get('defaultdays').disabled,true);
+  assert.equal(openSavedRoutineApplication(x).confirm,undefined);
+  assert.match(x.get('template-status').textContent,/Ya hay una rutina programada/);
+  x.dispose();x=session({data});
+  assert.deepEqual(x.state(),scheduled);assert.equal(x.get('routine-schedule-cancel').hidden,false);
+  assert.match(x.get('routine-schedule-note').textContent,/Semana nueva/);
+  data.set(key,JSON.stringify({...template,week:state.week}));
+  x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,8640);
+  assert.deepEqual(x.state().week,template.week);assert.equal(x.state().routineSchedule,undefined);
+  assert.equal(x.get('routine-schedule-cancel').hidden,true);
+  assert.match(x.get('routine-schedule-note').textContent,/Se aplicó/);
+  assert.equal(x.get('edit-action').value,'water');assert.equal(x.get('edit').disabled,false);
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
+test('scheduling is allowed during work; due notice and automatic activation preserve the existing shift',()=>{
+ const {state,template,data}=scheduledRoutineUiFixture({place:'work',nextId:'rest'});
+ const start=executeMinuteCommand(state,{type:'activity.start',id:'work',duration:10});assert(start.ok);
+ const x=session({state:start.state,data});
+ try{
+  openSavedRoutineSchedule(x).confirm.onclick();
+  assert.deepEqual(x.state().timeline,start.state.timeline);
+  x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,8640);assert(x.state().routineSchedule);
+  assert.equal(x.state().timeline.activity.id,'work');assert.match(x.get('routine-schedule-note').textContent,/Pendiente: se aplicará/);
+  x.click('plus5');x.drain();
+  assert.equal(x.state().timeline.minute,8645);assert.equal(x.state().timeline.activity,null);
+  assert.deepEqual(x.state().week,template.week);assert.equal(x.state().routineSchedule,undefined);
+  assert.equal(BigInt(x.state().moneyCents)-BigInt(state.moneyCents),150n-1200n);
+ }finally{x.dispose();}
+});
+test('schedule cancellation asks for confirmation and is durable without advancing',()=>{
+ const {state,data}=scheduledRoutineUiFixture();let consent=false,failing=false;
+ const x=session({state,data,confirmRoutine:()=>consent,failWrite:()=>failing});
+ try{
+  openSavedRoutineSchedule(x).confirm.onclick();const saved=x.state(),before=[...data];
+  x.click('routine-schedule-cancel');assert.deepEqual(x.state(),saved);assert.deepEqual([...data],before);
+  consent=true;failing=true;x.click('routine-schedule-cancel');
+  assert.deepEqual(x.state(),saved);assert.deepEqual([...data],before);
+  assert.match(x.get('template-status').textContent,/No se pudo guardar/);
+  failing=false;x.click('routine-schedule-cancel');
+  assert.deepEqual(x.state(),state);assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),state);
+  assert.equal(x.get('routine-schedule-cancel').hidden,true);assert.equal(x.focus(),x.get('routine-schedule-note'));
+ }finally{x.dispose();}
+});
+test('failed scheduling leaves no pending record and permits retry',()=>{
+ const {state,data}=scheduledRoutineUiFixture();let failing=false;
+ const x=session({state,data,failWrite:()=>failing});
+ try{
+  const p=openSavedRoutineSchedule(x),before=[...data];failing=true;p.confirm.onclick();
+  assert.deepEqual(x.state(),state);assert.deepEqual([...data],before);
+  assert.equal(x.focus(),p.cancel);assert.match(x.get('template-status').textContent,/No se pudo guardar/);
+  failing=false;p.confirm.onclick();assert(x.state().routineSchedule);
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
+test('stale template, active calendar or external save cannot silently confirm a schedule',()=>{
+ for(const stale of ['template','calendar','save']){
+  const {state,template,key,data}=scheduledRoutineUiFixture(),x=session({state,data});
+  try{
+   const p=openSavedRoutineSchedule(x);
+   if(stale==='template')data.set(key,JSON.stringify({...template,name:'Otra'}));
+   if(stale==='calendar'){
+    x.get('edit-day').value='3';x.get('edit-hour').value='12';x.get('edit-action').value='sleep';x.click('edit');
+   }
+   if(stale==='save'){
+    const next=executeMinuteCommand(state,{type:'routine.advance',minutes:1});assert(next.ok);
+    data.set(minuteSaveKey,JSON.stringify(next.state));
+   }
+   const before=[...data],current=x.state();p.confirm.onclick();
+   assert.deepEqual([...data],before);assert.deepEqual(x.state(),current);
+   assert.match(x.get('template-status').textContent,/ha cambiado|cambió desde/);
+  }finally{x.dispose();}
+ }
+});
+test('cancelling while a jump is paused preserves its target and the active calendar',()=>{
+ const {state,data}=scheduledRoutineUiFixture(),x=session({state,data});
+ try{
+  openSavedRoutineSchedule(x).confirm.onclick();x.click('hour');x.click('pause');
+  const target=x.app.getTarget();assert.notEqual(target,null);
+  x.click('routine-schedule-cancel');
+  assert.equal(x.app.getTarget(),target);assert.equal(x.state().routineSchedule,undefined);
+  assert.deepEqual(x.state().week,state.week);assert.equal(x.state().timeline.minute,state.timeline.minute);
+  assert.deepEqual(loadMinuteGame(data.get(minuteSaveKey)),x.state());
+ }finally{x.dispose();}
+});
+test('until wake respects a queued Monday change instead of extending the old sleep plan',()=>{
+ const {state,data}=scheduledRoutineUiFixture({weekId:'sleep',nextId:'rest'});
+ const r=executeMinuteCommand(state,{type:'routine.advance',minutes:1});assert(r.ok);
+ const x=session({state:r.state,data});
+ try{
+  assert.equal(x.state().timeline.activity.id,'sleep');assert.equal(x.state().timeline.activity.end,8640);
+  openSavedRoutineSchedule(x).confirm.onclick();
+  x.click('finish');assert.equal(x.app.getTarget(),8640);x.drain();
+  assert.equal(x.state().timeline.minute,8640);assert.equal(x.state().routineSchedule,undefined);
+  assert.equal(x.state().week[0][0],'rest');
  }finally{x.dispose();}
 });
