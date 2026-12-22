@@ -95,3 +95,35 @@ in memory; a failed write preserves the prior active week and permits retry.
 Other storage keys and the capture draft remain untouched. This is not a
 cross-tab atomic transaction. No scheduled next-week change, legacy debug
 binding, hybrid-pilot support or save-schema migration is added here.
+
+## Schedule next Monday: canonical contract (#37, partial)
+
+The canonical `routine.scheduleWeek` command accepts a named detached
+week and the same expected minute/served slot/current week as immediate
+application. It creates exactly one optional versioned `routineSchedule`
+record in the existing granular save, with a strict next Monday 00:00
+computed from the Tuesday epoch. Existing saves without this record are
+unchanged. Scheduling during an activity is allowed; it does not cancel
+or change it. Pending decisions block creating a schedule. Explicit
+`routine.cancelScheduledWeek` checks the whole expected schedule
+identity and week before removing it, including if a decision is pending.
+Manual routine edits, immediate application, and second schedules are
+rejected until the existing schedule is applied or explicitly cancelled.
+
+The old calendar runs to the boundary, with real world receipts and NPC
+time; the new calendar becomes active before the next newly planned
+activity when no active activity, unresolved event or invitation, or
+conflicting served slot prevents it. Work, travel, visits and conversations
+already under way complete under their existing contracts. A due schedule
+can persist beyond Monday if blocked, and applies at the first safe
+boundary; it never replays a served slot. No new calendar is inferred from
+later changes to or deletion of a template. A failed command rejects all
+its prefixes, including the scheduled transition; a normal decision pause
+commits only the actual prefix. No pending record enters NPC actor drafts.
+
+This is the engine and save contract, not yet a browser scheduling control.
+Hybrid indexed ingress explicitly rejects worlds with a pending schedule;
+the legacy hourly mode does not support it. There are no independent
+future appointment contracts or multi-week schedules here. The optional
+record is compatible with older saves in the new reader, not a guarantee
+that an older game executable will respect a newly scheduled save.

@@ -20,6 +20,12 @@ export function clockParts(minute){
   hour:Math.floor(minuteOfDay/MINUTES_PER_HOUR),minute:minuteOfDay%MINUTES_PER_HOUR,
   legacyHour:Math.floor(minute/MINUTES_PER_HOUR)};
 }
+// The epoch is Tuesday, so weekly modulo zero is not Monday.
+export function nextRoutineMonday(minute){
+ checkMinute(minute);
+ const delta=MINUTES_PER_WEEK-(minute+MINUTES_PER_DAY)%MINUTES_PER_WEEK;
+ return delta<=MAX_MINUTE-minute?minute+delta:null;
+}
 export function addMinutes(start,duration){
  checkMinute(start);requireValue(Number.isSafeInteger(duration)&&duration>=0,'INVALID_DURATION');
  requireValue(duration<=MAX_MINUTE-start,'CLOCK_OVERFLOW');return start+duration;
