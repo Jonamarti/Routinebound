@@ -216,6 +216,7 @@ export function validatePopulation(population,minute,validateActor,scope=null,me
    check((!actor.timeline.activity||actor.timeline.activity.start>=since)&&
     (actor.servedSlot===null||actor.servedSlot>=Math.floor(since/60)),'INVALID_NPC_ACTIVATION');
   }
+  check(!Object.hasOwn(actor,'routineSchedule'),'INVALID_NPC_ROUTINE_SCHEDULE');
   check(actor.food===null&&actor.modules.learning&&!actor.modules.events&&actor.event===null&&
    actor.mobility&&Object.keys(actor.mobility).length===2&&
    (!actor.timeline.activity?.route||actor.timeline.activity.route.mode==='walk'),'INVALID_NPC_PROFILE');
