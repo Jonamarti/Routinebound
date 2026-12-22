@@ -16,7 +16,21 @@ not save gameplay, copy NPC data, advance time or load a template.
 
 Each v1 copy uses its own local-storage key in the minute-mode namespace.
 Other save namespaces are untouched. A failed write does not replace an
-existing copy; unreadable entries remain untouched. This slice does not
-introduce edits to saved templates, import/export, legacy debug integration
-or application to the active or next week, and therefore does not complete #37.
-\nA saved template can also be duplicated from its row. The duplication\ncreates an independent ID and keeps the selected source unchanged. If\nthe selected entry has changed or is no longer readable, refresh the\nlist and choose again; this check does not make browser storage a\ncross-tab transaction. Neither the active game nor an unfinished name\nin the capture form is changed by duplication.\n
+existing copy; unreadable entries remain untouched. This slice does not yet introduce editing weekly blocks of saved templates,
+import/export, legacy debug integration or application to the active or next
+week, and therefore does not complete #37.
+
+A saved template can also be duplicated from its row. The duplication
+creates an independent ID and keeps the selected source unchanged. If
+the selected entry has changed or is no longer readable, refresh the
+list and choose again; this check does not make browser storage a
+cross-tab transaction. Neither the active game nor an unfinished name
+in the capture form is changed by duplication.
+
+Use **Renombrar** on a saved row to edit its name explicitly, or **Cancelar**
+to leave it untouched. The same template ID and all 168 weekly blocks are
+preserved; the capture form and active game are independent. If the entry
+changed or disappeared, the library refreshes without overwriting it. Invalid
+names and failed writes keep the editor open for correction. The stale-entry
+check remains non-atomic across tabs. Deletion, block editing and application
+are not implemented here.

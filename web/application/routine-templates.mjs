@@ -39,16 +39,29 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   storage.setItem(key(id),JSON.stringify(entry));
   return entry;
  }
- // Duplicate makes a new copy only. It never writes to the selected source.
- // Require the selected revision still to match before creating the copy.
- function duplicate(selected,name){
+ // Require the selected snapshot to match. This check is not atomic across tabs.
+ function readSelected(selected){
   if(!isTemplate(selected,selected?.id))throw Error('INVALID_TEMPLATE');
   const raw=storage.getItem(key(selected.id));
   let current;
   try{current=JSON.parse(raw);}catch{throw Error('TEMPLATE_SOURCE_CHANGED');}
   if(!isTemplate(current,selected.id)||JSON.stringify(current)!==JSON.stringify(selected))
    throw Error('TEMPLATE_SOURCE_CHANGED');
-  return capture(name,current.week);
+  return current;
  }
- return {list,capture,duplicate};
+ // Duplicate never writes to the selected source.
+ function duplicate(selected,name){
+  return capture(name,readSelected(selected).week);
+ }
+ // Rename is explicit, preserves the ID and week, and only writes this key.
+ function rename(selected,rawName){
+  const name=typeof rawName==='string'?rawName.trim():null;
+  if(!validName(name))throw Error('INVALID_TEMPLATE');
+  const current=readSelected(selected);
+  if(name===current.name)return current;
+  const entry={...current,name};
+  storage.setItem(key(current.id),JSON.stringify(entry));
+  return entry;
+ }
+ return {list,capture,duplicate,rename};
 }
