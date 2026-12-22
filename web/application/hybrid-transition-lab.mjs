@@ -7,7 +7,7 @@
 import {validMinute,MINUTES_PER_WEEK,nextBoundary} from '../domain/clock.mjs';
 import {isFoodBlock} from '../domain/minute-food-plan.mjs';
 import {advanceIdleLearningMinutes} from '../domain/learning.mjs';
-import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport,readyScheduledRoutine,scheduledRoutinePrefix} from './minute-engine.mjs';
+import {validateMinuteGame,createHybridWorldValidator,loadMinuteGame,executeMinuteCommand,minuteActivities,minuteDurations,prepareHybridNpcPair,advanceHybridNpcPair,advanceHybridOwnedActor,advanceHybridPlayerPartner,advanceHybridPlayerPrefix,emptyHybridAdvanceReport,mergeHybridAdvanceReport,readyScheduledRoutine,scheduledRoutinePrefix,scheduledRoutineCompletionCode} from './minute-engine.mjs';
 import {compactRoutineResident,advanceCompactRoutines,actorView} from './compact-routine.mjs';
 import {createNpcSpatialIndex,npcSpatialAnchor} from './npc-spatial-index.mjs';
 import {activePopulationIds,npcActor} from './minute-population.mjs';
@@ -748,6 +748,7 @@ export function createHybridTransitionLab({learningMode='exact',deferQuietSleep=
      assertPayrollConservation(before.entries.get(id),entry,p);
     }
     total.populationAdvance=population;
+    total.code=scheduledRoutineCompletionCode(command.type,total.code);
     // Fault injected only AFTER all effective prefixes, including the
     // last reservation/arrival. A failure discards the entire fork.
     check(!failBeforeCommit,'HYBRID_TEST_PRECOMMIT_FAILURE');

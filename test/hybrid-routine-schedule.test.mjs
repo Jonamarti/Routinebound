@@ -221,3 +221,20 @@ test('a valid overdue checkpoint with an already served meal waits for the next 
  assert.deepEqual(before.state,pending);
  assert.deepEqual(loadMinuteGame(l.saveCanonical()),r.state);
 });
+
+test('automatic protected completion reports OK independent of internal manual prefixes; manual completion remains explicit',()=>{
+ const l=createHybridPlayerTransactionLab(fixture({place:'work'}),options);
+ compare(l,{type:'activity.start',id:'work',duration:20});
+ compare(l,schedule(l.snapshot(),weekOf('rest')));
+ compare(l,{type:'advance',minutes:15});
+ const bytes=l.saveCanonical(),manual=loadHybridPlayerTransactionLab(bytes,options);
+ const automatic=loadHybridPlayerTransactionLab(bytes,options),observed=loadHybridPlayerTransactionLab(bytes,options);
+ const a=compare(automatic,{type:'routine.advance',minutes:5});
+ const b=compare(manual,{type:'advance',minutes:5});
+ const c=observed.executeObserved({type:'routine.advance',minutes:5});
+ assert.equal(a.code,'OK');assert.equal(b.code,'ACTIVITY_COMPLETE');assert.equal(c.code,'OK');
+ assert.deepEqual(a.state,b.state);assert.deepEqual(observed.snapshot(),a.state);
+ assert.equal(a.elapsed,5);assert.equal(a.paid,5);assert.equal(a.completed,true);
+ assert.equal(a.state.routineSchedule,undefined);assert.deepEqual(a.state.week,weekOf('rest'));
+ assert.deepEqual(a.receipts,b.receipts);assert.deepEqual(c.receipts,a.receipts);
+});

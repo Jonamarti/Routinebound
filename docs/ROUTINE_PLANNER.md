@@ -195,3 +195,11 @@ deliberately constructed valid save, not a claimed ordinary player path.
 Exclusive encounters cannot overrun the hourly availability window;
 the test settles exactly at Monday rather than changing consent rules.
 These tests use the canonical engine as the detailed-epoch oracle.
+
+The overdue served-slot regression exposed a report-code mismatch despite
+equal committed world facts. Internally manual prefixes can return
+`ACTIVITY_COMPLETE`; a public automatic `routine.advance` now normalizes
+that normal completion to `OK` in both engines, without changing manual
+advance, interruption codes, the completed flag or any state/receipt.
+A focused test compares both public request types and the observed API at
+the exact end of a protected paid activity.
