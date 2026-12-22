@@ -1,4 +1,4 @@
-import {createMinuteTemplateLibrary,minuteTemplateJSONLimit} from '../application/routine-templates.mjs';
+import {createMinuteTemplateLibrary,minuteTemplateJSONLimit,routineTemplateDescriptionLimit,routineTemplateGoalLimit,routineTemplateMaxGoals} from '../application/routine-templates.mjs';
 import {dayNames} from '../domain/routines.mjs';
 
 export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication,previewSchedule,commitSchedule,templatePrefix}){
@@ -6,6 +6,13 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
  if(!form)return; // Existing embedding/test harnesses may omit the panel.
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
  const status=doc.getElementById('m-template-status');
+ const captureDescription=doc.getElementById('m-template-description'),captureGoals=doc.getElementById('m-template-goals');
+ function metadataFrom(description,goals){
+  return {description:description?.value??'',goals:(goals?.value??'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean)};
+ }
+ const invalidMetadata='Usa una descripción de hasta '+routineTemplateDescriptionLimit+' caracteres y hasta '+routineTemplateMaxGoals+' objetivos de '+routineTemplateGoalLimit+' caracteres, uno por línea.';
+ if(captureDescription)captureDescription.maxLength=routineTemplateDescriptionLimit;
+ if(captureGoals)captureGoals.maxLength=routineTemplateMaxGoals*(routineTemplateGoalLimit+1);
  const library=createMinuteTemplateLibrary({storage,catalog,prefix:templatePrefix});
  const transfer=doc.getElementById('m-template-transfer');
  const importForm=doc.getElementById('m-template-import-form');
@@ -146,6 +153,39 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   editor.append(heading,day.label,' ',hour.label,' ',action.label,summary,save,' ',cancel);
   row.replaceChildren(editor);refresh();day.select.focus();
  }
+ function openMetadata(row,item){
+  if(!canChangeList())return;
+  editorOpen=true;
+  const editor=doc.createElement('form');
+  const heading=doc.createElement('p');
+  heading.textContent=item.version===1?'Guardar los detalles actualizará esta plantilla al formato 2, sin cambiar su ID ni semana.':'Editar detalles de «'+item.name+'».';
+  const descriptionLabel=doc.createElement('label');descriptionLabel.textContent='Descripción (opcional)';
+  const description=doc.createElement('textarea');description.rows=3;description.maxLength=routineTemplateDescriptionLimit;description.value=item.description??'';
+  descriptionLabel.append(' ',description);
+  const goalsLabel=doc.createElement('label');goalsLabel.textContent='Objetivos (opcionales, uno por línea)';
+  const goals=doc.createElement('textarea');goals.rows=4;goals.maxLength=routineTemplateMaxGoals*(routineTemplateGoalLimit+1);goals.value=(item.goals??[]).join('\n');
+  goalsLabel.append(' ',goals);
+  const hint=doc.createElement('p');hint.textContent=invalidMetadata+' Son notas de planificación; no se ejecutan automáticamente.';
+  const save=doc.createElement('button');save.type='submit';save.textContent='Guardar detalles';
+  const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
+  cancel.onclick=()=>{status.textContent='Edición de detalles cancelada.'+render(item.id);};
+  editor.onsubmit=event=>{
+   event.preventDefault();
+   try{
+    library.replaceMetadata(item,metadataFrom(description,goals));
+    status.textContent=(item.version===1?'Plantilla actualizada al formato 2.':'Detalles guardados.')+render(item.id);
+   }catch(error){
+    if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
+     status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();status.focus();
+    }else{
+     status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:'No se han podido guardar los detalles. La plantilla anterior se ha conservado.';
+     description.focus();
+    }
+   }
+  };
+  editor.append(heading,descriptionLabel,goalsLabel,hint,save,' ',cancel);
+  row.replaceChildren(editor);description.focus();
+ }
  function openApply(row,item,scheduled=false){
   if(!canChangeList())return;
   let preview;
@@ -261,7 +301,21 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
     const edit=doc.createElement('button');edit.type='button';edit.textContent='Editar semana';
     edit.setAttribute('aria-label','Editar semana de «'+item.name+'»');
     edit.onclick=()=>openWeek(row,item);
-    row.append(label,' ',button,' ',rename,' ',edit,' ',remove);
+    const metadata=doc.createElement('button');metadata.type='button';metadata.textContent='Editar detalles';
+    metadata.setAttribute('aria-label','Editar detalles de «'+item.name+'»');
+    metadata.onclick=()=>openMetadata(row,item);
+    row.append(label,' ',button,' ',rename,' ',edit,' ',metadata,' ',remove);
+    if(item.version===1){
+     const legacy=doc.createElement('p');legacy.textContent='Formato anterior: actualízalo al guardar los detalles.';row.append(legacy);
+    }else{
+     if(item.description){const description=doc.createElement('p');description.textContent=item.description;row.append(description);}
+     if(item.goals.length){
+      const heading=doc.createElement('p');heading.textContent='Objetivos';
+      const goals=doc.createElement('ul');
+      for(const text of item.goals){const goal=doc.createElement('li');goal.textContent=text;goals.append(goal);}
+      row.append(heading,goals);
+     }
+    }
     if(typeof previewApplication==='function'&&typeof commitApplication==='function'){
      const applyButton=doc.createElement('button');applyButton.type='button';applyButton.textContent='Aplicar ahora';
      applyButton.setAttribute('aria-label','Aplicar ahora «'+item.name+'»');
@@ -298,11 +352,11 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
    return;
   }
   try{
-   library.capture(name.value,getWeek());
-   name.value='';
+   library.capture(name.value,getWeek(),metadataFrom(captureDescription,captureGoals));
+   name.value='';if(captureDescription)captureDescription.value='';if(captureGoals)captureGoals.value='';
    status.textContent='Plantilla guardada.'+render();
   }catch(error){
-   status.textContent=error?.message==='INVALID_TEMPLATE'?'Escribe un nombre de hasta 80 caracteres.':'No se ha podido guardar la plantilla. No se han cambiado la partida ni las copias anteriores.';
+   status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:error?.message==='INVALID_TEMPLATE'?'Escribe un nombre de hasta 80 caracteres.':'No se ha podido guardar la plantilla. No se han cambiado la partida ni las copias anteriores.';
   }
  };
 }

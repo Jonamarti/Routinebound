@@ -299,3 +299,34 @@ behavior, including reporting write failure rather than rolling back time.
 
 No independent future appointments, multiseason schedules, cross-tab
 atomicity, template metadata migration or browser E2E is introduced here.
+
+## Template format 2: descriptions, goals and explicit migration (#37)
+
+New captures, duplicates and imports use template version 2:
+`{version:2,id,name,week,description,goals}`. The description is optional
+text of at most 500 UTF-16 code units; goals are an optional ordered list
+of at most six nonempty single-line texts of up to 120 code units each.
+These are advisory notes, not simulation objectives, rewards or commands.
+The library validates dense weeks against each receiving mode's catalog.
+Future transport/automation/interruption preferences are deliberately
+not introduced until their domain contracts exist.
+
+Version 1 remains readable in all four existing storage namespaces. The
+storage-key prefix is intentionally unchanged: it identifies the library,
+not the record schema. Loading/listing, applying, exporting, renaming or
+editing the week of a legacy record does not implicitly migrate it.
+Choose **Editar detalles**, then **Guardar detalles** to explicitly
+upgrade that one record in place, even with empty details. Its local ID,
+name and week are preserved. Cancel, stale source, malformed data or
+quota failure cannot replace the original; other keys are untouched.
+Unsupported versions remain unreadable and preserved.
+
+Portable exports retain their record version and omit local ID. Both v1
+and v2 imports create fresh v2 IDs; legacy metadata defaults to empty.
+Duplication always creates a detached v2 copy and preserves any details.
+No metadata enters the active or scheduled world; existing confirmation
+and clock rules are unchanged. Metadata editing checks the same selected
+snapshot as other mutations, with the established non-atomic cross-tab
+limitation. The JSON character limit is 16384, allowing the additional
+bounded fields and JSON escaping. Old executables cannot read v2 entries;
+they do not automatically downgrade or delete them.

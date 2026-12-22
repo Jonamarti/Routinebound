@@ -23,7 +23,9 @@ function setup(){
  const data=new Map([[gameKey,'unchanged game'],[unknownKey,'{"version":99}'],['other-mode','untouched']]);
  const storage={get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem(k,v){if(fail)throw new DOMException('fake','QuotaExceededError');writes++;data.set(k,v);},removeItem:k=>data.delete(k)};
  const lib=id=>createMinuteTemplateLibrary({storage,catalog,newId:()=>id});
- const first=lib('original').capture(payload.name,week),library=lib('copy');
+ // Preserve explicit coverage of portable v1 payloads from older saves.
+ const first={version:1,id:'original',name:payload.name,week},library=lib('copy');
+ storage.setItem(minuteTemplatePrefix+first.id,JSON.stringify(first));
  const key=minuteTemplatePrefix+first.id;
  const name=nodes['m-template-name'],list=nodes['m-template-list'],status=nodes['m-template-status'];
  const input=nodes['m-template-import-text'],file=nodes['m-template-import-file'],read=nodes['m-template-read-file'],output=nodes['m-template-export-text'],download=nodes['m-template-download'],transfer=nodes['m-template-transfer'],form=nodes['m-template-import-form'];
@@ -47,8 +49,9 @@ test('malformed, oversize, wrong kind, invalid weeks, extra fields and unsupport
  badWeek[2][4]='unknown';
  const invalid=['','{',' '.repeat(minuteTemplateJSONLimit+1),null,JSON.stringify([]),JSON.stringify({...payload,format:'game'}),JSON.stringify({...payload,name:' '}),
   JSON.stringify({...payload,week:badWeek}),JSON.stringify({...payload,week:week.slice(0,6)}),JSON.stringify({...payload,week:[...week.slice(0,6),Array(24).fill(null)]}),JSON.stringify({...payload,id:'original'}),JSON.stringify({...payload,game:{}}),JSON.stringify({...payload,constructor:{}})];
+ invalid.push(JSON.stringify({...payload,version:2}));
  for(const raw of invalid)assert.throws(()=>s.library.importJSON(raw),{message:'INVALID_TEMPLATE_JSON'});
- for(const version of [0,2,'1',null])assert.throws(()=>s.library.importJSON(JSON.stringify({...payload,version})),{message:'UNSUPPORTED_TEMPLATE_VERSION'});
+ for(const version of [0,3,'1',null])assert.throws(()=>s.library.importJSON(JSON.stringify({...payload,version})),{message:'UNSUPPORTED_TEMPLATE_VERSION'});
  assert.deepEqual([...s.data],before);assert.equal(s.writes(),count);
 });
 test('ID collision and quota leave original, unknown version and active game untouched',()=>{
