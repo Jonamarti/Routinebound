@@ -30,11 +30,11 @@ export function createHybridPilotWorld(npcs){
 }
 export function createHybridPilotSession({storage=null,now=()=>performance.now()}={}){
  let owner=null,npcs=null,observation=null,detail=null,dirty=false,replaceRequired=false,storageWarning='',detailWarning='',timings=null;
- let expectedStoredRaw,staleStorage=false;
+ let expectedStoredRaw,staleStorage=false,revision=0;
  function install(candidate,count){
   const nextDetail=candidate.reconcilePlayerDetail(),nextObservation=candidate.observe();
   owner=candidate;npcs=count;detail=nextDetail;observation=nextObservation;
-  detailWarning='';timings=null;
+  detailWarning='';timings=null;revision++;
  }
  // Corrupt/unsupported saves are never erased or silently replaced.
  try{
@@ -66,7 +66,7 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
   const t=now(),result=owner.executeObserved(command),commandMs=now()-t;
   observation=result.observation;
   if(!result.ok){timings={commandMs,detailMs:0,totalMs:commandMs};return clone(result);}
-  dirty=true;
+  dirty=true;revision++;
   const d=now();
   // The command is already committed. A representation-policy error is
   // reported separately, never disguised as a failed command or retried.
@@ -75,6 +75,21 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
   const detailMs=now()-d;
   timings={commandMs,detailMs,totalMs:commandMs+detailMs};
   return clone({...result,...(detailWarning?{detailWarning}:{})});
+ }
+ // A preview is an explicit, read-only canonical authorization of a
+ // detached checkpoint, never a tick, fallback, or change of ownership.
+ const routineCommands=new Set(['routine.applyWeek','routine.scheduleWeek','routine.cancelScheduledWeek']);
+ function previewRoutine(command){
+  check(owner,'PILOT_NOT_READY');check(!detailWarning,'PILOT_DETAIL_RECONCILIATION_REQUIRED');
+  check(routineCommands.has(command?.type),'PILOT_COMMAND_UNSUPPORTED');
+  const r=executeMinuteCommand(owner.snapshot(),command);
+  if(!r.ok)return {ok:false,code:r.code};
+  return {ok:true,revision,command:clone(command),at:r.state.routineSchedule?.at};
+ }
+ function confirmRoutine(preview){
+  check(preview?.ok===true&&routineCommands.has(preview.command?.type),'PILOT_COMMAND_UNSUPPORTED');
+  if(preview.revision!==revision)return {ok:false,code:'ROUTINE_PREVIEW_STALE'};
+  return execute(preview.command);
  }
  function save(){
   check(owner,'PILOT_NOT_READY');
@@ -99,5 +114,5 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
    return {ok:false,ms:now()-t,code:e.code??'PILOT_STORAGE_WRITE_FAILED'};
   }
  }
- return Object.freeze({view,start,execute,save});
+ return Object.freeze({view,start,execute,save,previewRoutine,confirmRoutine});
 }

@@ -1,6 +1,7 @@
 import {validDenseWeek} from '../domain/routines.mjs';
 
 export const minuteTemplatePrefix='routinebound-minute-templates-v1:';
+export const hybridPilotTemplatePrefix='routinebound-hybrid-pilot-templates-v1:';
 export const minuteTemplateJSONLimit=8192;
 const transferFormat='routinebound-minute-template';
 const transferFields=['format','name','version','week'];
@@ -10,8 +11,9 @@ const exactFields=['id','name','version','week'];
 
 // One storage key per copy keeps independent creates from overwriting one
 // another. This is not a general compare-and-swap or a template editor.
-export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThis.crypto.randomUUID()}){
- const key=id=>minuteTemplatePrefix+id;
+export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThis.crypto.randomUUID(),prefix=minuteTemplatePrefix}){
+ if(![minuteTemplatePrefix,hybridPilotTemplatePrefix].includes(prefix))throw Error('INVALID_TEMPLATE_NAMESPACE');
+ const key=id=>prefix+id;
  function isTemplate(entry,id){
   return !!entry&&typeof entry==='object'&&Object.keys(entry).sort().join(',')===exactFields.join(',')&&
    entry.id===id&&validId(id)&&entry.version===1&&validName(entry.name)&&validDenseWeek(entry.week,catalog);
@@ -20,14 +22,14 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   const entries=[];let unreadable=0;
   const keys=[];
   for(let i=0,length=storage.length;i<length;i++){
-   const k=storage.key(i);if(k?.startsWith(minuteTemplatePrefix))keys.push(k);
+   const k=storage.key(i);if(k?.startsWith(prefix))keys.push(k);
   }
   for(const k of new Set(keys)){
    const raw=storage.getItem(k);
    if(raw===null)continue; // An entry may have disappeared in another tab.
    try{
     const entry=JSON.parse(raw);
-    if(isTemplate(entry,k.slice(minuteTemplatePrefix.length)))entries.push(entry);else unreadable++;
+    if(isTemplate(entry,k.slice(prefix.length)))entries.push(entry);else unreadable++;
    }catch{unreadable++;}
   }
   entries.sort((a,b)=>a.name.localeCompare(b.name,'es')||a.id.localeCompare(b.id,'en'));

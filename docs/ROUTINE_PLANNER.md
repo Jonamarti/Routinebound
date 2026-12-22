@@ -176,7 +176,7 @@ No canonical fallback or owner retirement is performed for these commands.
 
 The pilot session API accepts the same three commands; it retains its
 existing explicit checkpoint save behavior and isolated storage key.
-This cut does not add routine-library controls to the pilot screen.
+The pilot screen now reuses the routine-library controls described below.
 Detailed-epoch parity tests compare canonical facts exactly. Compact
 tests check preservation of representation ownership and exact time,
 money and player state, not numerical equivalence of approximated learning.
@@ -203,3 +203,33 @@ that normal completion to `OK` in both engines, without changing manual
 advance, interruption codes, the completed flag or any state/receipt.
 A focused test compares both public request types and the observed API at
 the exact end of a protected paid activity.
+
+## Hybrid pilot library (#37, partial)
+
+The experimental screen uses the existing template renderer and schema,
+with a separate `routinebound-hybrid-pilot-templates-v1:` namespace.
+It neither reads ordinary template values nor writes ordinary save keys.
+Transfer a portable template between modes explicitly through JSON; local
+IDs are not shared. Capturing, editing or deleting a copy affects only
+that copy, not the experimental game or its queued snapshot.
+
+The pilot keeps its explicit checkpoint policy. Confirmation applies or
+queues a calendar in the owned world in memory and marks the session
+dirty; **Guardar prueba** is required to persist it. The status text does
+not claim a successful save on confirmation. Save failure retains the
+last checkpoint and the new in-memory world; normal retry and stale-save
+rules are unchanged. No writes on preview or automatic advance.
+
+An explicit preview authorizes only the three routine commands using a
+detached canonical snapshot. It does not advance, switch owners, or expose
+NPC facts to the UI. The session revision invalidates previews after any
+successful command or world replacement, even at the same minute.
+Confirmation reauthorizes through the owned transaction. Running jumps
+block confirmation; cancellation of a pending schedule is separate from
+answering an invitation. The status panel is derived from the observation,
+including an overdue state and in-session activation notice.
+
+This change does not enable the pilot by default, alter the normal mode's
+auto-save semantics, or provide a shared live template namespace. Real
+browser/mobile acceptance, hourly debug support and specialized hybrid
+audits remain pending.

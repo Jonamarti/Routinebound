@@ -9,3 +9,10 @@
 .hybrid-pilot [hidden]{display:none!important}
 #p-storage,#p-status{min-height:1.3em}
 @media(max-width:480px){.hybrid-pilot{padding:8px}.hybrid-pilot .panel{padding:12px}.pilot-controls{align-items:stretch}.pilot-controls label{flex:1 1 140px}}
+
+.pilot-routines input,.pilot-routines textarea{box-sizing:border-box;max-width:100%;font-size:1rem}
+.pilot-routines textarea{width:100%}
+.pilot-routines label{overflow-wrap:anywhere}
+.pilot-routines li{margin-block:8px;overflow-wrap:anywhere}
+.pilot-routines li button{margin:3px 2px;white-space:normal}
+.pilot-routines summary{cursor:pointer;min-height:44px}
