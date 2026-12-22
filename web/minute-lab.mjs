@@ -52,6 +52,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  const el=(tag,txt='')=>{const n=doc.createElement(tag);n.textContent=txt;return n;};
  let state=createMinuteGame({food:true,walking:true}),locked=false,storageWarning='',status='Listo para avanzar.',mode=null,timer=null,generation=0,target=null,report=null;
  let expectedStoredRaw,staleStorage=false,unsaved=false,travelFinishDestination=null,recoverableJump=false,recoveringJump=false,disposed=false;
+ let routineScheduleNotice='';
  try{
   const raw=storage.getItem(minuteSaveKey);expectedStoredRaw=raw;
   if(raw!==null){try{state=loadMinuteGame(raw);}catch{locked=true;storageWarning='El guardado granular no es válido. Se conserva hasta que confirmes el reinicio.';}}
@@ -109,10 +110,11 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  syncFood();
  function renderRoutineEditor(now=clockParts(state.timeline.minute)){
   const viewingServed=state.servedSlot===now.legacyHour&&Number($('edit-day').value)===now.dayIndex&&Number($('edit-hour').value)===now.hour;
-  const busy=locked||recoveringJump||state.event||state.initiative?.pending||mode!==null||!!state.timeline.activity;
-  const note=viewingServed?labels.SLOT_ALREADY_SERVED+' Elige otro bloque.':'';
+  const scheduled=!!state.routineSchedule;
+  const busy=locked||recoveringJump||state.event||state.initiative?.pending||mode!==null||!!state.timeline.activity||scheduled;
+  const note=scheduled?'Hay una rutina programada. Cancélala antes de editar la rutina activa.':viewingServed?labels.SLOT_ALREADY_SERVED+' Elige otro bloque.':'';
   $('edit').disabled=!!busy||viewingServed;
-  $('edit-action').disabled=viewingServed;
+  $('edit-action').disabled=viewingServed||scheduled;
   $('edit').setAttribute('title',note);
   $('edit-note').textContent=note;
   $('copydays').disabled=$('defaultdays').disabled=!!busy;
@@ -146,7 +148,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(storageCurrent()===false)return {ok:false,code:'STALE_STORAGE'};
   const r=executeMinuteCommand(state,command);
   if(!r.ok){status=labels[r.code]??('No se pudo ejecutar: '+r.code);return r;}
-  state=r.state;return save()?r:{ok:false,code:'STALE_STORAGE'};
+  const scheduled=state.routineSchedule;
+  state=r.state;
+  if(scheduled&&!state.routineSchedule){
+   routineScheduleNotice='Se aplicó «'+scheduled.name+'» a la rutina activa.';
+   syncEdit();
+  }
+  return save()?r:{ok:false,code:'STALE_STORAGE'};
  }
  function tick(){
   if(!mode)return;
@@ -183,7 +191,10 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(a.id==='sleep'&&a.end===boundary&&minutePlannedAt(state.week,a.start)==='sleep'){
    let end=a.end;
    for(let h=0;h<168&&end<MAX_MINUTE;h++){
-    if(minutePlannedAt(state.week,end)!=='sleep')return end-state.timeline.minute;
+    // A scheduled wake-up must not be hidden by the old recurring week.
+    const queued=state.routineSchedule;
+    const week=queued&&end>=queued.at?queued.week:state.week;
+    if(minutePlannedAt(week,end)!=='sleep')return end-state.timeline.minute;
     end+=60;
    }
   }
@@ -389,6 +400,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('mobility-status').textContent=walking?'Red peatonal activa · 4,8 km/h · distancias de la red del barrio.':'Partida anterior: desplazamientos fijos de 30 minutos. Actualiza la movilidad cuando no haya una actividad en curso.';
   $('action-note').textContent=wrong?'Esta actividad requiere: '+placeName(requiredActivityPlace(state,choiceId,choice)):!affordable?(prepared?'No hay raciones preparadas.':'No hay fondos suficientes.'):'Las acciones iniciadas avanzan con el reloj.';
   renderRoutineEditor(time);
+  renderRoutineSchedule();
   const needs=readMinuteNeeds(state.needs);
   const urgent=Object.keys(needLabels).filter(key=>isCriticalNeed(key,needs[key])).map(key=>urgencyLabels[key]).join(' · ');
   const urgentStatus=$('urgent-needs');
@@ -532,8 +544,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
  // Applying a saved week is explicit and durable. Unlike ordinary ticking,
  // a failed storage write must not publish the new calendar in memory.
- function applicationAvailability(){
-  if(disposed||locked||recoveringJump||mode!==null||target!==null)
+ function applicationAvailability({allowPausedJump=false}={}){
+  if(disposed||locked||recoveringJump||mode!==null||(!allowPausedJump&&target!==null))
    return {ok:false,message:'Detén o finaliza el avance pendiente antes de aplicar una plantilla.'};
   if(unsaved)return {ok:false,message:'Guarda primero los cambios pendientes de la partida.'};
   if(storageCurrent()!==true){render();return {ok:false,message:'El guardado de la partida no está disponible o ha cambiado. Recarga antes de aplicar.'};}
@@ -543,12 +555,19 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const messages={ROUTINE_PREVIEW_STALE:'La hora o la rutina activa cambió desde la confirmación. Abre otra vez la plantilla.',
    INVALID_WEEK:'La plantilla contiene una semana no válida.',
    SLOT_ALREADY_SERVED:'El bloque actual ya se ha completado. Espera al siguiente bloque para aplicar esta plantilla.',
-   ACTIVITY_BUSY:'Termina la actividad o el viaje actual antes de aplicar la plantilla.'};
+   ACTIVITY_BUSY:'Termina la actividad o el viaje actual antes de aplicar la plantilla.',
+   ROUTINE_SCHEDULE_EXISTS:'Ya hay una rutina programada. Cancélala antes de programar otra o aplicar una plantilla ahora.',
+   NO_ROUTINE_SCHEDULE:'Ya no hay una rutina programada.',
+   INVALID_ROUTINE_SCHEDULE:'La programación de rutina no es válida.'};
   return {ok:false,message:messages[code]??labels[code]??('No se pudo aplicar la plantilla: '+code)};
  }
- function previewRoutineWeek(week){
+ function scheduleDate(minute){
+  return 'lunes '+new Date(Date.UTC(2030,0,1)+minute*60000).toISOString().split('T')[0]+' a las 00:00 (hora del juego)';
+ }
+ function previewRoutineWeek(week,scheduledName){
   const blocked=applicationAvailability();if(blocked)return blocked;
-  const command={type:'routine.applyWeek',week:week.map(day=>[...day]),expectedMinute:state.timeline.minute,
+  const scheduled=scheduledName!==undefined;
+  const command={type:scheduled?'routine.scheduleWeek':'routine.applyWeek',...(scheduled?{name:scheduledName}:{}),week:week.map(day=>[...day]),expectedMinute:state.timeline.minute,
    expectedServedSlot:state.servedSlot,expectedWeek:state.week.map(day=>[...day])};
   const r=executeMinuteCommand(state,command);
   if(!r.ok)return routineApplicationError(r.code);
@@ -558,23 +577,50 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    const before=state.week[day][hour],after=week[day][hour];
    if(before!==after){changed++;if(obligationsIds.has(before)||obligationsIds.has(after))obligations++;}
   }
-  return {ok:true,command,changed,obligations};
+  return {ok:true,command,changed,obligations,...(scheduled?{date:scheduleDate(r.state.routineSchedule.at)}:{})};
  }
  function commitRoutineWeek(command){
-  const blocked=applicationAvailability();if(blocked)return blocked;
+  const cancelling=command.type==='routine.cancelScheduledWeek',scheduling=command.type==='routine.scheduleWeek';
+  const blocked=applicationAvailability({allowPausedJump:cancelling});if(blocked)return blocked;
   const r=executeMinuteCommand(state,command);
   if(!r.ok)return routineApplicationError(r.code);
   const raw=JSON.stringify(r.state);
-  if(storageCurrent()!==true){render();return {ok:false,message:'El guardado cambió. No se aplicó la plantilla.'};}
+  if(storageCurrent()!==true){render();return {ok:false,message:'El guardado cambió. No se confirmó el cambio de rutina.'};}
   try{storage.setItem(minuteSaveKey,raw);}
-  catch{return {ok:false,retry:true,message:'No se pudo guardar la partida. La rutina activa no ha cambiado; puedes reintentar o cancelar.'};}
+  catch{return {ok:false,retry:true,message:'No se pudo guardar la partida. La rutina activa y su programación no han cambiado; puedes reintentar o cancelar.'};}
   state=r.state;expectedStoredRaw=raw;unsaved=false;storageWarning='';
-  status='Rutina aplicada y guardada.';syncEdit();render();
+  routineScheduleNotice=cancelling?'Programación cancelada. La rutina activa no ha cambiado.':'';
+  status=cancelling?'Programación cancelada y guardada.':scheduling?'Rutina programada y guardada.':'Rutina aplicada y guardada.';
+  if(recoverableJump)rememberJump();
+  syncEdit();render();
   return {ok:true};
  }
+ function renderRoutineSchedule(){
+  const note=$('routine-schedule-note'),cancel=$('routine-schedule-cancel');
+  if(!note||!cancel)return;
+  const q=state.routineSchedule;
+  const due=q&&state.timeline.minute>=q.at;
+  const text=q?'«'+q.name+'» · '+scheduleDate(q.at)+'. '+(due?'Pendiente: se aplicará cuando termine el bloqueo actual.':'La rutina actual sigue activa hasta el momento seguro de aplicación.')+(unsaved?' Hay cambios de partida sin guardar.':'')
+   :routineScheduleNotice||'No hay una rutina programada.';
+  if(note.textContent!==text)note.textContent=text;
+  cancel.hidden=!q;cancel.disabled=!q||locked||recoveringJump||mode!==null||unsaved;
+ }
+ const cancelScheduleButton=$('routine-schedule-cancel');
+ if(cancelScheduleButton)cancelScheduleButton.onclick=()=>{
+  const blocked=applicationAvailability({allowPausedJump:true});
+  if(blocked){$('template-status').textContent=blocked.message;$('template-status').focus();return;}
+  const q=state.routineSchedule;if(!q)return;
+  const command={type:'routine.cancelScheduledWeek',expectedAt:q.at,expectedCreatedAt:q.createdAt,expectedName:q.name,expectedWeek:q.week.map(day=>[...day])};
+  if(!confirmRoutine('¿Cancelar la programación de «'+q.name+'»? No se modificará la rutina activa.'))return;
+  const result=commitRoutineWeek(command);
+  const note=$('routine-schedule-note'),message=$('template-status');
+  message.textContent=result.ok?'Programación cancelada y partida guardada.':result.message;
+  if(result.ok)note.focus();else message.focus();
+ };
  mountMinuteTemplateLibrary({doc,storage,catalog:minuteDurations,activityLabel:id=>activities[id].label,getWeek:()=>state.week,
   canCapture:()=>!locked&&!recoveringJump&&mode===null&&storageCurrent()===true,
-  previewApplication:previewRoutineWeek,commitApplication:commitRoutineWeek});
+  previewApplication:previewRoutineWeek,commitApplication:commitRoutineWeek,
+  previewSchedule:previewRoutineWeek,commitSchedule:commitRoutineWeek});
  $('edit').onclick=()=>manual({type:'routine.set',day:Number($('edit-day').value),hour:Number($('edit-hour').value),id:$('edit-action').value});
  $('copydays').onclick=()=>{if(confirmRoutine('¿Copiar este día a los cinco días laborables?')){manual({type:'routine.copyWorkdays',day:Number($('edit-day').value)});syncEdit();}};
  $('defaultdays').onclick=()=>{if(confirmRoutine('¿Restaurar la rutina semanal?')){manual({type:'routine.restore'});syncEdit();}};
@@ -593,7 +639,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   render();
   if(staleStorage)$('status').focus();
  };
- $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});locked=false;recoveringJump=false;target=null;report=null;discardJump();status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
+ $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});routineScheduleNotice='';locked=false;recoveringJump=false;target=null;report=null;discardJump();status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
  if(!locked&&typeof expectedStoredRaw==='string'&&jumpStorage.canRestore(state.timeline.minute)){
   const raw=expectedStoredRaw;
   recoveringJump=true;status='Comprobando el salto guardado…';
