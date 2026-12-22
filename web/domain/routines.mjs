@@ -21,6 +21,14 @@ export function validDenseWeek(week,catalog){
  }
  return true;
 }
+// The same pure replacement contract is used by both clock owners.
+export function confirmedRoutineWeek(current,proposed,expected,catalog,clockMatches){
+ if(!validDenseWeek(proposed,catalog)||!validDenseWeek(expected,catalog))
+  throw Object.assign(new Error('INVALID_WEEK'),{code:'INVALID_WEEK'});
+ if(!clockMatches||!current.every((day,d)=>day.every((id,h)=>id===expected[d][h])))
+  throw Object.assign(new Error('ROUTINE_PREVIEW_STALE'),{code:'ROUTINE_PREVIEW_STALE'});
+ return proposed.map(day=>[...day]);
+}
 export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
 export function nextDestination(s,catalog){
  for(let h=1;h<=24;h++){

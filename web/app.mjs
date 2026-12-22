@@ -4,13 +4,15 @@ import {mountMapGestures} from './ui/map-gestures.mjs';
 import {world} from './world.mjs';
 import {initial,activities,load,dayNames,dayIndex,plannedAt} from './engine.mjs';
 import {executeCommand,createTraceBuffer} from './application/commands.mjs';
+import {createMinuteTemplateLibrary,hourlyTemplatePrefix,hourlyDebugTemplatePrefix} from './application/routine-templates.mjs';
+import {mountMinuteTemplateLibrary} from './ui/minute-template-library.mjs';
 import {needKeys} from './domain/needs.mjs';
 import {economyRules,canAfford,formatEuros} from './domain/economy.mjs';
 const debugMode=new URLSearchParams(location.search).get('debug')==='1';
 const saveKey=debugMode?'routinebound-debug-v1':'routinebound-v1';
 const traces=createTraceBuffer();
-let s=initial(),timer=null,editDay=dayIndex(0),saveWarning='',speed=1,refreshDebug=()=>{},commandWarning='';
-try{const raw=localStorage.getItem(saveKey);if(raw)s=load(raw);editDay=dayIndex(s.hour)}catch{saveWarning='No se pudo cargar la partida anterior. No se sobrescribirá hasta que avances o guardes una rutina.'}
+let s=initial(),timer=null,editDay=dayIndex(0),saveWarning='',speed=1,refreshDebug=()=>{},commandWarning='',routineRevision=0,expectedStoredRaw;
+try{const raw=localStorage.getItem(saveKey);if(raw)s=load(raw);expectedStoredRaw=raw;editDay=dayIndex(s.hour)}catch{saveWarning='No se pudo cargar la partida anterior. No se sobrescribirá hasta que avances o guardes una rutina.'}
 const $=id=>document.getElementById(id);
 const views=['world','profile','contacts','routine','economy','journal','settings'];
 let activeView='world',activeContact=null,camera=initialCamera(),selectedPlace=s.place;
@@ -79,9 +81,18 @@ function renderContacts(){
  const info=$('contact-info');info.replaceChildren(el('h3',selected.name),el('p',contactRelation(player,selected)),el('p',selected.age+' años · '+selected.job),el('p','Intereses, horarios y otros datos: todavía no disponibles en el prototipo.'));
 }
 $('contact-back').onclick=()=>{const id=activeContact;activeContact=null;renderContacts();$('contact-'+id)?.focus()};
-function save(){try{localStorage.setItem(saveKey,JSON.stringify(s));saveWarning=''}catch{saveWarning='No se pudo guardar localmente.'}}
+function save(){try{const raw=JSON.stringify(s);localStorage.setItem(saveKey,raw);expectedStoredRaw=raw;saveWarning=''}catch{saveWarning='No se pudo guardar localmente.'}}
+function commitRoutineState(next){
+ const error=code=>Object.assign(new Error(code),{code});
+ let raw;
+ try{raw=localStorage.getItem(saveKey);}catch{throw error('ROUTINE_STORAGE_FAILED');}
+ if(expectedStoredRaw===undefined||raw!==expectedStoredRaw)throw error('STALE_STORAGE');
+ const bytes=JSON.stringify(next);
+ try{localStorage.setItem(saveKey,bytes);}catch{throw error('ROUTINE_STORAGE_FAILED');}
+ s=next;expectedStoredRaw=bytes;routineRevision++;saveWarning='';commandWarning='';
+}
 function pause(){if(timer){clearInterval(timer);timer=null}$('auto').textContent='▶ Auto';$('auto').setAttribute('aria-pressed','false')}
-function run(command,manual=true){if(manual)pause();const result=executeCommand(s,command);if(!result.ok){pause();commandWarning=result.code+(result.attemptedHour===null?'':' · hora '+result.attemptedHour);render();return result}commandWarning='';s=result.state;traces.append(result.trace);save();render();return result}
+function run(command,manual=true){if(manual)pause();const result=executeCommand(s,command);if(!result.ok){pause();commandWarning=result.code+(result.attemptedHour===null?'':' · hora '+result.attemptedHour);render();return result}commandWarning='';s=result.state;routineRevision++;traces.append(result.trace);save();render();return result}
 function render(){
  const date=new Date(Date.UTC(2030,0,1)+s.hour*3600000);
  let g=el('div','','stats');for(const [k,v] of [['Fecha',date.toISOString().slice(0,10)],['Hora',dayNames[dayIndex(s.hour)]+' '+String(s.hour%24).padStart(2,'0')+':00'],['Saldo',formatEuros(s.moneyCents)+' €']]){let n=el('div',k,'stat');n.append(el('strong',v));g.append(n)}$('stats').replaceChildren(g);
@@ -126,6 +137,40 @@ $('hour').onclick=()=>run({type:'advance',hours:1});$('day').onclick=()=>run({ty
 $('auto').onclick=()=>{if(timer)pause();else{timer=setInterval(()=>run({type:'advance',hours:1},false),Math.max(16,600/speed));$('auto').textContent='Ⅱ Pausa';$('auto').setAttribute('aria-pressed','true')}};
 $('copydays').onclick=()=>{pause();if(confirm('¿Copiar este día a los cinco días laborables?')){run({type:'routine.copyWorkdays',day:editDay})}};
 $('defaultdays').onclick=()=>{pause();if(confirm('¿Restaurar las rutinas semanales predeterminadas?')){run({type:'routine.restore'})}};
-$('reset').onclick=()=>{pause();if(confirm('¿Reiniciar partida?')){editDay=dayIndex(0);activeContact=null;camera=initialCamera();s=initial();selectedPlace=s.place;traces.clear();commandWarning='';save();render()}};$('auto').setAttribute('aria-pressed','false');render();
+$('reset').onclick=()=>{pause();if(confirm('¿Reiniciar partida?')){editDay=dayIndex(0);activeContact=null;camera=initialCamera();s=initial();routineRevision++;selectedPlace=s.place;traces.clear();commandWarning='';save();render()}};$('auto').setAttribute('aria-pressed','false');render();
 
-if(debugMode){const {mountDebug}=await import('./debug/ui.mjs');refreshDebug=mountDebug({getState:()=>s,commit:next=>{pause();s=next;save();render()},getTrace:()=>traces.read(),appendTrace:records=>traces.append(records),pause,setSpeed:n=>{speed=n},loadNormal:()=>{const raw=localStorage.getItem('routinebound-v1');if(!raw)throw Error('No hay partida normal guardada');const next=load(raw);s=next;traces.clear();save();render()}});document.body.classList.add('debug-mode');}
+// Both the hourly page and its debug console execute routine.applyWeek.
+ // Their template values and saves live in separate namespaces.
+let templateStorage=null;try{templateStorage=localStorage;}catch{}
+const templatePrefix=debugMode?hourlyDebugTemplatePrefix:hourlyTemplatePrefix;
+const templateLibrary=createMinuteTemplateLibrary({storage:templateStorage,catalog:activities,prefix:templatePrefix});
+function routineError(code){
+ const messages={EVENT_PENDING:'Resuelve la decisión pendiente antes de aplicar la plantilla.',
+  INVALID_WEEK:'La plantilla contiene una semana no válida.',
+  ROUTINE_PREVIEW_STALE:'La partida cambió desde la confirmación. Abre otra vez la plantilla.',
+  STALE_STORAGE:'El guardado cambió o no pudo leerse. Recarga antes de aplicar.',
+  ROUTINE_STORAGE_FAILED:'No se pudo guardar la partida. La rutina activa no ha cambiado; puedes reintentar o cancelar.'};
+ return {ok:false,retry:code==='ROUTINE_STORAGE_FAILED',message:messages[code]??('Cambio de rutina rechazado: '+code)};
+}
+function previewRoutine(week){
+ pause();
+ const command={type:'routine.applyWeek',week:week.map(day=>[...day]),expectedWeek:structuredClone(s.week),expectedHour:s.hour};
+ const result=executeCommand(s,command);if(!result.ok)return routineError(result.code);
+ let changed=0,obligations=0;const duties=new Set(['work','study','sleep']);
+ for(let d=0;d<7;d++)for(let h=0;h<24;h++){
+  const a=s.week[d][h],b=week[d][h];if(a!==b){changed++;if(duties.has(a)||duties.has(b))obligations++;}
+ }
+ return {ok:true,command:{...command,revision:routineRevision},changed,obligations};
+}
+function applyRoutine(command){
+ pause();
+ if(command.revision!==routineRevision)return routineError('ROUTINE_PREVIEW_STALE');
+ const result=executeCommand(s,command);if(!result.ok)return routineError(result.code);
+ try{commitRoutineState(result.state);}catch(e){return routineError(e.code??'ROUTINE_STORAGE_FAILED');}
+ traces.append(result.trace);render();return {ok:true};
+}
+mountMinuteTemplateLibrary({doc:document,storage:templateStorage,templatePrefix,catalog:activities,
+ getWeek:()=>s.week,canCapture:()=>true,activityLabel:id=>activities[id].label,
+ previewApplication:previewRoutine,commitApplication:applyRoutine});
+
+if(debugMode){const {mountDebug}=await import('./debug/ui.mjs');refreshDebug=mountDebug({getState:()=>s,commit:next=>{pause();s=next;routineRevision++;save();render()},commitRoutine:next=>{pause();commitRoutineState(next);render()},listRoutines:()=>templateLibrary.list().entries.map(({id,name})=>({id,name})),getRoutineWeek:id=>{const item=templateLibrary.list().entries.find(entry=>entry.id===id);if(!item)throw Error('ROUTINE_TEMPLATE_NOT_FOUND');return templateLibrary.weekForApplication(item)},getTrace:()=>traces.read(),appendTrace:records=>traces.append(records),pause,setSpeed:n=>{speed=n},loadNormal:()=>{const raw=localStorage.getItem('routinebound-v1');if(!raw)throw Error('No hay partida normal guardada');const next=load(raw);s=next;routineRevision++;traces.clear();save();render()}});document.body.classList.add('debug-mode');}

@@ -5,6 +5,7 @@ import {availableQuantity} from '../domain/inventory.mjs';
 import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
 import {needKeys as needs} from '../domain/needs.mjs';
+import {confirmedRoutineWeek} from '../domain/routines.mjs';
 import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
@@ -117,6 +118,12 @@ export function executeCommand(state,command,{traceLimit=200}={}){
     next.domestic.menu=configureMenu(next.domestic.menu,command,next.hour);
     push(trace(state,next,command.type,command.mode,'OK',null,next.domestic));break;
    }
+   // Hourly actions are atomic. At this boundary there is no unfinished
+   // slot, but an unresolved event must still retain its decision.
+   case 'routine.applyWeek':
+    requireValue(!next.event,'EVENT_PENDING');
+    next.week=confirmedRoutineWeek(state.week,command.week,command.expectedWeek,activities,command.expectedHour===state.hour);
+    push(trace(state,next,command.type,null,'OK'));break;
    case 'routine.set':
     requireValue(validIndex(command.day,7)&&validIndex(command.hour,24),'INVALID_SLOT');requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
     next.week[command.day][command.hour]=command.id;push(trace(state,next,command.type,command.day+':'+command.hour+':'+command.id,'OK'));break;

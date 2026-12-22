@@ -36,7 +36,8 @@ const scenarios=new Map([
  ['expert',()=>{const s=initial();for(const k of Object.keys(s.skills))setSkill(s,k,100);return s}],
  ['survival',()=>{const s=initial();s.moneyCents='0';s.energy=8;s.satiety=4;s.hydration=5;s.hygiene=15;s.health=20;s.stress=90;return s}]
 ]);
-export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTrace=()=>[],appendTrace=()=>{}}){
+export function createDebug({getState,commit,commitRoutine=commit,pause=()=>{},setSpeed=()=>{},getTrace=()=>[],appendTrace=()=>{},
+ listRoutines=()=>[],getRoutineWeek=()=>{throw Error('ROUTINE_TEMPLATE_NOT_FOUND');}}){
  const history=[],undo=[],snapshots=new Map();
  let pendingTrace=[],pendingResult=null;
  function normalCommand(s,command){const r=executeCommand(s,command);requireValue(r.ok,r.code+': '+(r.error||'command failed'));pendingTrace=r.trace;return r.state}
@@ -57,6 +58,9 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
  ['domestic.cook',edit('domestic.cook <rice-vegetables> <raciones 1–4>',2,(s,[recipe,n])=>normalCommand(s,{type:'domestic.cook',recipe,quantity:number(n,1,4,true)}))],
  ['domestic.eat',edit('Consumir una ración preparada en casa',0,s=>normalCommand(s,{type:'domestic.eat'}))],
  ['domestic.store',edit('domestic.store <rice|vegetables> <cantidad>',2,(s,[product,n])=>normalCommand(s,{type:'domestic.store',product,quantity:number(n,1,100,true)}))],
+ ['routine.list',read('Listar ID y nombre de las plantillas de depuración',0,()=>listRoutines())],
+ ['routine.applyWeek',edit('routine.applyWeek <id de plantilla de depuración>',1,(s,[id])=>normalCommand(s,{type:'routine.applyWeek',
+  week:getRoutineWeek(id),expectedWeek:clone(s.week),expectedHour:s.hour}))],
  ['state.get',read('Copia completa del estado',0,s=>s)],
  ['money.set',edit('money.set <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,debugMoney(n));return s})],
  ['money.add',edit('money.add <euros con 0–2 decimales>',1,(s,[n])=>{setMoney(s,checkedAdd(s.moneyCents,debugMoney(n)));return s})],
@@ -97,7 +101,7 @@ export function createDebug({getState,commit,pause=()=>{},setSpeed=()=>{},getTra
      requireValue(undo.length>0,'No hay modificaciones para deshacer');const next=clone(undo.at(-1));validate(next);commit(next);undo.pop();result='Cambio deshecho';
     }else{
      const next=def.fn(clone(before),args);validate(next);
-     if(!pendingResult||pendingTrace.length){commit(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();}
+     if(!pendingResult||pendingTrace.length){(name==='routine.applyWeek'?commitRoutine:commit)(clone(next));appendTrace(pendingTrace);undo.push(before);if(undo.length>20)undo.shift();}
      result={hour:next.hour,advancedHours:next.hour-before.hour,moneyCents:next.moneyCents,event:next.event,...(pendingResult??{})};
     }
    }

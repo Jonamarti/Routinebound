@@ -2,6 +2,8 @@ import {validDenseWeek} from '../domain/routines.mjs';
 
 export const minuteTemplatePrefix='routinebound-minute-templates-v1:';
 export const hybridPilotTemplatePrefix='routinebound-hybrid-pilot-templates-v1:';
+export const hourlyTemplatePrefix='routinebound-hourly-templates-v1:';
+export const hourlyDebugTemplatePrefix='routinebound-hourly-debug-templates-v1:';
 export const minuteTemplateJSONLimit=8192;
 const transferFormat='routinebound-minute-template';
 const transferFields=['format','name','version','week'];
@@ -12,7 +14,7 @@ const exactFields=['id','name','version','week'];
 // One storage key per copy keeps independent creates from overwriting one
 // another. This is not a general compare-and-swap or a template editor.
 export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThis.crypto.randomUUID(),prefix=minuteTemplatePrefix}){
- if(![minuteTemplatePrefix,hybridPilotTemplatePrefix].includes(prefix))throw Error('INVALID_TEMPLATE_NAMESPACE');
+ if(![minuteTemplatePrefix,hybridPilotTemplatePrefix,hourlyTemplatePrefix,hourlyDebugTemplatePrefix].includes(prefix))throw Error('INVALID_TEMPLATE_NAMESPACE');
  const key=id=>prefix+id;
  function isTemplate(entry,id){
   return !!entry&&typeof entry==='object'&&Object.keys(entry).sort().join(',')===exactFields.join(',')&&

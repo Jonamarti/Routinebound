@@ -5,6 +5,7 @@ import {initial,load,step} from '../web/engine.mjs';
 import {formatEuros} from '../web/domain/economy.mjs';
 import {initialCamera,cameraAt,zoomCamera,panCamera,centerCamera,cameraTransform,zoomAround} from '../web/ui/map-camera.mjs';
 import {world} from '../web/world.mjs';
+import {hourlyTemplatePrefix,hourlyDebugTemplatePrefix,minuteTemplatePrefix,hybridPilotTemplatePrefix} from '../web/application/routine-templates.mjs';
 
 // Minimal DOM contract harness; executes the real browser adapter, not a copy.
 // Real-browser layout, focus semantics and accessibility still require E2E.
@@ -14,32 +15,37 @@ class Element {
  getBoundingClientRect(){return {left:0,top:0,width:400,height:300}}
  setPointerCapture(id){this.captured.add(id)}
  emit(type,data={}){const e={target:this,pointerType:'mouse',pointerId:1,button:0,detail:1,clientX:200,clientY:150,defaultPrevented:false,stopped:false,...data,preventDefault(){this.defaultPrevented=true},stopImmediatePropagation(){this.stopped=true}};for(const fn of this.listeners.get(type)??[]){fn(e);if(e.stopped)break}return e}
- get textContent(){return this._text+this.children.map(n=>n.textContent).join('')}
+ get textContent(){return this._text+this.children.map(n=>typeof n==='string'?n:n.textContent).join('')}
  set textContent(v){this._text=String(v);this.children=[]}
  append(...nodes){this.children.push(...nodes)}
+ prepend(...nodes){this.children.unshift(...nodes)}
  replaceChildren(...nodes){this.children=[];this._text='';this.append(...nodes)}
  setAttribute(k,v){this.attrs.set(k,String(v))}
  removeAttribute(k){this.attrs.delete(k)}
  getAttribute(k){return this.attrs.get(k)??null}
- contains(n){return this===n||this.children.some(c=>c.contains(n))}
+ contains(n){return this===n||this.children.some(c=>c?.contains?.(n))}
  focus(){this.doc.activeElement=this}
  click(){if(!this.disabled){this.focus();this.onclick?.()}}
 }
 const html=readFileSync(new URL('../web/hourly.html',import.meta.url),'utf8');
 const views=['world','profile','contacts','routine','economy','journal','settings'];
 let serial=0;
-async function session(start=initial()){
- const old={document:globalThis.document,location:globalThis.location,localStorage:globalThis.localStorage,confirm:globalThis.confirm};
- const doc={activeElement:null,createElement(tag){return new Element(tag,this)},getElementById(id){function find(n){if(n.id===id)return n;for(const c of n.children){const f=find(c);if(f)return f}return null}return find(this.body)}};
+async function session(start=initial(),{debug=false,entries=[],failWrite=()=>false}={}){
+ const old={document:globalThis.document,location:globalThis.location,localStorage:globalThis.localStorage,confirm:globalThis.confirm,window:globalThis.window};
+ function find(n,predicate){if(!n||typeof n!=='object')return null;if(predicate(n))return n;for(const c of n.children){const f=find(c,predicate);if(f)return f}return null}
+ const doc={activeElement:null,createElement(tag){return new Element(tag,this)},getElementById(id){return find(this.body,n=>n.id===id)},
+  querySelector(selector){return find(this.body,n=>selector.startsWith('.')?(n.getAttribute('class')??'').split(/\s+/).includes(selector.slice(1)):n.tagName===selector)},addEventListener(){}};
  doc.body=doc.createElement('body');const stack=[doc.body];const voids=new Set(['meta','link','img','br','input','hr']);
  for(const m of html.matchAll(/<\/?([a-z][\w-]*)([^>]*)>/gi)){
   const [whole,tag,attributes]=m;if(tag==='html'||tag==='head'||tag==='body')continue;
   if(whole.startsWith('</')){if(stack.at(-1)?.tagName===tag)stack.pop();continue}
   const n=doc.createElement(tag);for(const a of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)){if(a[1]==='id')n.id=a[2];else if(a[1]==='hidden')n.hidden=true;else n.setAttribute(a[1],a[2]??'')};stack.at(-1).append(n);if(!voids.has(tag))stack.push(n);
  }
- const data=new Map([['routinebound-v1',JSON.stringify(start)]]);
- Object.assign(globalThis,{document:doc,location:{search:''},localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)},confirm:()=>true});
- try{await import('../web/app.mjs?test='+serial++);return {get:id=>doc.getElementById(id),doc,state:()=>load(data.get('routinebound-v1')),close:()=>{for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v}}}}catch(e){for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v}throw e}
+ const saveKey=debug?'routinebound-debug-v1':'routinebound-v1',data=new Map([[saveKey,JSON.stringify(start)],...entries]),win={};
+ Object.assign(globalThis,{document:doc,window:win,location:{search:debug?'?debug=1':''},
+  localStorage:{get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,
+   setItem(k,v){if(failWrite(k))throw Error('quota');data.set(k,v)},removeItem:k=>data.delete(k)},confirm:()=>true});
+ try{await import('../web/app.mjs?test='+serial++);return {get:id=>doc.getElementById(id),doc,data,saveKey,api:win.RoutineboundDebug,state:()=>load(data.get(saveKey)),close:()=>{for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v}}}}catch(e){for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v}throw e}
 }
 test('HTML declares unique IDs, all views and persistent clock/event controls',()=>{
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
@@ -188,5 +194,74 @@ test('two-touch pinch scales around midpoint and releases without leaving a stuc
   assert.equal(x.get('map-zoom').textContent,'200 %');assert.equal(scene.style.transform,'translate(0%, 0%) scale(2)');
   touch('pointercancel',1,100);touch('pointerup',2,300);touch('pointerdown',3,200);touch('pointerup',3,200);
   assert.equal(frame.emit('click',{target:scene}).stopped,false);assert.deepEqual(x.state(),before)
+ }finally{x.close()}
+});
+
+const templateWeek=id=>Array.from({length:7},()=>Array(24).fill(id));
+const templateBytes=(id,name,week)=>JSON.stringify({version:1,id,name,week});
+function openHourlyTemplate(x,index=0){
+ const row=x.get('m-template-list').children[index];
+ const open=row.children.find(n=>n.textContent==='Aplicar ahora');assert(open);open.onclick();
+ return {row,confirm:row.children.find(n=>n.textContent==='Confirmar aplicación'),cancel:row.children.find(n=>n.textContent==='Cancelar')};
+}
+test('hourly template UI previews, alternates and durably applies weeks without consuming time or mutating copies',async()=>{
+ const start={...initial('basic'),hour:83};
+ const a=templateBytes('a','A descanso',templateWeek('rest')),b=templateBytes('b','B estudio',templateWeek('study'));
+ const x=await session(start,{entries:[[hourlyTemplatePrefix+'a',a],[hourlyTemplatePrefix+'b',b],
+  [minuteTemplatePrefix+'other',a],[hybridPilotTemplatePrefix+'other',b],[hourlyDebugTemplatePrefix+'other',a],['routinebound-debug-v1','debug-sentinel']]});
+ try{
+  x.get('tab-routine').click();assert.equal(x.get('m-template-list').children.length,2);
+  const bytes=new Map(x.data),p=openHourlyTemplate(x);assert(p.confirm);assert.equal(x.doc.activeElement,p.cancel);
+  p.cancel.onclick();assert.deepEqual(x.data,bytes);
+  openHourlyTemplate(x).confirm.onclick();
+  assert.deepEqual(x.state(),{...start,week:templateWeek('rest')});
+  assert.match(x.get('m-template-status').textContent,/Rutina aplicada y partida guardada/);
+  openHourlyTemplate(x,1).confirm.onclick();
+  assert.deepEqual(x.state(),{...start,week:templateWeek('study')});
+  bytes.set(x.saveKey,x.data.get(x.saveKey));assert.deepEqual(x.data,bytes);
+  assert.match(x.get('routine-summary').textContent,/Estudiar programación/);
+ }finally{x.close()}
+});
+test('hourly template save failure is atomic; a later tick invalidates the outstanding confirmation',async()=>{
+ let fail=false;
+ const a=templateBytes('a','A descanso',templateWeek('rest')),x=await session(initial('basic'),{entries:[[hourlyTemplatePrefix+'a',a]],failWrite:k=>fail&&k==='routinebound-v1'});
+ try{
+  x.get('tab-routine').click();const before=new Map(x.data),p=openHourlyTemplate(x);
+  fail=true;p.confirm.onclick();assert.deepEqual(x.data,before);assert.match(x.get('m-template-status').textContent,/No se pudo guardar/);
+  fail=false;p.confirm.onclick();assert.deepEqual(x.state().week,templateWeek('rest'));
+  const original=templateBytes('a','A descanso',templateWeek('study'));x.data.set(hourlyTemplatePrefix+'a',original);
+  // Refresh the list through an explicit transfer-independent capture.
+  x.get('m-template-name').value='Z copia';
+  x.get('m-template-form').onsubmit({preventDefault(){}});
+  const q=openHourlyTemplate(x);assert(q.confirm);x.get('hour').click();
+  const after=new Map(x.data);q.confirm.onclick();assert.deepEqual(x.data,after);
+  assert.match(x.get('m-template-status').textContent,/cambió desde/);
+ }finally{x.close()}
+});
+test('hourly debug mounts in the HUD; console and UI use the isolated application command and undo',async()=>{
+ const start={...initial('basic'),hour:83},a=templateBytes('a','A descanso',templateWeek('rest')),b=templateBytes('b','B estudio',templateWeek('study'));
+ const x=await session(start,{debug:true,entries:[[hourlyDebugTemplatePrefix+'a',a],[hourlyDebugTemplatePrefix+'b',b],
+  [hourlyTemplatePrefix+'normal',a],['routinebound-v1','normal-sentinel'],[minuteTemplatePrefix+'other',b]]});
+ try{
+  assert(x.api);assert.deepEqual(x.api.execute('routine.list').result,[{id:'a',name:'A descanso'},{id:'b',name:'B estudio'}]);
+  assert.equal(x.api.execute('routine.applyWeek normal').ok,false);
+  const before=new Map(x.data),r=x.api.execute('routine.applyWeek a');assert(r.ok,r.error);
+  assert.equal(r.result.advancedHours,0);assert.deepEqual(x.state(),{...start,week:templateWeek('rest')});
+  assert.equal(x.api.report().trace.at(-1).command,'routine.applyWeek');
+  assert(x.api.execute('debug.undo').ok);assert.deepEqual(x.state(),start);
+  x.get('tab-routine').click();assert.equal(x.get('m-template-list').children.length,2);
+  openHourlyTemplate(x,1).confirm.onclick();
+  assert.deepEqual(x.state(),{...start,week:templateWeek('study')});
+  assert.equal(x.api.report().trace.at(-1).command,'routine.applyWeek');
+  before.set(x.saveKey,x.data.get(x.saveKey));assert.deepEqual(x.data,before);
+ }finally{x.close()}
+});
+test('a stale external hourly checkpoint cannot be overwritten by template confirmation',async()=>{
+ const a=templateBytes('a','A descanso',templateWeek('rest')),x=await session(initial('basic'),{entries:[[hourlyTemplatePrefix+'a',a]]});
+ try{
+  x.get('tab-routine').click();const p=openHourlyTemplate(x);
+  x.data.set(x.saveKey,JSON.stringify({...initial('basic'),hour:4}));
+  const bytes=new Map(x.data);p.confirm.onclick();assert.deepEqual(x.data,bytes);
+  assert.match(x.get('m-template-status').textContent,/guardado cambió/);
  }finally{x.close()}
 });
