@@ -123,7 +123,7 @@ commits only the actual prefix. No pending record enters NPC actor drafts.
 
 The NPC-only indexed shadow rejects worlds with a pending player schedule;
 the owned hybrid player transaction supports it as described below. The
-legacy hourly mode does not support it. There are no independent
+legacy hourly mode supports scheduling as described below. There are no independent
 future appointment contracts or multi-week schedules here. The optional
 record is compatible with older saves in the new reader, not a guarantee
 that an older game executable will respect a newly scheduled save.
@@ -262,7 +262,40 @@ not create undo entries. Developer undo retains the existing debug
 commit behavior. The developer launcher mounts in the hourly HUD when
 there is no header element.
 
-This slice does not implement a pending next-Monday schedule for hourly
-worlds, alter their save schema, or migrate older template formats.
+The next section extends the hourly world with a versioned optional
+schedule; older template formats have not been migrated.
 Real-browser and mobile acceptance, full integrated CI, metadata
 (description/goals), and specialized hybrid audits remain outstanding.
+
+## Hourly and developer toolkit: next Monday (#37, partial)
+
+The hourly and minute engines share the saved schedule validator, exact
+cancellation identity, strict next-Monday arithmetic and detached calendar
+activation. Hourly state uses the existing integer hour as its sole clock;
+the optional `routineSchedule` record uses minute timestamps aligned to
+hours. It is absent from old saves. An unresolved event may retain a due
+schedule; a due, unblocked hourly save is rejected as inconsistent because
+the hourly settlement path already applies it. Older executables are not
+guaranteed to respect the added record.
+
+Both automatic and explicit hourly actions (including travel and domestic
+commands) finish their ordinary costs and needs before the calendar changes.
+If the last hour produces an event, the change waits until the event is
+resolved. The first future hour then uses the new week. No second clock,
+replay of completed hours, or economic settlement is added. A trace records
+the actual activation name, due minute and applied minute alongside the
+ordinary action or event resolution. Scheduling/cancellation themselves
+emit a zero-time trace. Until the pending snapshot is applied or cancelled,
+active calendar edits and other applications are refused; saved copies are
+still independent.
+
+The hourly UI previews the date and changes, reports a pending decision
+and supports explicit cancellation with the same durable save boundary as
+immediate application. The developer console additionally exposes
+`routine.scheduleWeek <id>`, `routine.inspectSchedule` and
+`routine.cancelScheduledWeek`; it uses the same normal commands and
+isolated debug save. Automatic advance retains existing hourly save
+behavior, including reporting write failure rather than rolling back time.
+
+No independent future appointments, multiseason schedules, cross-tab
+atomicity, template metadata migration or browser E2E is introduced here.
