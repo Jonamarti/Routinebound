@@ -12,7 +12,7 @@ import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from 
 import {createNpcFood,validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
-import {defaultWeek,validDenseWeek,confirmedRoutineWeek} from '../domain/routines.mjs';
+import {defaultWeek,validDenseWeek,confirmedRoutineWeek,validRoutineSchedule,routineScheduleMatches,activateScheduledWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
@@ -155,12 +155,7 @@ export function createHybridWorldValidator(){
 function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
  validateMinuteActor(s);
  if(Object.hasOwn(s,'routineSchedule')){
-  const q=s.routineSchedule;
-  check(q&&typeof q==='object'&&Object.keys(q).sort().join(',')==='at,createdAt,name,version,week'&&
-   q.version===1&&validMinute(q.createdAt)&&q.createdAt<=s.timeline.minute&&
-   validMinute(q.at)&&q.at===nextRoutineMonday(q.createdAt)&&
-   typeof q.name==='string'&&q.name.length>0&&q.name.length<=80&&q.name.trim()===q.name&&
-   validDenseWeek(q.week,minuteDurations),'INVALID_ROUTINE_SCHEDULE');
+  check(validRoutineSchedule(s.routineSchedule,s.timeline.minute,minuteDurations),'INVALID_ROUTINE_SCHEDULE');
  }
  validateWorldFoodBank(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
@@ -840,7 +835,6 @@ export function measureNpcExecution(state,command){
  return {result,metrics};
 }
 export function executeMinuteCommand(state,command){return executeMinuteCommandInternal(state,command);}
-const sameRoutineWeek=(a,b)=>a.every((day,d)=>day.every((id,h)=>id===b[d][h]));
 const routineEditCommands=new Set(['routine.set','routine.copyWorkdays','routine.restore','routine.applyWeek']);
 function checkRoutinePreview(state,command){
  return confirmedRoutineWeek(state.week,command.week,command.expectedWeek,minuteDurations,
@@ -852,8 +846,7 @@ export function readyScheduledRoutine(state){
  if(!q||state.timeline.minute<q.at||state.timeline.activity||state.event||state.initiative?.pending)return state;
  const now=clockParts(state.timeline.minute);
  if(state.servedSlot===now.legacyHour&&state.week[now.dayIndex][now.hour]!==q.week[now.dayIndex][now.hour])return state;
- const {routineSchedule,...world}=state;
- return {...world,week:routineSchedule.week.map(day=>[...day])};
+ return activateScheduledWeek(state);
 }
 // Choose the same scheduled prefix in both owners. The hybrid caller also
 // limits end to its next absolute social boundary. No clock is advanced here.
@@ -936,8 +929,7 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   if(command?.type==='routine.cancelScheduledWeek'){
    check(state.routineSchedule,'NO_ROUTINE_SCHEDULE');
    const q=state.routineSchedule;
-   check(command.expectedAt===q.at&&command.expectedCreatedAt===q.createdAt&&command.expectedName===q.name&&
-    validDenseWeek(command.expectedWeek,minuteDurations)&&sameRoutineWeek(command.expectedWeek,q.week),'ROUTINE_PREVIEW_STALE');
+   check(routineScheduleMatches(q,command,minuteDurations),'ROUTINE_PREVIEW_STALE');
    const next=structuredClone(state);delete next.routineSchedule;
    validateMinuteGame(next);return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
   }

@@ -6,7 +6,8 @@ import {discoverEvent,resolveEvent,eventIds} from './domain/events.mjs';
 import {initialNeeds,validNeeds,learningQuality,advanceNeeds} from './domain/needs.mjs';
 import {economyRules,validMoney,canAfford,settleHour,migrateLegacyEuros,formatEuros} from './domain/economy.mjs';
 export {learn,decay} from './domain/learning.mjs';
-import {dayNames,dayIndex,defaultWeek,plannedAt,validRoutine as checkRoutine,validWeek as checkWeek,planAction} from './domain/routines.mjs';
+import {dayNames,dayIndex,defaultWeek,plannedAt,validRoutine as checkRoutine,validWeek as checkWeek,planAction,validRoutineSchedule,activateScheduledWeek} from './domain/routines.mjs';
+import {hourToMinute} from './domain/clock.mjs';
 export {dayNames,dayIndex,defaultWeek,plannedAt};
 export const activities={
  sleep:{label:'Dormir',place:'home',energy:10,stress:-3},
@@ -24,6 +25,12 @@ export function initial(profile='full'){return {version:6,domestic:null,modules:
 export function validRoutine(r){return checkRoutine(r,activities)}
 export function validWeek(w){return checkWeek(w,activities)}
 function note(s,msg){s.log=[msg,...s.log].slice(0,60)}
+// Hourly activities settle atomically. Never replace the old calendar
+// before its last action/receipts and any resulting decision are settled.
+function readyHourlySchedule(s){
+ const q=s.routineSchedule;
+ return q&&hourToMinute(s.hour)>=q.at&&!s.event?activateScheduledWeek(s):s;
+}
 function tick(s,id,planned=id,detail='',activity=activities[id]){
  const a=activity;
  const quality=learningQuality(s);
@@ -34,7 +41,7 @@ function tick(s,id,planned=id,detail='',activity=activities[id]){
  s.hour++;if(s.domestic!==null)s.domestic=advanceDomestic(s.domestic,s.hour).domestic;s.last={planned,actual:id,detail};
  if(s.hour%24===0){note(s,'Gastos diarios de vivienda y servicios: '+formatEuros(economyRules.dailyHousing)+' €');if(deficits)note(s,'Necesidades críticas: revisa la rutina.')}
  if(enabled(s,'events'))discoverEvent(s,a.skill,note);
- return s;
+ return readyHourlySchedule(s);
 }
 function travelTo(s,id,planned){if(s.place===id)return tick(s,'rest',planned,'Ya estás en el destino.');s.place=id;note(s,'Desplazamiento: '+world.places.find(p=>p.id===id).name);return tick(s,'travel',planned,'Llegada a '+world.places.find(p=>p.id===id).name)}
 export function move(state,id){if(state.event||state.place===id||!world.places.some(p=>p.id===id))return state;return travelTo(structuredClone(state),id,'travel')}
@@ -63,7 +70,7 @@ export function executeDomesticHour(state,command){
  return tick(s,command.type,command.type,'',plan.activity);
 }
 export function advance(state,hours){if(!Number.isInteger(hours)||hours<0||hours>87600)throw Error('hours');let s=state;for(let i=0;i<hours&&!s.event;i++)s=step(s);return s}
-export function decide(state,accept){return enabled(state,'events')?resolveEvent(state,accept,note):state}
+export function decide(state,accept){return enabled(state,'events')?readyHourlySchedule(resolveEvent(state,accept,note)):state}
 export function load(raw){
  let s=JSON.parse(raw);
  if(s?.version===1&&validRoutine(s.routine)){const {routine,...old}=s;const {moneyCents,domestic,...defaults}=initial();s={...defaults,money:450,...old,version:3,modules:moduleConfig(),week:Array.from({length:7},()=>[...routine])};note(s,'Partida migrada: tu rutina diaria se conserva los siete días.')}
@@ -77,6 +84,13 @@ export function load(raw){
  }
  const bounded=v=>Number.isFinite(v)&&v>=0&&v<=100;
  if(s?.version!==6||Object.hasOwn(s,'money')||!validWeek(s.week)||!validMoney(s.moneyCents)||!Number.isSafeInteger(s.hour)||s.hour<0||s.hour>100_000_000||s.seed!==world.seed||!world.places.some(p=>p.id===s.place)||!validNeeds(s)||!keys.every(k=>bounded(s.skills?.[k])&&bounded(s.memory?.[k])&&s.memory[k]>=s.skills[k]&&Number.isSafeInteger(s.idle?.[k])&&s.idle[k]>=0)||!Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||!Array.isArray(s.seen)||!s.seen.every(x=>eventIds.includes(x))||![null,...eventIds].includes(s.event)||!(s.last===null||((Object.hasOwn(activities,s.last?.planned)||Object.hasOwn(domesticActions,s.last?.planned))&&(Object.hasOwn(activities,s.last?.actual)||Object.hasOwn(domesticActions,s.last?.actual))&&typeof s.last.detail==='string')))throw Error('Invalid save');
+ // Due, unblocked schedules cannot be emitted by the hourly engine:
+ // the final hour or event resolution already consumes them.
+ if(Object.hasOwn(s,'routineSchedule')){
+  const q=s.routineSchedule,now=hourToMinute(s.hour);
+  if(!validRoutineSchedule(q,now,activities)||q.createdAt%60!==0||
+   (q.at<=now&&s.event===null))throw Error('INVALID_ROUTINE_SCHEDULE');
+ }
  if(s.domestic!==null)validateDomestic(s.domestic,s.hour);
  validateModules(s.modules);if(new Set(s.seen).size!==s.seen.length||s.event&&!s.seen.includes(s.event))throw Error('Historial de eventos inválido');if(s.event&&!s.modules.events)throw Error('Evento pendiente con módulo desactivado');
  return s;

@@ -1,6 +1,6 @@
 import {createDebug,normalKey,toolkitVersion} from './core.mjs';
-export function mountDebug({getState,commit,commitRoutine,pause,setSpeed,loadNormal,getTrace,appendTrace,listRoutines,getRoutineWeek}){
- const api=createDebug({getState,commit,commitRoutine,pause,setSpeed,getTrace,appendTrace,listRoutines,getRoutineWeek});
+export function mountDebug({getState,commit,commitRoutine,pause,setSpeed,loadNormal,getTrace,appendTrace,listRoutines,getRoutineWeek,getRoutineTemplate}){
+ const api=createDebug({getState,commit,commitRoutine,pause,setSpeed,getTrace,appendTrace,listRoutines,getRoutineWeek,getRoutineTemplate});
  Object.defineProperty(window,'RoutineboundDebug',{value:api,configurable:false,writable:false});
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
  const button=(label,fn)=>{const b=node('button',label);b.type='button';b.onclick=fn;return b};
