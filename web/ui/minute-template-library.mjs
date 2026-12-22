@@ -1,4 +1,4 @@
-import {createMinuteTemplateLibrary} from '../application/routine-templates.mjs';
+import {createMinuteTemplateLibrary,minuteTemplateJSONLimit} from '../application/routine-templates.mjs';
 import {dayNames} from '../domain/routines.mjs';
 
 export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id}){
@@ -7,6 +7,14 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
  const status=doc.getElementById('m-template-status');
  const library=createMinuteTemplateLibrary({storage,catalog});
+ const transfer=doc.getElementById('m-template-transfer');
+ const importForm=doc.getElementById('m-template-import-form');
+ const importText=doc.getElementById('m-template-import-text');
+ const importFile=doc.getElementById('m-template-import-file');
+ const readFile=doc.getElementById('m-template-read-file');
+ const exportText=doc.getElementById('m-template-export-text');
+ const download=doc.getElementById('m-template-download');
+ const canTransfer=Boolean(transfer&&importForm&&importText&&importFile&&readFile&&exportText&&download);
  status.tabIndex=-1;
  let editorOpen=false;
  function canChangeList(){
@@ -138,6 +146,62 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   editor.append(heading,day.label,' ',hour.label,' ',action.label,summary,save,' ',cancel);
   row.replaceChildren(editor);refresh();day.select.focus();
  }
+ function exportCopy(item){
+  if(!canChangeList())return;
+  try{
+   const json=library.exportJSON(item);
+   exportText.value=json;
+   download.href='data:application/json;charset=utf-8,'+encodeURIComponent(json);
+   download.download='routinebound-rutina.json';download.hidden=false;
+   transfer.open=true;exportText.focus();
+   status.textContent='JSON preparado para copiar o descargar. No incluye datos de la partida.';
+  }catch(error){
+   status.textContent=error?.message==='TEMPLATE_SOURCE_CHANGED'
+    ?'La plantilla ha cambiado o ya no está disponible.'+render()
+    :'No se ha podido exportar la plantilla.';
+   status.focus();
+  }
+ }
+ if(canTransfer){
+  let readEpoch=0;
+  importText.maxLength=minuteTemplateJSONLimit;
+  importText.oninput=importFile.onchange=()=>{readEpoch++;};
+  readFile.onclick=async()=>{
+   const epoch=++readEpoch,file=importFile.files?.[0],previous=importText.value;
+   if(!file){status.textContent='Elige un archivo JSON primero.';return;}
+   if(file.size>minuteTemplateJSONLimit*3){
+    status.textContent='El archivo supera el límite de tamaño.';return;
+   }
+   try{
+    const raw=await file.text();
+    if(epoch!==readEpoch||importText.value!==previous)return;
+    if(typeof raw!=='string'||raw.length>minuteTemplateJSONLimit){
+     status.textContent='El archivo supera el límite de tamaño.';return;
+    }
+    importText.value=raw;importText.focus();
+    status.textContent='Archivo leído. Revisa el contenido e importa explícitamente como copia.';
+   }catch{
+    if(epoch===readEpoch)status.textContent='No se ha podido leer el archivo.';
+   }
+  };
+  importForm.onsubmit=event=>{
+   event.preventDefault();
+   if(!canChangeList())return;
+   readEpoch++;
+   try{
+    const copy=library.importJSON(importText.value);
+    importText.value='';importFile.value='';
+    status.textContent='Plantilla importada como copia nueva.'+render(copy.id);
+   }catch(error){
+    status.textContent=error?.message==='UNSUPPORTED_TEMPLATE_VERSION'
+     ?'Versión de plantilla no compatible. El JSON se ha conservado.'
+     :error?.message==='INVALID_TEMPLATE_JSON'
+      ?'JSON de plantilla no válido o demasiado grande. Revisa el formato y los bloques.'
+      :'No se ha podido importar. El JSON y las copias anteriores se han conservado.';
+    importText.focus();
+   }
+  };
+ }
  function render(focusId){
   try{
    const {entries,unreadable}=library.list();
@@ -158,6 +222,12 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
     edit.setAttribute('aria-label','Editar semana de «'+item.name+'»');
     edit.onclick=()=>openWeek(row,item);
     row.append(label,' ',button,' ',rename,' ',edit,' ',remove);
+    if(canTransfer){
+     const exportButton=doc.createElement('button');exportButton.type='button';exportButton.textContent='Exportar JSON';
+     exportButton.setAttribute('aria-label','Exportar JSON de «'+item.name+'»');
+     exportButton.onclick=()=>exportCopy(item);
+     row.append(' ',exportButton);
+    }
     if(item.id===focusId){row.tabIndex=-1;selected=row;}
     return row;
    }));

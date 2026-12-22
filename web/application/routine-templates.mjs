@@ -1,6 +1,9 @@
 import {validDenseWeek} from '../domain/routines.mjs';
 
 export const minuteTemplatePrefix='routinebound-minute-templates-v1:';
+export const minuteTemplateJSONLimit=8192;
+const transferFormat='routinebound-minute-template';
+const transferFields=['format','name','version','week'];
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
 const validName=name=>typeof name==='string'&&name.length>0&&name.length<=80&&name===name.trim();
 const exactFields=['id','name','version','week'];
@@ -77,5 +80,21 @@ export function createMinuteTemplateLibrary({storage,catalog,newId=()=>globalThi
   storage.setItem(key(current.id),JSON.stringify(entry));
   return entry;
  }
- return {list,capture,duplicate,rename,remove,replaceWeek};
+ // Portable copies never include a storage ID, save state or NPC data.
+ function exportJSON(selected){
+  const current=readSelected(selected);
+  return JSON.stringify({format:transferFormat,version:1,name:current.name,week:current.week},null,2);
+ }
+ function importJSON(raw){
+  if(typeof raw!=='string'||raw.length>minuteTemplateJSONLimit)throw Error('INVALID_TEMPLATE_JSON');
+  let entry;
+  try{entry=JSON.parse(raw.trim());}catch{throw Error('INVALID_TEMPLATE_JSON');}
+  if(!entry||typeof entry!=='object'||Array.isArray(entry)||entry.format!==transferFormat)throw Error('INVALID_TEMPLATE_JSON');
+  if(entry.version!==1)throw Error('UNSUPPORTED_TEMPLATE_VERSION');
+  if(Object.keys(entry).sort().join(',')!==transferFields.join(',')||
+     !validName(entry.name)||!validDenseWeek(entry.week,catalog))throw Error('INVALID_TEMPLATE_JSON');
+  // Always allocate a new local ID. An import can never replace an existing key.
+  return capture(entry.name,entry.week);
+ }
+ return {list,capture,duplicate,rename,remove,replaceWeek,exportJSON,importJSON};
 }

@@ -16,8 +16,8 @@ not save gameplay, copy NPC data, advance time or load a template.
 
 Each v1 copy uses its own local-storage key in the minute-mode namespace.
 Other save namespaces are untouched. A failed write does not replace an
-existing copy; unreadable entries remain untouched. This slice does not yet introduce import/export, legacy debug integration or
-application to the active or next week, and therefore does not complete #37.
+existing copy; unreadable entries remain untouched. This slice does not yet introduce legacy debug integration or application to
+the active or next week, and therefore does not complete #37.
 
 A saved template can also be duplicated from its row. The duplication
 creates an independent ID and keeps the selected source unchanged. If
@@ -53,3 +53,21 @@ cannot silently discard a draft. An unchanged valid week performs no write.
 A stale source is rejected and refreshed; a storage failure keeps the draft
 available. No active-game read, time advance, application or new save format
 is introduced; cross-tab validation and write are still non-atomic.
+
+## Portable minute templates (#37, partial)
+
+Use **Exportar JSON** on a saved row to prepare a read-only JSON field
+and a local download. The v1 envelope contains exactly format
+("routinebound-minute-template"), version (1), name and week (7 x 24
+known activity IDs). It excludes the local ID, game, NPCs and all other
+storage. Export verifies that the selected saved snapshot is still current.
+
+Under **Importar / exportar JSON**, paste the document or read a selected
+local file into the field. Reading does not import it. **Importar como copia**
+validates the full v1 envelope (maximum 8192 UTF-16 code units; file read
+also bounded) and creates a fresh local ID. Repeated imports create copies;
+an ID collision, malformed/oversize JSON, unknown activities, unsupported
+version, unexpected fields or storage failure cannot overwrite existing
+data. Unknown versions are rejected, not silently migrated. Failed import
+keeps the input available. A late file read cannot replace newer edits.
+No network, bulk transfer, game mutation or automatic routine application.
