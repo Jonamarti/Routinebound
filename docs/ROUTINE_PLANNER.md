@@ -182,3 +182,16 @@ tests check preservation of representation ownership and exact time,
 money and player state, not numerical equivalence of approximated learning.
 Full CI, specialized hybrid audits and real-browser acceptance remain
 necessary before enabling or publishing anything.
+
+### Boundary regression matrix
+
+The owned-hybrid schedule suite also covers walking across Monday (partial
+route, detached checkpoint, exact distance, precommit rollback and manual
+advance stopping at arrival), an exclusive conversation ending at the
+weekly boundary, an invitation that pauses the switch (accept, decline,
+or cancel the schedule without answering), and a defensive overdue
+checkpoint with a served meal in the current hour. The latter is a
+deliberately constructed valid save, not a claimed ordinary player path.
+Exclusive encounters cannot overrun the hourly availability window;
+the test settles exactly at Monday rather than changing consent rules.
+These tests use the canonical engine as the detailed-epoch oracle.
