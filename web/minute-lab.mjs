@@ -259,7 +259,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    note.textContent='Tiempo de preparación: '+duration(foodDuration(id,params))+'.';
    control.disabled=false;
   }catch(error){
-   note.textContent=error.code==='FOOD_STOCK'?'Algún ingrediente caducará antes de terminar el lote. Prueba con menos raciones.':
+    note.textContent=error.code==='FOOD_STOCK'?(params.quantity>1?'Algún ingrediente caducará antes de terminar el lote. Prueba con menos raciones.':'Algún ingrediente caducará antes de terminar la ración. Repón el ingrediente antes de cocinar.'):
     labels[error.code]??'No se puede completar este lote.';
   }
  }
