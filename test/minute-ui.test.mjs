@@ -50,6 +50,59 @@ function session({state,data,failWrite=false,confirmReset=()=>true,jumpStorage}=
  function drain(){let n=0;while(queue.size){assert.ok(n++<1000,'Runaway timer');step();}return n;}
  return {app,get,data,queue,step,drain,focus:()=>doc.activeElement,setScrollingElement:element=>{doc.scrollingElement=element;},state:app.getState,click:id=>get(id).click(),dispose:app.dispose};
 }
+test('automatic food preview quotes only the immediate eligible action without spending or advancing',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'work',minute:480,week});
+ const manual=executeMinuteCommand(state,{type:'food.configure',mode:'manual',target:14,budgetCents:'4400'}).state;
+ const home=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+ const busy=executeMinuteCommand(state,{type:'activity.start',id:'rest',duration:15}).state;
+ for(const [fixture,expected] of [[state,/Previsión ahora: Comprar ingredientes.*14 de arroz y 14 de verduras.*30,80 €.*min/],
+  [home,/Previsión ahora: Ir a Comercio.*12 min.*al llegar/],
+  [manual,null],[busy,null],[{...state,moneyCents:'0'},null]]){
+  const x=session({state:fixture});
+  try{
+   const before=x.data.get(minuteSaveKey);
+   assert.doesNotMatch(x.get('food-status').textContent,/Previsión ahora:/);
+   x.click('tab-economy');
+   const summary=x.get('food-status').textContent;
+   if(expected)assert.match(summary,expected);
+   else assert.doesNotMatch(summary,/Previsión ahora:/);
+   assert.equal(x.data.get(minuteSaveKey),before);
+   assert.deepEqual(x.state(),loadMinuteGame(before));
+  }finally{x.dispose();}
+ }
+});
+test('automatic food preview agrees with the real next kitchen activity and protects scheduled work',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));
+ for(const [container,id,durationText,minutes] of [
+  ['pantry','domestic.cook',/Cocinar 14 raciones · 2 h 30 min · sin coste adicional/,150],
+  ['bag','domestic.store',/Guardar la compra · 5 min/,5],
+ ]){
+  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+  for(const product of ['rice','vegetables']){
+   state.food.lots.push({id:state.food.nextId++,container,product,quantity:14,created:480,expires:product==='rice'?null:480+4320});
+   state.food.bought[product]=14;state.food.supplied[product]+=14;
+  }
+  assert.deepEqual(loadMinuteGame(JSON.stringify(state)),state);
+  const x=session({state});
+  try{
+   const before=x.data.get(minuteSaveKey);
+   x.click('tab-economy');
+   assert.match(x.get('food-status').textContent,durationText);
+   assert.equal(x.data.get(minuteSaveKey),before);
+   const started=executeMinuteCommand(state,{type:'routine.advance',minutes:1});
+   assert.equal(started.state.timeline.activity.id,id);
+   assert.equal(started.state.timeline.activity.end-started.state.timeline.activity.start,minutes);
+   assert.equal(started.state.moneyCents,state.moneyCents);
+  }finally{x.dispose();}
+  const withWork=structuredClone(state);withWork.week.forEach(day=>day[8]='work');
+  const y=session({state:withWork});
+  try{
+   y.click('tab-economy');
+   assert.doesNotMatch(y.get('food-status').textContent,/Previsión ahora:/);
+  }finally{y.dispose();}
+ }
+});
 test('manual bank controls authorize a timed visit and persist the collected ingredients',()=>{
  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'food-bank',minute:480});
  state.moneyCents='0';
