@@ -485,6 +485,71 @@ test('economy remains accessible and accurate during an interrupted simulation',
  }finally{x.dispose();}
 });
 
+test('automatic cooking distinguishes two no-funds conditions without inventing supplies',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week.forEach(day=>day[8]='eat');
+ for(const [cash,budget] of [['0','4400'],['45000','0']]){
+  const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+  state.moneyCents=cash;state.food.budgetCents=budget;
+  const r=executeMinuteCommand(state,{type:'routine.advance',minutes:100});
+  assert.equal(r.code,'OK');assert.equal(r.state.timeline.minute,580);
+  assert.deepEqual(r.decisions.filter(a=>a.reason==='no_prepared_meal').map(a=>a.minute),[480]);
+  assert.equal(r.state.moneyCents,cash);assert.deepEqual(r.state.food.bought,{rice:0,vegetables:0});
+  assert.equal(r.state.food.cooked,0);assert.equal(r.state.food.eaten,0);
+  assert.deepEqual(loadMinuteGame(JSON.stringify(r.state)),r.state);
+ }
+});
+test('a meal missed only for lack of food has an explainable trace after a fast jump and reload',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week.forEach(day=>day[8]='eat');
+ const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+ state.moneyCents='0';const x=session({state});
+ try{
+  x.click('hour');x.drain();
+  assert.match(x.get('summary').textContent,/Bloques sin raciones: 1/);
+  assert.equal(x.get('food-alert').hidden,true);
+  assert.match(x.get('log').textContent,/Comida programada.*sin raciones/i);
+  const persisted=x.data.get(minuteSaveKey);
+  const reopened=session({data:x.data});
+  try{
+   assert.equal(reopened.data.get(minuteSaveKey),persisted);
+   assert.doesNotMatch(reopened.get('summary').textContent,/Bloques sin raciones/);
+   assert.match(reopened.get('log').textContent,/Comida programada.*sin raciones/i);
+  }finally{reopened.dispose();}
+ }finally{x.dispose();}
+});
+test('meal journal records one explanation per scheduled slot through cancel, reload and retry',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week.forEach(day=>{day[8]='eat';day[9]='eat';});
+ const state=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+ state.moneyCents='0';
+ const step=(s,command)=>{const r=executeMinuteCommand(s,command);assert.ok(r.ok,r.code);return r.state;};
+ const parallel=step(state,{type:'routine.advance',minutes:120});
+ const begun=step(state,{type:'routine.advance',minutes:1});
+ const cancelled=step(loadMinuteGame(JSON.stringify(begun)),{type:'activity.cancel'});
+ const replay=step(cancelled,{type:'routine.advance',minutes:119});
+ assert.deepEqual(replay.log,parallel.log);
+ assert.deepEqual(replay.log.filter(m=>m.includes('Comida programada')).map(m=>m.match(/\d{2}:00/)[0]),['09:00','08:00']);
+ assert.equal(replay.timeline.minute,parallel.timeline.minute);
+ assert.equal(replay.moneyCents,parallel.moneyCents);
+ assert.deepEqual(replay.food,parallel.food);
+});
+test('a meal actually eaten and the legacy no-inventory path do not create an inventory warning',()=>{
+ const week=Array.from({length:7},()=>Array(24).fill('rest'));week.forEach(day=>day[8]='eat');
+ const ready=createMinuteGame({profile:'basic',food:true,walking:true,place:'home',minute:480,week});
+ ready.food.lots.push({id:ready.food.nextId++,product:'meal',container:'fridge',quantity:1,created:480,expires:480+5760});
+ ready.food.cooked=1;
+ for(const product of ['rice','vegetables']){
+  ready.food.bought[product]=1;ready.food.supplied[product]++;
+ }
+ const checked=loadMinuteGame(JSON.stringify(ready));
+ const meal=executeMinuteCommand(checked,{type:'routine.advance',minutes:60});
+ assert.ok(meal.ok,meal.code);assert.equal(meal.state.food.eaten,1);
+ assert.equal(meal.state.log.some(line=>line.includes('Comida programada')),false);
+ const legacy=createMinuteGame({profile:'basic',food:false,walking:true,place:'home',minute:480,week});
+ legacy.moneyCents='0';
+ const result=executeMinuteCommand(legacy,{type:'routine.advance',minutes:60});
+ assert.equal(result.decisions[0].reason,'unaffordable');
+ assert.equal(result.state.log.some(line=>line.includes('Comida programada')),false);
+ assert.equal(result.state.food,null);
+});
 test('optional food menu cooks real stock and displays refrigerated and frozen portions',()=>{
  const x=session({state:createMinuteGame({profile:'basic',week:Array.from({length:7},()=>Array(24).fill('rest'))})});
  try{

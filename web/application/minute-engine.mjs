@@ -453,6 +453,11 @@ function executeMinuteActor(state,command,automaticHydration=state.automaticHydr
       const decision=planFoodProvision(s,activities,minuteDurations)??planFuelProvision(s,activities,minuteDurations)??planMinuteRoutine(s,activities,minuteDurations,s.food?{canEat:()=>preparedPortionsAt(s.food,s.timeline.minute+minuteDurations.eat)>0}:{});
       if(decision.duration>MAX_MINUTE-s.timeline.minute){code='CLOCK_HORIZON';break;}
       begin(decision,true);
+      if(decision.reason==='no_prepared_meal'){
+       const {day,hour}=clockParts(s.timeline.minute);
+       const entry='Día '+(day+1)+', '+String(hour).padStart(2,'0')+':00: Comida programada sin raciones al intentar comer.';
+       if(!s.log.includes(entry))note(s,entry);
+      }
       decisions.push({minute:s.timeline.minute,...decision});
      }
      const outcome=advanceActive(until);
