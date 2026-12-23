@@ -11,7 +11,7 @@ import {carRules,quoteCarRefuel,microlitresPerLitre,carFuelRequired} from './dom
 import {transportPreference} from './domain/transport-policy.mjs';
 import {fuelPolicyAt,essentialReserveCents,autoFuelRules} from './domain/fuel-budget.mjs';
 import {forecastFuelDemand} from './domain/minute-fuel-plan.mjs';
-import {isFoodBlock} from './domain/minute-food-plan.mjs';
+import {isFoodBlock,planFoodProvision} from './domain/minute-food-plan.mjs';
 import {mountMinuteShell} from './ui/minute-shell.mjs';
 import {createPausedJumpStorage} from './ui/paused-jump-storage.mjs';
 import {perceivedNpcName} from './domain/npc-identities.mjs';
@@ -239,6 +239,22 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
     labels[error.code]??'No se puede completar esta compra.';
   }
  }
+ function automaticFoodPreview(){
+  if(!state.food||locked||recoveringJump||mode!==null||state.event||state.initiative?.pending||state.timeline.activity)return '';
+  const next=planFoodProvision(state,activities,minuteDurations);
+  if(next?.reason!=='food_provision')return '';
+  const time=duration(next.duration);
+  if(next.id==='domestic.buy'){
+   const {food,timeline:{minute},place,moneyCents,monthlyPayroll}=state;
+   const quote=quoteMinuteFoodCompletion(food,next.id,{quantities:next.quantities},minute,place,moneyCents,monthlyPayroll);
+   const {rice,vegetables}=next.quantities;
+   return 'Previsión ahora: Comprar ingredientes ('+rice+' de arroz y '+vegetables+' de verduras) · '+formatEuros(quote.costCents)+' € · '+time+'.';
+  }
+  if(next.id==='travel')return 'Previsión ahora: Ir a '+placeName(next.destination)+' · '+time+'. La compra o la preparación se estimarán al llegar.';
+  if(next.id==='domestic.store')return 'Previsión ahora: Guardar la compra · '+time+'.';
+  if(next.id==='domestic.cook')return 'Previsión ahora: Cocinar '+next.quantity+(next.quantity===1?' ración':' raciones')+' · '+time+' · sin coste adicional.';
+  return '';
+ }
  function renderCook(){
   const control=$('food-cook'),note=$('food-cook-note');
   control.disabled=true;
@@ -462,11 +478,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const foodStatus=$('food-status');
   if(food){
    const ready=preparedPortions(food),remaining=BigInt(food.budgetCents)-BigInt(food.weekSpentCents);
+   const preview=shell.getView()==='economy'?automaticFoodPreview():'';
    foodStatus.replaceChildren(
     el('p','Menú '+(food.mode==='automatic'?'automático':'manual')+' · Objetivo: '+food.target+' raciones por lote'),
     el('p','Nevera: '+foodQuantity(food,'fridge','meal')+' · Congelador: '+foodQuantity(food,'freezer','meal')+' · Total preparado: '+ready),
     el('p','Bolsa: '+foodQuantity(food,'bag')+' ingredientes · Despensa: '+foodQuantity(food,'pantry')+' ingredientes'),
     el('p','Presupuesto semanal: '+formatEuros(food.budgetCents)+' € · Gastado: '+formatEuros(food.weekSpentCents)+' €'),
+    ...(preview?[el('p',preview)]:[]),
     el('p','Raciones cocinadas: '+food.cooked+' · Consumidas: '+food.eaten+' · Desechadas: '+food.homeWaste.meal),
     el('p',ready?'Hay raciones disponibles.':remaining<=0n?'Sin raciones; presupuesto agotado.':food.mode==='manual'?'Sin raciones; utiliza las acciones manuales.':'Sin raciones; la rutina buscará ingredientes y tiempo para cocinar.'));
   }else foodStatus.textContent='Modo de coste directo. Activa el menú para probar la compra y preparación reales; el hogar empieza sin ingredientes ni raciones.';
@@ -486,6 +504,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   getAvailability:(id,mode)=>mode==='secondary'?secondaryEncounterAvailability(state,id):encounterAvailability(state,id,activities,minuteDurations),
   isBusy:()=>locked||recoveringJump||!!state.event||!!state.initiative?.pending||mode!==null,
   onTalk:(npcId,duration,mode)=>manual({type:'encounter.start',npcId,duration,...(mode==='secondary'?{mode}:{})},{clearTarget:true})});
+ const openEconomy=$('tab-economy').onclick;
+ $('tab-economy').onclick=()=>{openEconomy();render();};
  $('talk-duration').onchange=$('talk-mode').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
  for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
