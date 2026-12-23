@@ -2,7 +2,7 @@
 // save format, not a second clock attached to a live hourly save.
 import {activities} from '../engine.mjs';
 import {districtPlace,activityAllowedAtPlace,actorHomePlace,residenceForUnit,workplaceCapacity,studyPlaceCapacity,socialPlaceCapacity,trainingPlaceCapacity,actorMayUsePlace} from '../domain/district.mjs';
-import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts,validMinute} from '../domain/clock.mjs';
+import {MINUTES_PER_WEEK,MAX_MINUTE,addMinutes,clockParts,validMinute,nextRoutineMonday} from '../domain/clock.mjs';
 import {createTimeline,validateTimeline,startActivity,cancelActivity} from '../domain/timeline.mjs';
 import {encodeMinuteNeeds,readMinuteNeeds,validateMinuteNeeds,advanceMinuteNeeds} from '../domain/minute-needs.mjs';
 import {learningQuality} from '../domain/needs.mjs';
@@ -12,7 +12,7 @@ import {createMonthlyPayroll,validateMonthlyPayroll,advanceMonthlyPayroll} from 
 import {createNpcFood,validateNpcFood,prepareNpcMeal,consumeNpcMeal} from '../domain/npc-food.mjs';
 import {moduleConfig,validateModules} from '../domain/modules.mjs';
 import {discoverEvent,resolveEvent,eventIds} from '../domain/events.mjs';
-import {defaultWeek,validDenseWeek} from '../domain/routines.mjs';
+import {defaultWeek,validDenseWeek,confirmedRoutineWeek,validRoutineSchedule,routineScheduleMatches,activateScheduledWeek} from '../domain/routines.mjs';
 import {minutePlannedAt,planMinuteRoutine} from '../domain/minute-routines.mjs';
 import {createMinuteFood,validateMinuteFood,configureMinuteFood,advanceMinuteFood,planMinuteFood,foodActions,foodDuration,preparedPortionsAt,quoteMinuteFoodCompletion,forecastMinuteFood} from '../domain/minute-food.mjs';
 import {planFoodProvision,isFoodBlock} from '../domain/minute-food-plan.mjs';
@@ -154,6 +154,9 @@ export function createHybridWorldValidator(){
 }
 function validateMinuteGameInternal(s,metrics=null,npcDraft=null){
  validateMinuteActor(s);
+ if(Object.hasOwn(s,'routineSchedule')){
+  check(validRoutineSchedule(s.routineSchedule,s.timeline.minute,minuteDurations),'INVALID_ROUTINE_SCHEDULE');
+ }
  validateWorldFoodBank(s);
  if(Object.hasOwn(s,'automaticHydration'))check(typeof s.automaticHydration==='boolean','INVALID_HYDRATION_POLICY');
  if(Object.hasOwn(s,'population')){
@@ -837,9 +840,108 @@ export function measureNpcExecution(state,command){
  return {result,metrics};
 }
 export function executeMinuteCommand(state,command){return executeMinuteCommandInternal(state,command);}
+const routineEditCommands=new Set(['routine.set','routine.copyWorkdays','routine.restore','routine.applyWeek']);
+function checkRoutinePreview(state,command){
+ return confirmedRoutineWeek(state.week,command.week,command.expectedWeek,minuteDurations,
+  command.expectedMinute===state.timeline.minute&&command.expectedServedSlot===state.servedSlot);
+}
+// Shared pure boundary rule for the canonical and owned hybrid clocks.
+export function readyScheduledRoutine(state){
+ const q=state.routineSchedule;
+ if(!q||state.timeline.minute<q.at||state.timeline.activity||state.event||state.initiative?.pending)return state;
+ const now=clockParts(state.timeline.minute);
+ if(state.servedSlot===now.legacyHour&&state.week[now.dayIndex][now.hour]!==q.week[now.dayIndex][now.hour])return state;
+ return activateScheduledWeek(state);
+}
+// Choose the same scheduled prefix in both owners. The hybrid caller also
+// limits end to its next absolute social boundary. No clock is advanced here.
+export function scheduledRoutinePrefix(state,end,requestedType){
+ const from=state.timeline.minute,q=state.routineSchedule,a=state.timeline.activity;
+ let stop=end,type=requestedType;
+ if(q){
+  if(from<q.at)stop=Math.min(stop,q.at);
+  else if(a){
+   // Complete the current activity without planning another old one.
+   stop=Math.min(stop,a.end);type='advance';
+  }else if(!state.event&&!state.initiative?.pending){
+   // A served discrete slot cannot be changed within the same hour.
+   stop=Math.min(stop,(clockParts(from).legacyHour+1)*60);
+  }
+ }
+ check(stop>from,'INVALID_ROUTINE_SCHEDULE_BOUNDARY');
+ return {stop,type};
+}
+// A protected prefix may use manual advance internally. Its normal
+// completion must not leak a different public code merely because an
+// automatic request was split at a weekly or social boundary.
+export function scheduledRoutineCompletionCode(requestedType,code){
+ return requestedType==='routine.advance'&&code==='ACTIVITY_COMPLETE'?'OK':code;
+}
+// Split only worlds with an explicitly scheduled change. Each old/new prefix
+// is executed by the existing canonical world transaction. The schedule is
+// world-owned and never passed into an actor, NPC or hybrid registry draft.
+function executeScheduledRoutine(state,command,metrics){
+ const advancing=['advance','routine.advance'].includes(command?.type);
+ function part(world,cmd){
+  const {routineSchedule,...plain}=world;
+  const r=executeMinuteCommandInternal(plain,cmd,metrics);
+  if(!r.ok)return r;
+  const next=readyScheduledRoutine({...r.state,...(routineSchedule?{routineSchedule}: {})});
+  validateMinuteGame(next);
+  return {...r,state:next};
+ }
+ function rollback(r){return failure(state,{code:r.code,message:r.error});}
+ const detached={...state,routineSchedule:structuredClone(state.routineSchedule)};
+ if(!advancing){
+  const r=part(readyScheduledRoutine(detached),command);
+  return r.ok?r:rollback(r);
+ }
+ check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
+ const end=addMinutes(state.timeline.minute,command.minutes);
+ let current=readyScheduledRoutine(detached),total=null;
+ while(current.timeline.minute<end){
+  const from=current.timeline.minute,a=current.timeline.activity;
+  const {stop,type}=scheduledRoutinePrefix(current,end,command.type);
+  const r=part(current,{...command,type,minutes:stop-from});
+  if(!r.ok)return rollback(r);
+  if(total)mergeAdvance(total,r);else total=r;
+  current=r.state;
+  if(r.code==='EVENT_PENDING'||r.code==='INVITATION_PENDING'||isFoodBlock(r.code)||r.code==='CLOCK_HORIZON'||
+     !r.elapsed||r.elapsed<stop-from||a?.id===aidActivityId&&current.timeline.minute>=a.end||
+     command.type==='advance'&&!current.timeline.activity)break;
+ }
+ validateMinuteGame(current);
+ check(total&&total.elapsed===current.timeline.minute-state.timeline.minute,'TIME_CONSERVATION');
+ check(total.receipts.reduce((n,r)=>n+BigInt(r.deltaCents),0n)===BigInt(current.moneyCents)-BigInt(state.moneyCents),'MONEY_CONSERVATION');
+ check(Object.values(total.activityMinutes).reduce((n,v)=>n+v,0)===total.elapsed,'ACTIVITY_TIME_CONSERVATION');
+ for(const p of Object.values(total.npcReports??{}))check(p.elapsed===total.elapsed,'NPC_TIME_CONSERVATION');
+ return {...total,state:current,code:scheduledRoutineCompletionCode(command.type,total.code)};
+}
 function executeMinuteCommandInternal(state,command,metrics=null){
  try{
   validateMinuteGame(state);
+  if(command?.type==='routine.scheduleWeek'){
+   check(!state.routineSchedule,'ROUTINE_SCHEDULE_EXISTS');
+   check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
+   const week=checkRoutinePreview(state,command);
+   const name=command.name,at=nextRoutineMonday(state.timeline.minute);
+   check(typeof name==='string'&&name.length>0&&name.length<=80&&name.trim()===name,'INVALID_ROUTINE_SCHEDULE');
+   check(at!==null,'CLOCK_HORIZON');
+   const next=structuredClone(state);
+   next.routineSchedule={version:1,createdAt:state.timeline.minute,at,name,week};
+   validateMinuteGame(next);return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
+  }
+  if(command?.type==='routine.cancelScheduledWeek'){
+   check(state.routineSchedule,'NO_ROUTINE_SCHEDULE');
+   const q=state.routineSchedule;
+   check(routineScheduleMatches(q,command,minuteDurations),'ROUTINE_PREVIEW_STALE');
+   const next=structuredClone(state);delete next.routineSchedule;
+   validateMinuteGame(next);return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
+  }
+  if(state.routineSchedule){
+   check(!routineEditCommands.has(command?.type),'ROUTINE_SCHEDULE_EXISTS');
+   return executeScheduledRoutine(state,command,metrics);
+  }
   if(command?.type==='npcFood.enable'){
    check(state.population,'POPULATION_REQUIRED');
    check(!state.event&&!state.initiative?.pending,'NPC_FOOD_DECISION_PENDING');
@@ -860,6 +962,18 @@ function executeMinuteCommandInternal(state,command,metrics=null){
   if(state.timeline.activity?.id===aidActivityId&&['advance','routine.advance'].includes(command?.type)){
    check(Number.isSafeInteger(command.minutes)&&command.minutes>0&&command.minutes<=MINUTES_PER_WEEK,'INVALID_DURATION');
    command={...command,minutes:Math.min(command.minutes,state.timeline.activity.end-state.timeline.minute)};
+  }
+  // Explicit whole-week replacement is a zero-time world transaction.
+  // The confirmed preview must still describe the current calendar.
+  if(command?.type==='routine.applyWeek'){
+   check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');
+   check(!state.timeline.activity,'ACTIVITY_BUSY');
+   const week=checkRoutinePreview(state,command);
+   const now=clockParts(state.timeline.minute);
+   check(state.servedSlot!==now.legacyHour||command.week[now.dayIndex][now.hour]===state.week[now.dayIndex][now.hour],'SLOT_ALREADY_SERVED');
+   const next=structuredClone(state);next.week=week;
+   validateMinuteGame(next);
+   return {...emptyResult(next),...(state.population?{npcReports:{}}:{})};
   }
   if(command?.type==='payroll.monthly.enable'){
    check(!state.event,'EVENT_PENDING');check(!state.initiative?.pending,'INVITATION_PENDING');

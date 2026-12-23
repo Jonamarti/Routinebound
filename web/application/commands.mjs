@@ -5,9 +5,12 @@ import {availableQuantity} from '../domain/inventory.mjs';
 import {menuSummary,configureMenu} from '../domain/menu.mjs';
 import {world} from '../world.mjs';
 import {needKeys as needs} from '../domain/needs.mjs';
+import {confirmedRoutineWeek,routineScheduleMatches,validRoutineSchedule} from '../domain/routines.mjs';
+import {hourToMinute,nextRoutineMonday} from '../domain/clock.mjs';
 import {economyRules,validMoney,canAfford,settleHour,settleOpportunity,differenceCents} from '../domain/economy.mjs';
 const requireValue=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code})};
 const validIndex=(v,max)=>Number.isInteger(v)&&v>=0&&v<max;
+const routineEdits=new Set(['routine.set','routine.copyWorkdays','routine.restore','routine.applyWeek']);
 export function assertState(s){
  requireValue(s&&s.version===6,'STATE_VERSION');
  requireValue(s.seed===world.seed,'STATE_SEED');
@@ -39,7 +42,8 @@ function trace(before,after,command,target,code,domesticCommand=null,configuredD
  // does not mutate or post again. Any inconsistency rejects the whole command.
  requireValue(settlement.balance===after.moneyCents,'MONEY_CONSERVATION');
  const delta={moneyCents:differenceCents(after.moneyCents,before.moneyCents),needs:Object.fromEntries(needs.map(k=>[k,after[k]-before[k]])),skills:Object.fromEntries(Object.keys(before.skills).map(k=>[k,after.skills[k]-before.skills[k]]))};
- return {actor:'p',hourBefore:before.hour,hourAfter:after.hour,command,target,code,planned:after.hour>before.hour?after.last?.planned??null:null,actual:after.hour>before.hour?after.last?.actual??null:null,detail:after.hour>before.hour?after.last?.detail??'':'',placeBefore:before.place,placeAfter:after.place,eventBefore:before.event,eventAfter:after.event,delta,moneyLedger:settlement.entries,inventoryLedger};
+ return {actor:'p',hourBefore:before.hour,hourAfter:after.hour,command,target,code,planned:after.hour>before.hour?after.last?.planned??null:null,actual:after.hour>before.hour?after.last?.actual??null:null,detail:after.hour>before.hour?after.last?.detail??'':'',placeBefore:before.place,placeAfter:after.place,eventBefore:before.event,eventAfter:after.event,delta,moneyLedger:settlement.entries,inventoryLedger,
+  ...(before.routineSchedule&&!after.routineSchedule&&command!=='routine.cancelScheduledWeek'?{routineActivation:{name:before.routineSchedule.name,at:before.routineSchedule.at,appliedAt:hourToMinute(after.hour)}}:{})};
 }
 function outcome(before,after){if(after===before)return 'NO_CHANGE';if(after.last?.actual==='travel')return 'TRAVEL';if(after.last?.planned!==after.last?.actual)return 'SUBSTITUTED';return 'OK'}
 export function executeCommand(state,command,{traceLimit=200}={}){
@@ -84,6 +88,7 @@ export function executeCommand(state,command,{traceLimit=200}={}){
    check(candidate);requireValue(candidate.hour===before.hour+1,'TIME_CONSERVATION');
    push(trace(before,candidate,command.type,action,outcome(before,candidate)));next=candidate;
   }
+  if(next.routineSchedule&&routineEdits.has(command.type))requireValue(false,'ROUTINE_SCHEDULE_EXISTS');
   switch(command.type){
    case 'advance': {
     requireValue(Number.isInteger(command.hours)&&command.hours>=1&&command.hours<=8760,'INVALID_DURATION');
@@ -116,6 +121,26 @@ export function executeCommand(state,command,{traceLimit=200}={}){
     requireValue(next.domestic!==null,'DOMESTIC_DISABLED');
     next.domestic.menu=configureMenu(next.domestic.menu,command,next.hour);
     push(trace(state,next,command.type,command.mode,'OK',null,next.domestic));break;
+   }
+   // Hourly actions are atomic. At this boundary there is no unfinished
+   // slot, but an unresolved event must still retain its decision.
+   case 'routine.applyWeek':
+    requireValue(!next.event,'EVENT_PENDING');
+    next.week=confirmedRoutineWeek(state.week,command.week,command.expectedWeek,activities,command.expectedHour===state.hour);
+    push(trace(state,next,command.type,null,'OK'));break;
+   case 'routine.scheduleWeek': {
+    requireValue(!next.routineSchedule,'ROUTINE_SCHEDULE_EXISTS');requireValue(!next.event,'EVENT_PENDING');
+    const week=confirmedRoutineWeek(state.week,command.week,command.expectedWeek,activities,command.expectedHour===state.hour);
+    const createdAt=hourToMinute(state.hour),at=nextRoutineMonday(createdAt);
+    requireValue(at!==null,'CLOCK_HORIZON');
+    const q={version:1,createdAt,at,name:command.name,week};
+    requireValue(validRoutineSchedule(q,createdAt,activities),'INVALID_ROUTINE_SCHEDULE');
+    next.routineSchedule=q;push(trace(state,next,command.type,q.name,'OK'));break;
+   }
+   case 'routine.cancelScheduledWeek': {
+    const q=next.routineSchedule;requireValue(!!q,'NO_ROUTINE_SCHEDULE');
+    requireValue(routineScheduleMatches(q,command,activities),'ROUTINE_PREVIEW_STALE');
+    delete next.routineSchedule;push(trace(state,next,command.type,q.name,'OK'));break;
    }
    case 'routine.set':
     requireValue(validIndex(command.day,7)&&validIndex(command.hour,24),'INVALID_SLOT');requireValue(Object.hasOwn(activities,command.id),'UNKNOWN_ACTIVITY');
