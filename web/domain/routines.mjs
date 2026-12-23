@@ -1,5 +1,6 @@
 // Pure routine planning: no money mutation, elapsed time, logging, UI or RNG.
 import {prioritizeCare} from './needs.mjs';
+import {validMinute,nextRoutineMonday} from './clock.mjs';
 
 export const dayNames=Object.freeze(['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo']);
 export const dayIndex=hour=>(Math.floor(hour/24)+1)%7; // 1 Jan 2030 is Tuesday
@@ -20,6 +21,31 @@ export function validDenseWeek(week,catalog){
   }
  }
  return true;
+}
+// The same pure replacement contract is used by both clock owners.
+export function confirmedRoutineWeek(current,proposed,expected,catalog,clockMatches){
+ if(!validDenseWeek(proposed,catalog)||!validDenseWeek(expected,catalog))
+  throw Object.assign(new Error('INVALID_WEEK'),{code:'INVALID_WEEK'});
+ if(!clockMatches||!current.every((day,d)=>day.every((id,h)=>id===expected[d][h])))
+  throw Object.assign(new Error('ROUTINE_PREVIEW_STALE'),{code:'ROUTINE_PREVIEW_STALE'});
+ return proposed.map(day=>[...day]);
+}
+// The saved schedule uses a minute timestamp in either clock owner.
+export function validRoutineSchedule(q,minute,catalog){
+ return !!q&&typeof q==='object'&&Object.keys(q).sort().join(',')==='at,createdAt,name,version,week'&&
+  q.version===1&&validMinute(q.createdAt)&&q.createdAt<=minute&&
+  validMinute(q.at)&&q.at===nextRoutineMonday(q.createdAt)&&
+  typeof q.name==='string'&&q.name.length>0&&q.name.length<=80&&q.name.trim()===q.name&&
+  validDenseWeek(q.week,catalog);
+}
+export function routineScheduleMatches(q,command,catalog){
+ return command.expectedAt===q.at&&command.expectedCreatedAt===q.createdAt&&command.expectedName===q.name&&
+  validDenseWeek(command.expectedWeek,catalog)&&q.week.every((day,d)=>day.every((id,h)=>id===command.expectedWeek[d][h]));
+}
+// Caller establishes the owner's activity/event/served-slot boundary.
+export function activateScheduledWeek(state){
+ const {routineSchedule,...world}=state;
+ return {...world,week:routineSchedule.week.map(day=>[...day])};
 }
 export function plannedAt(s,h=s.hour){return s.week[dayIndex(h)][h%24]}
 export function nextDestination(s,catalog){
