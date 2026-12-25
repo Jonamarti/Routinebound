@@ -102,7 +102,12 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
  $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value,mode:'walk'});
  $('initiative').onclick=()=>manual({type:'initiative.configure',enabled:!session.view().observation.player.initiative?.enabled,duringActivities:true});
  $('talk').onclick=()=>manual({type:'encounter.start',npcId:$('npc').value,duration:Number($('duration').value),...($('mode').value==='secondary'?{mode:'secondary'}:{})});
- for(const [id,type,accept] of [['event-accept','event.resolve',true],['event-reject','event.resolve',false],['invitation-accept','initiative.respond',true],['invitation-reject','initiative.respond',false]])$(id).onclick=()=>manual({type,accept});
+ for(const [id,type,accept] of [['event-accept','event.resolve',true],['event-reject','event.resolve',false],['invitation-accept','initiative.respond',true],['invitation-reject','initiative.respond',false]])$(id).onclick=e=>{
+  const panel=$(type==='event.resolve'?'event':'invitation');
+  const keyboard=e?.detail===0&&doc.activeElement===$(id)&&!panel.hidden;
+  manual({type,accept});
+  if(keyboard&&panel.hidden)$('status').focus();
+ };
  // Routine controls reuse the granular library renderer, but the
  // experimental namespace and checkpoint contract are independent.
  function routineDate(minute){

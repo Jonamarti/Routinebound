@@ -177,3 +177,25 @@ test('pointer jump does not redirect focus to the keyboard status',()=>{
  const s=store(fixture(100)),x=mount(s);const b=x.p('plus5');b.focus();b.onclick({detail:1});
  assert.equal(x.focused(),b);x.drain();assert.equal(x.focused(),b);assert.equal(x.p('clock').dataset.minute,'105');assertOrdinary(s);
 });
+
+test('keyboard decisions return focus only when the chosen panel disappears; save remains explicit',()=>{
+ let state=createMinuteGame({profile:'full',walking:true,population:true,place:'park',minute:1200,week:weekOf('rest')});
+ state=run(state,{type:'neighborhood.enable'});
+ for(const actor of Object.values(state.population.actors)){actor.place='park';actor.mobility.position={node:'park'};actor.week=weekOf('social');}
+ state=run(state,{type:'npcSocial.configure',enabled:true});
+ const invitationStore=store(state),seed=createHybridPilotSession({storage:invitationStore.storage});
+ assert(seed.execute({type:'initiative.configure',enabled:true}).ok);
+ let invitation=seed.execute({type:'routine.advance',minutes:15});if(invitation.code!=='INVITATION_PENDING')invitation=seed.execute({type:'routine.advance',minutes:15});assert.equal(invitation.code,'INVITATION_PENDING');assert(seed.save().ok);
+ const event=structuredClone(state);event.event='project';event.seen.push('project');
+ const pending=[['event',event,'event.resolve'],['invitation',JSON.parse(invitationStore.data.get(hybridPilotSaveKey)),'initiative.respond']];
+ for(const [panel,fixture,type] of pending)for(const accept of [true,false])for(const detail of [0,1]){
+  const s=store(fixture),oracleStorage=store(fixture),oracle=createHybridPilotSession({storage:oracleStorage.storage});
+  const x=mount(s),before=new Map(s.data),button=x.p(panel+'-'+(accept?'accept':'reject'));
+  assert.equal(x.p(panel).hidden,false);assert.equal(button.disabled,false);
+  button.focus();button.onclick({detail});
+  assert.equal(x.p(panel).hidden,true);assert.equal(x.focused(),detail===0?x.p('status'):button);
+  assert.deepEqual(s.data,before);assert.equal(s.writes.length,0);
+  assert(oracle.execute({type,accept}).ok);assert(oracle.save().ok);x.click('save');
+  assert.equal(s.data.get(hybridPilotSaveKey),oracleStorage.data.get(hybridPilotSaveKey));assertOrdinary(s);
+ }
+});
