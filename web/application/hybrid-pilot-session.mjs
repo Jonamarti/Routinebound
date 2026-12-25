@@ -108,10 +108,15 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
    dirty=false;replaceRequired=true;storageWarning='';
    return {ok:true,ms:now()-t,characters:raw.length};
   }catch(e){
-   storageWarning=e.code==='PILOT_STALE_STORAGE'
+   // DOMException.code is a legacy number; expose a stable domain code instead.
+   const code=e.name==='QuotaExceededError'?'PILOT_STORAGE_QUOTA_EXCEEDED':
+    typeof e.code==='string'?e.code:'PILOT_STORAGE_WRITE_FAILED';
+   storageWarning=code==='PILOT_STALE_STORAGE'
     ? 'Otra pestaña cambió el guardado experimental. No se ha sobrescrito; recarga para abrir la partida actual.'
-    : 'No se pudo guardar: '+(e.code??'PILOT_STORAGE_WRITE_FAILED')+'. El estado confirmado sigue en memoria.';
-   return {ok:false,ms:now()-t,code:e.code??'PILOT_STORAGE_WRITE_FAILED'};
+    : code==='PILOT_STORAGE_QUOTA_EXCEEDED'
+     ? 'No se pudo guardar: no queda espacio de almacenamiento. El estado confirmado sigue en memoria.'
+     : 'No se pudo guardar: '+code+'. El estado confirmado sigue en memoria.';
+   return {ok:false,ms:now()-t,code};
   }
  }
  return Object.freeze({view,start,execute,save,previewRoutine,confirmRoutine});
