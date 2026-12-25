@@ -81,11 +81,13 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
    if(target!==null)timer=win.setTimeout(()=>tick(token),0);
   }catch(e){failure(e);}
  }
- function advance(minutes){
+ function advance(minutes,keyboard=false){
   const v=session.view();if(target!==null||!v.ready||v.detailWarning||v.observation.player.event||v.observation.player.initiative?.pending)return;
-  target=v.observation.minute+minutes;const token=++generation;message='Avanzando…';render();timer=win.setTimeout(()=>tick(token),0);
+  target=v.observation.minute+minutes;const token=++generation;message='Avanzando…';render();
+  if(keyboard)$('status').focus();
+  timer=win.setTimeout(()=>tick(token),0);
  }
- for(const id of ['plus1','plus5','plus15','hour','day'])$(id).onclick=()=>advance(Number($(id).dataset.advance));
+ for(const id of ['plus1','plus5','plus15','hour','day'])$(id).onclick=e=>advance(Number($(id).dataset.advance),e?.detail===0&&doc.activeElement===$(id));
  $('pause').onclick=()=>{stop('Pausa. Los bloques confirmados se conservan.');render();};
  $('start').onclick=()=>{
   const v=session.view(),replace=v.ready||v.replaceRequired;
