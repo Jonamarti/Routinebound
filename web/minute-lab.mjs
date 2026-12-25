@@ -521,7 +521,12 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('tab-economy').onclick=()=>{openEconomy();render();};
  $('talk-duration').onchange=$('talk-mode').onchange=render;
  $('action').onchange=$('destination').onchange=$('travel-mode').onchange=$('car-litres').onchange=render;
- for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=()=>fast(n);
+ for(const [id,n] of [['plus1',1],['plus5',5],['hour',60],['day',1440],['week',10080]])$(id).onclick=event=>{
+  // A fast jump disables its own trigger. Preserve a visible keyboard focus
+  // on the live status, without stealing focus if the user later navigates.
+  const moveFocus=event?.detail===0&&doc.activeElement===$(id);
+  if(fast(n)&&moveFocus)$('status').focus();
+ };
  $('finish').onclick=event=>{
   const minutes=finishMinutes(),activity=state.timeline.activity;
   const destination=event?.detail===0&&doc.activeElement===$('finish')&&activity?.id==='travel'
