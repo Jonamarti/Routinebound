@@ -2546,3 +2546,27 @@ test('until wake respects a queued Monday change instead of extending the old sl
   assert.equal(x.state().week[0][0],'rest');
  }finally{x.dispose();}
 });
+
+test('keyboard time jump retains reachable status when an event interrupts another view',()=>{
+ let from=createMinuteGame({food:true,walking:true});
+ while(from.timeline.minute<5340){
+  const r=executeMinuteCommand(from,{type:'routine.advance',minutes:Math.min(120,5340-from.timeline.minute)});
+  assert.equal(r.ok,true);assert.ok(r.elapsed);assert.equal(r.state.event,null);from=r.state;
+ }
+ const pending=executeMinuteCommand(from,{type:'routine.advance',minutes:60});
+ assert.equal(pending.code,'EVENT_PENDING');assert.equal(pending.state.event,'project');
+ for(const mode of ['keyboard','navigate','pointer']){
+  const x=session({state:from});
+  try{
+   x.click('tab-profile');x.get('hour').focus();
+   x.get('hour').onclick({detail:mode==='pointer'?1:0});
+   assert.equal(x.focus(),x.get(mode==='pointer'?'hour':'status'));
+   if(mode==='navigate'){x.get('tab-journal').focus();x.click('tab-journal');}
+   x.drain();
+   assert.equal(x.focus(),x.get(mode==='navigate'?'tab-journal':mode==='pointer'?'hour':'status'));
+   assert.deepEqual(x.state(),pending.state);
+   assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),pending.state);
+   assert.equal(x.get('event').hidden,false);assert.equal(x.get('hour').disabled,true);
+  }finally{x.dispose();}
+ }
+});
