@@ -39,7 +39,13 @@ export function planFoodProvision(s,catalog,durations){
   return !obligation.place||trip(place,obligation.place,future,left,now+duration).duration<=left;
  };
  if(needs.hydration<30)return (!s.mobility||fits(durations.water,s.place))?{id:'water',duration:durations.water,planned,reason:'urgent_care'}:null;
- const owned=product=>foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product);
+ // In an urgent empty-meal state, a lot that cannot survive even the
+ // smallest cook is already unusable. Count it for physical capacity and
+ // eventual waste, but not as a substitute for a fresh purchase.
+ const urgentCookEnd=!ready&&needs.satiety<25?now+foodDuration('domestic.cook',{quantity:1}):null;
+ const owned=product=>urgentCookEnd===null?foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product):
+  d.lots.filter(l=>(l.container==='bag'||l.container==='pantry')&&l.product===product&&
+    (l.expires===null||l.expires>urgentCookEnd)).reduce((n,l)=>n+l.quantity,0);
  const missing=n=>Object.fromEntries(ingredients.map(k=>[k,Math.max(0,n-owned(k))]));
  const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
  let target=0;
