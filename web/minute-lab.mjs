@@ -70,7 +70,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
    if(storage.getItem(minuteSaveKey)===expectedStoredRaw)return true;
   }catch{return null;}
   staleStorage=true;locked=true;target=null;discardJump();
-  storageWarning='Otra pestaña cambió el guardado granular. No se ha sobrescrito la partida. Recarga para seguir con el guardado actual.';
+  storageWarning='Otra pestaña cambió el guardado granular. No se ha sobrescrito la partida.'+(unsaved?' Hay cambios de esta pestaña que no están guardados: descarga una copia antes de recargar.':' Recarga para seguir con el guardado actual.');
   return false;
  }
  function save(){
@@ -306,6 +306,7 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   $('storage-warning').textContent=storageWarning;
   const retry=$('retry-save');
   retry.hidden=!unsaved||locked;retry.disabled=retry.hidden||recoveringJump||mode!==null;
+  const recovery=$('recovery-save');recovery.hidden=!unsaved;recovery.disabled=recovery.hidden||recoveringJump||mode!==null;
   $('reset').disabled=staleStorage;
   for(const id of ['auto','plus1','plus5','hour','day','week'])$(id).disabled=busy||state.timeline.minute===MAX_MINUTE;
   $('pause').disabled=mode===null;
@@ -679,6 +680,17 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   if(save()&&!unsaved){status='Partida guardada localmente.';render();$('status').focus();return;}
   render();
   if(staleStorage)$('status').focus();
+ };
+ $('recovery-save').onclick=()=>{
+  if(!unsaved||recoveringJump||mode!==null)return;
+  try{
+   const raw=JSON.stringify(state);loadMinuteGame(raw);
+   const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+   const link=el('a');link.href=url;link.download='routinebound-recuperacion-minuto-'+state.timeline.minute+'.json';
+   try{doc.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+   status='Copia de esta pestaña preparada para descargar; la partida local sigue sin guardar.';
+  }catch{status='No se ha podido descargar la copia. No recargues si quieres conservar estos cambios.';}
+  render();$('status').focus();
  };
  $('reset').onclick=()=>{if(storageCurrent()===false){render();return;}if(!confirmReset())return;if(storageCurrent()===false){render();return;}stop();state=createMinuteGame({food:true,walking:true});routineScheduleNotice='';locked=false;recoveringJump=false;target=null;report=null;discardJump();status='Partida granular reiniciada.';save();syncEdit();syncFood();syncFuel();syncBus();$('talk-duration').value='5';$('talk-mode').value='exclusive';$('car-litres').value='10';$('travel-mode').value='walk';shell.reset();render();};
  if(!locked&&typeof expectedStoredRaw==='string'&&jumpStorage.canRestore(state.timeline.minute)){
