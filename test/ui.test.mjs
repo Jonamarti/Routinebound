@@ -348,3 +348,55 @@ test('debug scheduling, console cancellation and UI application use the same iso
   assert.equal(x.data.get(key),bytes);assert.equal(x.data.get(hourlyTemplatePrefix+'normal'),bytes);
  }finally{x.close()}
 });
+
+test('debug stale undo cannot overwrite another saved state',async()=>{
+ const x=await session(initial(),{debug:true,entries:[['routinebound-v1','normal-sentinel']]});
+ try{
+  assert(x.api.execute('money.set 100').ok);const local=x.api.getState();
+  const winner=JSON.stringify({...local,moneyCents:'20000'});x.data.set(x.saveKey,winner);
+  const before=x.api.report().trace;const r=x.api.execute('debug.undo');
+  assert.equal(r.ok,false);assert.match(r.error,/STALE_STORAGE/);
+  assert.equal(x.data.get(x.saveKey),winner);assert.deepEqual(x.api.getState(),local);
+  assert.deepEqual(x.api.report().trace,before);assert.equal(x.data.get('routinebound-v1'),'normal-sentinel');
+ }finally{x.close()}
+});
+test('debug stale edit cannot overwrite another saved state',async()=>{
+ const x=await session(initial(),{debug:true,entries:[['routinebound-v1','normal-sentinel']]});
+ try{
+  const local=x.api.getState(),winner=JSON.stringify({...local,moneyCents:'20000'});x.data.set(x.saveKey,winner);
+  const before=x.api.report().trace;const r=x.api.execute('money.set 300');
+  assert.equal(r.ok,false);assert.match(r.error,/STALE_STORAGE/);
+  assert.equal(x.data.get(x.saveKey),winner);assert.deepEqual(x.api.getState(),local);
+  assert.deepEqual(x.api.report().trace,before);assert.equal(x.data.get('routinebound-v1'),'normal-sentinel');
+ }finally{x.close()}
+});
+test('debug failed write preserves state and undo; retry persists exactly',async()=>{
+ let fail=false;const x=await session(initial(),{debug:true,failWrite:()=>fail,entries:[['routinebound-v1','normal-sentinel']]});
+ try{
+  const saved=x.data.get(x.saveKey),local=x.api.getState(),trace=x.api.report().trace;
+  fail=true;const r=x.api.execute('money.set 300');assert.equal(r.ok,false);assert.match(r.error,/ROUTINE_STORAGE_FAILED/);
+  assert.equal(x.data.get(x.saveKey),saved);assert.deepEqual(x.api.getState(),local);assert.deepEqual(x.api.report().trace,trace);
+  fail=false;assert(x.api.execute('money.set 300').ok);assert.equal(x.state().moneyCents,'30000');
+  assert(x.api.execute('debug.undo').ok);assert.deepEqual(x.api.getState(),local);assert.equal(x.data.get(x.saveKey),saved);
+  assert.equal(x.data.get('routinebound-v1'),'normal-sentinel');
+ }finally{x.close()}
+});
+function debugElement(root,match){if(match(root))return root;for(const child of root.children??[]){if(typeof child==='object'){const found=debugElement(child,match);if(found)return found}}return null;}
+function cloneDebugNormal(x){const button=debugElement(x.doc.body,n=>n.tagName==='button'&&n.textContent==='Clonar partida normal');assert(button);button.click();return debugElement(x.doc.body,n=>n.className==='dev-output').textContent;}
+test('debug clone write failure preserves trace, memory and both saved games until retry',async()=>{
+ let fail=false;const normal=JSON.stringify({...initial(),moneyCents:'12300'}),x=await session(initial(),{debug:true,entries:[['routinebound-v1',normal]],failWrite:()=>fail});
+ try{
+  assert(x.api.execute('time.advance 1h').ok);const local=x.api.getState(),saved=x.data.get(x.saveKey),trace=x.api.report().trace;assert(trace.length>0);
+  fail=true;assert.match(cloneDebugNormal(x),/ROUTINE_STORAGE_FAILED/);
+  assert.equal(x.data.get(x.saveKey),saved);assert.deepEqual(x.api.getState(),local);assert.deepEqual(x.api.report().trace,trace);assert.equal(x.data.get('routinebound-v1'),normal);
+  fail=false;assert.match(cloneDebugNormal(x),/Partida normal clonada/);assert.deepEqual(x.api.getState(),load(normal));assert.deepEqual(x.state(),load(normal));assert.deepEqual(x.api.report().trace,[]);assert.equal(x.data.get('routinebound-v1'),normal);
+ }finally{x.close()}
+});
+test('debug clone from stale tab cannot overwrite newer debug state or clear trace',async()=>{
+ const normal=JSON.stringify({...initial(),moneyCents:'12300'}),x=await session(initial(),{debug:true,entries:[['routinebound-v1',normal]]});
+ try{
+  assert(x.api.execute('time.advance 1h').ok);const local=x.api.getState(),trace=x.api.report().trace;assert(trace.length>0);
+  const winner=JSON.stringify({...local,moneyCents:'20000'});x.data.set(x.saveKey,winner);
+  assert.match(cloneDebugNormal(x),/STALE_STORAGE/);assert.deepEqual(x.api.getState(),local);assert.equal(x.data.get(x.saveKey),winner);assert.deepEqual(x.api.report().trace,trace);assert.equal(x.data.get('routinebound-v1'),normal);
+ }finally{x.close()}
+});
