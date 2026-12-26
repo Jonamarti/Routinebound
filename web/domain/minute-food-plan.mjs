@@ -42,12 +42,16 @@ export function planFoodProvision(s,catalog,durations){
  // In an urgent empty-meal state, a lot that cannot survive even the
  // smallest cook is already unusable. Count it for physical capacity and
  // eventual waste, but not as a substitute for a fresh purchase.
- const urgentCookEnd=!ready&&needs.satiety<25?now+foodDuration('domestic.cook',{quantity:1}):null;
+ const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
+ // Provisioning cannot cook before reaching home and storing carried ingredients.
+ // Project only the shortest batch on the actual transport policy; no stock or clock mutation.
+ const urgentCookEnd=!ready&&needs.satiety<25?now+
+  (s.place==='home'?0:trip(s.place,'home').duration)+
+  (bag>0?foodDuration('domestic.store',{}):0)+foodDuration('domestic.cook',{quantity:1}):null;
  const owned=product=>urgentCookEnd===null?foodQuantity(d,'bag',product)+foodQuantity(d,'pantry',product):
   d.lots.filter(l=>(l.container==='bag'||l.container==='pantry')&&l.product===product&&
     (l.expires===null||l.expires>urgentCookEnd)).reduce((n,l)=>n+l.quantity,0);
  const missing=n=>Object.fromEntries(ingredients.map(k=>[k,Math.max(0,n-owned(k))]));
- const bag=foodQuantity(d,'bag'),pantry=foodQuantity(d,'pantry');
  let target=0;
  for(let n=Math.max(0,d.target-ready);n>0;n--){
   const q=missing(n),units=q.rice+q.vegetables;
