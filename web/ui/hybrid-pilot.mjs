@@ -81,11 +81,13 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
    if(target!==null)timer=win.setTimeout(()=>tick(token),0);
   }catch(e){failure(e);}
  }
- function advance(minutes){
+ function advance(minutes,keyboard=false){
   const v=session.view();if(target!==null||!v.ready||v.detailWarning||v.observation.player.event||v.observation.player.initiative?.pending)return;
-  target=v.observation.minute+minutes;const token=++generation;message='Avanzando…';render();timer=win.setTimeout(()=>tick(token),0);
+  target=v.observation.minute+minutes;const token=++generation;message='Avanzando…';render();
+  if(keyboard)$('status').focus();
+  timer=win.setTimeout(()=>tick(token),0);
  }
- for(const id of ['plus1','plus5','plus15','hour','day'])$(id).onclick=()=>advance(Number($(id).dataset.advance));
+ for(const id of ['plus1','plus5','plus15','hour','day'])$(id).onclick=e=>advance(Number($(id).dataset.advance),e?.detail===0&&doc.activeElement===$(id));
  $('pause').onclick=()=>{stop('Pausa. Los bloques confirmados se conservan.');render();};
  $('start').onclick=()=>{
   const v=session.view(),replace=v.ready||v.replaceRequired;
@@ -100,7 +102,12 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
  $('travel').onclick=()=>manual({type:'activity.start',id:'travel',destination:$('destination').value,mode:'walk'});
  $('initiative').onclick=()=>manual({type:'initiative.configure',enabled:!session.view().observation.player.initiative?.enabled,duringActivities:true});
  $('talk').onclick=()=>manual({type:'encounter.start',npcId:$('npc').value,duration:Number($('duration').value),...($('mode').value==='secondary'?{mode:'secondary'}:{})});
- for(const [id,type,accept] of [['event-accept','event.resolve',true],['event-reject','event.resolve',false],['invitation-accept','initiative.respond',true],['invitation-reject','initiative.respond',false]])$(id).onclick=()=>manual({type,accept});
+ for(const [id,type,accept] of [['event-accept','event.resolve',true],['event-reject','event.resolve',false],['invitation-accept','initiative.respond',true],['invitation-reject','initiative.respond',false]])$(id).onclick=e=>{
+  const panel=$(type==='event.resolve'?'event':'invitation');
+  const keyboard=e?.detail===0&&doc.activeElement===$(id)&&!panel.hidden;
+  manual({type,accept});
+  if(keyboard&&panel.hidden)$('status').focus();
+ };
  // Routine controls reuse the granular library renderer, but the
  // experimental namespace and checkpoint contract are independent.
  function routineDate(minute){
