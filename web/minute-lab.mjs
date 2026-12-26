@@ -539,7 +539,13 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  };
  $('auto').onclick=()=>{if(locked||recoveringJump||mode||state.event||state.initiative?.pending)return;target=null;discardJump();newReport();mode='auto';status='Simulación automática en marcha.';render();queue(1000);};
  $('pause').onclick=()=>{stop('Simulación pausada.');render();};
- $('resume').onclick=()=>{if(locked||recoveringJump||mode||state.event||state.initiative?.pending||target===null)return;discardJump();if(!report)newReport();mode='fast';status='Reanudando salto…';render();queue(0);};
+ $('resume').onclick=event=>{
+  if(locked||recoveringJump||mode||state.event||state.initiative?.pending||target===null)return;
+  const moveFocus=event?.detail===0&&doc.activeElement===$('resume');
+  discardJump();if(!report)newReport();mode='fast';status='Reanudando salto…';render();
+  if(moveFocus)$('status').focus();
+  queue(0);
+ };
  $('start').onclick=()=>manual({type:'activity.start',id:$('action').value},{clearTarget:true});
  // A focused command becomes disabled on success; give keyboard or
  // assistive-technology activation a visible next control instead of BODY.
@@ -556,8 +562,17 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
  $('hydration-toggle').onclick=()=>manual({type:'hydration.configure',enabled:!state.automaticHydration});
  $('initiative-secondary-toggle').onclick=()=>manual({type:'initiative.configure',enabled:true,duringActivities:!state.initiative?.duringActivities});
  $('initiative-toggle').onclick=()=>manual({type:'initiative.configure',enabled:!state.initiative?.enabled});
- $('invitation-accept').onclick=()=>manual({type:'initiative.respond',accept:true});
- $('invitation-decline').onclick=()=>manual({type:'initiative.respond',accept:false});
+ // A successful answer hides its focused control. Resume is the next
+ // actionable step when a jump remains; otherwise use the live status.
+ function resolveDecision(event,id,panel,command){
+  const moveFocus=event?.detail===0&&doc.activeElement===$(id)&&!$(panel).hidden;
+  const r=manual(command);
+  if(moveFocus&&r?.ok&&$(panel).hidden){
+   ($('resume').disabled?$('status'):$('resume')).focus();
+  }
+ }
+ $('invitation-accept').onclick=event=>resolveDecision(event,'invitation-accept','invitation',{type:'initiative.respond',accept:true});
+ $('invitation-decline').onclick=event=>resolveDecision(event,'invitation-decline','invitation',{type:'initiative.respond',accept:false});
  $('relationships-enable').onclick=()=>manual({type:'relationships.enable'},{clearTarget:true});
  $('neighborhood-enable').onclick=()=>manual({type:'neighborhood.enable'},{clearTarget:true});
   $('generated-enable').onclick=()=>manual({type:'neighborhood.generate'},{clearTarget:true});
@@ -581,8 +596,8 @@ export function mountMinuteLab({doc=globalThis.document,storage=globalThis.local
   const r=manual({type:'activity.cancel'});
   if(moveFocus&&r?.ok&&!$('destination').disabled)$('destination').focus();
  };
- $('accept').onclick=()=>manual({type:'event.resolve',accept:true});
- $('reject').onclick=()=>manual({type:'event.resolve',accept:false});
+ $('accept').onclick=event=>resolveDecision(event,'accept','event',{type:'event.resolve',accept:true});
+ $('reject').onclick=event=>resolveDecision(event,'reject','event',{type:'event.resolve',accept:false});
  // Applying a saved week is explicit and durable. Unlike ordinary ticking,
  // a failed storage write must not publish the new calendar in memory.
  function applicationAvailability({allowPausedJump=false}={}){

@@ -2570,3 +2570,39 @@ test('keyboard time jump retains reachable status when an event interrupts anoth
   }finally{x.dispose();}
  }
 });
+
+function keyboardDecisionFixtures(){
+ let project=createMinuteGame({food:true,walking:true});
+ while(project.timeline.minute<5340){const r=executeMinuteCommand(project,{type:'routine.advance',minutes:Math.min(120,5340-project.timeline.minute)});assert(r.ok&&r.elapsed&&!r.state.event);project=r.state;}
+ let invitation=createMinuteGame({profile:'learning',walking:true,population:true,minute:1140,week:Array.from({length:7},()=>Array(24).fill('rest'))});
+ invitation=executeMinuteCommand(invitation,{type:'initiative.configure',enabled:true}).state;
+ return [['event',project,'event.resolve','accept','reject'],['invitation',invitation,'initiative.respond','invitation-accept','invitation-decline']];
+}
+test('keyboard answers and explicit jump resume preserve reachable focus and exact saved state',()=>{
+ for(const [panel,fixture,type,yes,no] of keyboardDecisionFixtures())for(const accept of [true,false])for(const detail of [0,1]){
+  const pending=executeMinuteCommand(fixture,{type:'routine.advance',minutes:60});assert(pending.ok);
+  const answer=executeMinuteCommand(pending.state,{type,accept});assert(answer.ok);
+  const end=executeMinuteCommand(answer.state,{type:'routine.advance',minutes:fixture.timeline.minute+60-answer.state.timeline.minute});assert(end.ok);
+  const x=session({state:fixture});try{
+   x.click('tab-profile');x.get('hour').focus();x.get('hour').onclick({detail});x.drain();assert.deepEqual(x.state(),pending.state);
+   const button=x.get(accept?yes:no);button.focus();button.onclick({detail});
+   assert.equal(x.get(panel).hidden,true);assert.equal(x.focus(),detail===0?x.get('resume'):button);
+   assert.equal(x.queue.size,0);assert.equal(x.app.getTarget(),fixture.timeline.minute+60);assert.deepEqual(x.state(),answer.state);assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),answer.state);
+   x.get('resume').focus();x.get('resume').onclick({detail});assert.equal(x.focus(),detail===0?x.get('status'):x.get('resume'));x.drain();
+   assert.deepEqual(x.state(),end.state);assert.deepEqual(loadMinuteGame(x.data.get(minuteSaveKey)),end.state);assert.equal(x.app.getTarget(),null);
+  }finally{x.dispose();}
+ }
+});
+test('keyboard invitation without a remaining jump goes to status; stale decision does not steal focus or write',()=>{
+ const [,fixture,type,yes,no]=keyboardDecisionFixtures()[1];const pending=executeMinuteCommand(fixture,{type:'routine.advance',minutes:60}).state;
+ for(const accept of [true,false]){
+  const x=session({state:pending});try{
+   const button=x.get(accept?yes:no);button.focus();button.onclick({detail:0});assert.equal(x.focus(),x.get('status'));assert.equal(x.app.getTarget(),null);assert.equal(x.queue.size,0);
+   const answer=executeMinuteCommand(pending,{type,accept});assert(answer.ok);assert.deepEqual(x.state(),answer.state);
+  }finally{x.dispose()}
+ }
+ const x=session({state:pending});try{
+  const winner=JSON.stringify({...pending,moneyCents:'99999'});x.data.set(minuteSaveKey,winner);
+  x.get(yes).focus();x.get(yes).onclick({detail:0});assert.equal(x.focus(),x.get(yes));assert.equal(x.data.get(minuteSaveKey),winner);assert.deepEqual(x.state(),pending);assert.equal(x.get('invitation').hidden,false);
+ }finally{x.dispose()}
+});
