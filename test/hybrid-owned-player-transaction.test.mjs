@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
-import {createMinuteGame,executeMinuteCommand} from '../web/application/minute-engine.mjs';
+import {createHybridPlayerTransactionLab,loadHybridPlayerTransactionLab} from '../web/application/hybrid-transition-lab.mjs';
+import {createMinuteGame,executeMinuteCommand,loadMinuteGame} from '../web/application/minute-engine.mjs';
 import {activePopulationIds,npcActor} from '../web/application/minute-population.mjs';
 import {npcSocialSessions} from '../web/domain/npc-social-state.mjs';
 import {skillKeys} from '../web/domain/learning.mjs';
@@ -183,4 +183,33 @@ test('discarding a multi-boundary fork restores spatial expiry and the original 
  assert.equal(moved.x.elapsed,60);assert.equal(moved.x.populationAdvance.metrics.boundaryCount,4);
  assert(moved.x.populationAdvance.socialMetrics.geometryChanges>=2);
  assert.equal(npcActor(moved.s,'m').place,'work');assert.equal(l.socialView().minute,600);
+});
+
+test('owned checkpoint exactly at a shared shift boundary settles both payrolls and one conversation',()=>{
+ let s=fixture({place:'work',minute:540,id:'work'}),l=makeLab(s);
+ s=step(l,s,{type:'activity.start',id:'work',duration:60}).s;
+ s=step(l,s,{type:'advance',minutes:55}).s;
+ assert.equal(s.timeline.minute,595);
+ assert.equal(s.timeline.activity.end,600);
+ assert.equal(npcActor(s,'m').timeline.activity.end,600);
+ const before=checkpoint(l);
+ const rejected=l.execute({type:'encounter.start',npcId:'m',duration:10,mode:'secondary'});
+ assert.equal(rejected.ok,false);assert.equal(rejected.code,'NPC_NO_TIME');
+ assert.deepEqual(checkpoint(l),before);
+ s=step(l,s,{type:'encounter.start',npcId:'m',duration:5,mode:'secondary'}).s;
+ s=step(l,s,{type:'advance',minutes:4}).s;
+ assert.equal(s.timeline.minute,599);assert.deepEqual(s.encounters.history,{});
+ const raw=JSON.stringify(l.snapshot());
+ const restored=loadHybridPlayerTransactionLab(raw,{deferQuietSleep:true,reuseDetailedDrafts:true});
+ const reloadedCanonical=loadMinuteGame(JSON.stringify(s));
+ const last={type:'advance',minutes:1};
+ const continuous=step(l,s,last),afterReload=step(restored,reloadedCanonical,last);
+ assert.deepEqual(afterReload.s,continuous.s);assert.deepEqual(restored.snapshot(),l.snapshot());
+ assert.equal(afterReload.x.paid,1);
+ assert.equal(afterReload.x.populationAdvance.reports.m.paid,1);
+ assert.equal(afterReload.s.timeline.minute,600);
+ assert.equal(afterReload.s.timeline.activity,null);
+ assert.equal(npcActor(afterReload.s,'m').timeline.activity,null);
+ assert.deepEqual(afterReload.s.encounters.history.m,{sessions:1,minutes:5,lastMinute:600});
+ assert(!restored.view('m').pinned);
 });
