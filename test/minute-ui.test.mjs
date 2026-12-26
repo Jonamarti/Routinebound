@@ -659,6 +659,26 @@ test('manual cooking availability forecasts expiration at completion and updates
   }finally{x.dispose();}
  }
 });
+test('manual cooking does not suggest fewer servings when one serving will expire',()=>{
+ const stock=at=>{
+  const bought=planMinuteFood(createMinuteFood(at),'domestic.buy',{quantities:{rice:2,vegetables:2}},at,'work','45000').food;
+  return planMinuteFood(bought,'domestic.store',{},at,'home','45000').food;
+ };
+ const pantry=stock(0), expiry=pantry.lots.find(l=>l.container==='pantry'&&l.product==='vegetables').expires;
+ const minute=expiry-foodDuration('domestic.cook',{quantity:1});
+ for(const fresh of [false,true]){
+  const start=createMinuteGame({profile:'basic',walking:true,place:'home',food:true,minute});
+  start.food=forecastMinuteFood(fresh?stock(480):pantry,fresh?480:0,minute);start.moneyCents='44560';
+  const x=session({state:start});
+  try{
+   const portions=x.get('food-cook-quantity');portions.value='1';portions.oninput();
+   assert.equal(x.get('food-cook').disabled,!fresh);
+   assert.match(x.get('food-cook-note').textContent,fresh?/Tiempo de preparación/:/Repón el ingrediente/);
+   if(!fresh)assert.doesNotMatch(x.get('food-cook-note').textContent,/menos raciones/);
+   assert.deepEqual(x.state(),start);
+  }finally{x.dispose();}
+ }
+});
 test('food shortage notice is visible across views and does not create abstract meals',()=>{
  const start=createMinuteGame({profile:'basic',food:true,week:Array.from({length:7},()=>Array(24).fill('eat'))});
  start.food.mode='manual';start.needs.satiety=10*6000;
