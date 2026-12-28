@@ -11,7 +11,7 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
  const $=id=>doc.getElementById('p-'+id),el=(tag,text)=>{const n=doc.createElement(tag);n.textContent=text;return n;};
  let storage=null;try{storage=win.localStorage;}catch{}
  const session=createHybridPilotSession({storage});
- let timer=null,generation=0,target=null,message='Selecciona una población.',saveTiming='',routineNotice='';
+ let timer=null,generation=0,target=null,message='Selecciona una población.',saveTiming='',routineNotice='',saveInFlight=false;
  const buttons=['plus1','plus5','plus15','hour','day','action-start','cancel','water','secondary-cancel','travel','initiative','talk','event-accept','event-reject','invitation-accept','invitation-reject'];
  function choices(node,items,selected){
   node.replaceChildren(...items.map(([id,label])=>{const o=el('option',label);o.value=String(id);return o;}));
@@ -23,7 +23,7 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
  function stop(text){generation++;if(timer!==null)win.clearTimeout(timer);timer=null;target=null;if(text)message=text;}
  function render(){
   const t=performance.now(),v=session.view(),o=v.observation,running=target!==null;
-  $('world').hidden=!v.ready;$('save').disabled=!v.ready||running;$('start').disabled=running;$('size').disabled=running;
+  $('world').hidden=!v.ready;$('save').disabled=!v.ready||running||saveInFlight;$('start').disabled=running;$('size').disabled=running;
   $('status').textContent=message;
   $('storage').textContent=[v.storageWarning,v.ready?(v.dirty?'Cambios sin guardar.':'Guardado experimental al día.'):''].filter(Boolean).join(' ');
   for(const id of buttons)$(id).disabled=!v.ready||running||!!v.detailWarning;
@@ -94,7 +94,16 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
   if(replace&&!win.confirm('¿Iniciar otra prueba? El guardado experimental anterior se conservará hasta que guardes la nueva.'))return;
   try{session.start(Number($('size').value),{replace});saveTiming='';routineNotice='';message='Prueba iniciada.';render();}catch(e){failure(e);}
  };
- $('save').onclick=()=>{const r=session.save();saveTiming='Guardado '+(r.ok?'confirmado':'fallido')+' · '+r.ms.toFixed(1)+' ms';render();};
+ $('save').onclick=async()=>{
+  if(saveInFlight||target!==null||!session.view().ready)return;
+  saveInFlight=true;saveTiming='Guardado pendiente…';render();
+  try{
+   let locks=null;try{locks=win.navigator?.locks??null;}catch{}
+   const r=await session.saveExclusive(locks);
+   saveTiming='Guardado '+(r.ok?'confirmado':'fallido')+' · '+r.ms.toFixed(1)+' ms';
+  }catch{saveTiming='Guardado fallido. El estado confirmado sigue en memoria.';}
+  finally{saveInFlight=false;render();}
+ };
  $('action-start').onclick=()=>manual({type:'activity.start',id:$('action').value});
  $('cancel').onclick=()=>manual({type:'activity.cancel'});
  $('water').onclick=()=>manual({type:'secondary.start',id:'water'});

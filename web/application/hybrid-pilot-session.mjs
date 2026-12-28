@@ -119,5 +119,23 @@ export function createHybridPilotSession({storage=null,now=()=>performance.now()
    return {ok:false,ms:now()-t,code};
   }
  }
- return Object.freeze({view,start,execute,save,previewRoutine,confirmRoutine});
+ // The browser adapter must supply a same-origin exclusive lock manager. The
+ // synchronous save remains the single-writer/local-test port; never use it as
+ // a silent fallback after a failed or unavailable cross-context lock.
+ let savePending=false;
+ async function saveExclusive(lockManager){
+  check(owner,'PILOT_NOT_READY');const t=now();
+  const refused=(code,text)=>{storageWarning=text+' El estado confirmado sigue en memoria.';return {ok:false,ms:now()-t,code};};
+  if(savePending)return refused('PILOT_SAVE_IN_PROGRESS','Hay otro guardado esperando.');
+  if(typeof lockManager?.request!=='function')return refused('PILOT_SAVE_LOCK_UNAVAILABLE','No se puede garantizar el guardado exclusivo en este navegador.');
+  const requestedRevision=revision;savePending=true;
+  try{
+   return await lockManager.request(hybridPilotSaveKey,()=>{
+    if(requestedRevision!==revision)return refused('PILOT_SAVE_CHANGED_WHILE_WAITING','La partida cambió mientras esperaba el guardado; vuelve a guardar.');
+    return save();
+   });
+  }catch{return refused('PILOT_SAVE_LOCK_FAILED','No se pudo obtener el bloqueo de guardado.');}
+  finally{savePending=false;}
+ }
+ return Object.freeze({view,start,execute,save,saveExclusive,previewRoutine,confirmRoutine});
 }

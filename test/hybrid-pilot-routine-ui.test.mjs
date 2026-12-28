@@ -35,7 +35,7 @@ function assertOrdinary(s){
  assert(!s.reads.some(k=>k===ordinarySave||k===hourlySave||k.startsWith(minuteTemplatePrefix)));
  assert(!s.writes.some(k=>k===ordinarySave||k===hourlySave||k.startsWith(minuteTemplatePrefix)));
 }
-function mount(s,{confirm=()=>true}={}){
+function mount(s,{confirm=()=>true,locks={request:async(_name,fn)=>fn()}}={}){
  const html=readFileSync(new URL('../web/hybrid-pilot.html',import.meta.url),'utf8');
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
  assert.equal(new Set(ids).size,ids.length);
@@ -52,10 +52,10 @@ function mount(s,{confirm=()=>true}={}){
  nodes['p-duration'].value='10';nodes['p-mode'].value='exclusive';
  let seq=0;const queue=new Map();
  const doc={getElementById:id=>nodes[id]??null,createElement:tag=>new Element(tag),get activeElement(){return focused;}};
- const win={localStorage:s.storage,confirm,addEventListener(){},setTimeout(fn){const id=++seq;queue.set(id,fn);return id;},clearTimeout:id=>queue.delete(id)};
+ const win={localStorage:s.storage,navigator:{locks},confirm,addEventListener(){},setTimeout(fn){const id=++seq;queue.set(id,fn);return id;},clearTimeout:id=>queue.delete(id)};
  mountHybridPilot({doc,win});
  const p=id=>nodes['p-'+id],m=id=>nodes['m-'+id];
- function click(id){const n=p(id);assert(n&&!n.disabled,id);n.onclick();}
+ function click(id){const n=p(id);assert(n&&!n.disabled,id);return n.onclick();}
  function rowButton(label,index=0){const row=m('template-list').children[index],button=row.children.find(x=>x.textContent===label);assert(button,label);button.onclick();return row;}
  function open(schedule=false){const row=rowButton(schedule?'Programar próximo lunes':'Aplicar ahora');
   return {row,confirm:row.children.find(x=>x.textContent===(schedule?'Confirmar programación':'Confirmar aplicación')),
@@ -94,7 +94,7 @@ test('preview is read-only and a replacement at identical facts cannot reuse old
  const second=p.previewRoutine(cmd);assert(second.ok);assert(p.execute({type:'initiative.configure',enabled:true}).ok);
  assert.equal(p.confirmRoutine(second).code,'ROUTINE_PREVIEW_STALE');assertOrdinary(s);
 });
-test('mounted pilot schedules, saves explicitly, reloads and activates the detached snapshot',()=>{
+test('mounted pilot schedules, saves explicitly, reloads and activates the detached snapshot',async()=>{
  const s=store(),x=mount(s),before=new Map(s.data);
  assert.equal(x.m('template-list').children.length,1);assert.equal(x.m('template-list').children[0].children[0].textContent,sample.name);
  const no=x.open(true);assert(no.confirm);assert.equal(x.focused(),no.cancel);
@@ -105,7 +105,7 @@ test('mounted pilot schedules, saves explicitly, reloads and activates the detac
  assert.match(x.m('template-status').textContent,/Pulsa Guardar prueba/);
  assert.match(x.p('routine-schedule-note').textContent,/Semana nueva.*2030-01-07/);
  assert.match(x.p('storage').textContent,/Cambios sin guardar/);
- x.click('save');assert.deepEqual(s.writes,[hybridPilotSaveKey]);
+ await x.click('save');assert.deepEqual(s.writes,[hybridPilotSaveKey]);
  const queued=saved(s);assert.deepEqual(queued.week,weekOf('rest'));assert.equal(queued.timeline.minute,8635);
  assert.deepEqual(queued.routineSchedule.week,sample.week);
  const reloaded=mount(s);assert.match(reloaded.p('routine-schedule-note').textContent,/Semana nueva/);
@@ -114,30 +114,30 @@ test('mounted pilot schedules, saves explicitly, reloads and activates the detac
  assert.equal(reloaded.p('clock').dataset.minute,'8640');assert(reloaded.p('routine-schedule-cancel').hidden);
  assert.match(reloaded.p('routine-schedule-note').textContent,/Se aplicó/);
  assert.deepEqual(saved(s),queued);
- reloaded.click('save');const done=saved(s);
+ await reloaded.click('save');const done=saved(s);
  assert.equal(done.timeline.minute,8640);assert.equal(done.routineSchedule,undefined);assert.deepEqual(done.week,sample.week);
  assertOrdinary(s);
 });
-test('immediate application keeps the previous checkpoint on save failure and can save on retry',()=>{
+test('immediate application keeps the previous checkpoint on save failure and can save on retry',async()=>{
  const s=store(),x=mount(s),before=new Map(s.data);
  x.open().confirm.onclick();
  assert.match(x.m('template-status').textContent,/Rutina aplicada a la prueba.*Guardar prueba/);
  assert.equal(x.p('clock').dataset.minute,'8635');assert.deepEqual(s.data,before);
- s.fail(true);x.click('save');assert.deepEqual(s.data,before);
+ s.fail(true);await x.click('save');assert.deepEqual(s.data,before);
  assert.match(x.p('storage').textContent,/No se pudo guardar/);assert.match(x.p('storage').textContent,/Cambios sin guardar/);
- s.fail(false);x.click('save');assert.deepEqual(saved(s).week,sample.week);
+ s.fail(false);await x.click('save');assert.deepEqual(saved(s).week,sample.week);
  assert.equal(saved(s).timeline.minute,8635);assert.equal(saved(s).routineSchedule,undefined);
  assert.equal(s.data.get(key),before.get(key));assertOrdinary(s);
 });
-test('pending cancellation requires consent and remains an explicit checkpoint',()=>{
+test('pending cancellation requires consent and remains an explicit checkpoint',async()=>{
  const s=store();let consent=false;const x=mount(s,{confirm:()=>consent});
- x.open(true).confirm.onclick();x.click('save');const queued=saved(s),before=new Map(s.data);
+ x.open(true).confirm.onclick();await x.click('save');const queued=saved(s),before=new Map(s.data);
  x.click('routine-schedule-cancel');assert.deepEqual(s.data,before);assert(!x.p('routine-schedule-cancel').hidden);
  consent=true;x.click('routine-schedule-cancel');
  assert(x.p('routine-schedule-cancel').hidden);assert.equal(x.focused(),x.p('routine-schedule-note'));
  assert.match(x.m('template-status').textContent,/Programación cancelada.*Guardar prueba/);
  assert.deepEqual(saved(s),queued);
- x.click('save');const after=saved(s);assert.equal(after.routineSchedule,undefined);
+ await x.click('save');const after=saved(s);assert.equal(after.routineSchedule,undefined);
  assert.deepEqual(after.week,queued.week);assert.equal(after.timeline.minute,queued.timeline.minute);assertOrdinary(s);
 });
 test('changed template and running or intervening advance cannot silently confirm a preview',()=>{
@@ -178,7 +178,7 @@ test('pointer jump does not redirect focus to the keyboard status',()=>{
  assert.equal(x.focused(),b);x.drain();assert.equal(x.focused(),b);assert.equal(x.p('clock').dataset.minute,'105');assertOrdinary(s);
 });
 
-test('keyboard decisions return focus only when the chosen panel disappears; save remains explicit',()=>{
+test('keyboard decisions return focus only when the chosen panel disappears; save remains explicit',async()=>{
  let state=createMinuteGame({profile:'full',walking:true,population:true,place:'park',minute:1200,week:weekOf('rest')});
  state=run(state,{type:'neighborhood.enable'});
  for(const actor of Object.values(state.population.actors)){actor.place='park';actor.mobility.position={node:'park'};actor.week=weekOf('social');}
@@ -195,7 +195,21 @@ test('keyboard decisions return focus only when the chosen panel disappears; sav
   button.focus();button.onclick({detail});
   assert.equal(x.p(panel).hidden,true);assert.equal(x.focused(),detail===0?x.p('status'):button);
   assert.deepEqual(s.data,before);assert.equal(s.writes.length,0);
-  assert(oracle.execute({type,accept}).ok);assert(oracle.save().ok);x.click('save');
+  assert(oracle.execute({type,accept}).ok);assert(oracle.save().ok);await x.click('save');
   assert.equal(s.data.get(hybridPilotSaveKey),oracleStorage.data.get(hybridPilotSaveKey));assertOrdinary(s);
  }
+});
+
+
+test('guardado pendiente en interfaz no anuncia éxito ni escribe si el juego cambia',async()=>{
+ const s=store(fixture(100)),before=s.data.get(hybridPilotSaveKey);let release;
+ const locks={request(name,fn){assert.equal(name,hybridPilotSaveKey);return new Promise(resolve=>{release=()=>resolve(fn());});}};
+ const x=mount(s,{locks});x.click('plus5');x.drain();const pending=x.click('save');
+ assert(x.p('save').disabled);assert.match(x.p('save-timing').textContent,/pendiente/i);assert.equal(s.data.get(hybridPilotSaveKey),before);
+ x.click('plus5');x.drain();release();await pending;
+ assert(!x.p('save').disabled);assert.match(x.p('storage').textContent,/Cambios sin guardar/);assert.match(x.p('save-timing').textContent,/fallido/);assert.equal(s.data.get(hybridPilotSaveKey),before);assert.equal(x.p('clock').dataset.minute,'110');
+});
+test('sin bloqueo nativo el guardado de interfaz rechaza sin perder cambios',async()=>{
+ const s=store(fixture(100)),before=s.data.get(hybridPilotSaveKey),x=mount(s,{locks:null});x.click('plus5');x.drain();await x.click('save');
+ assert.equal(s.data.get(hybridPilotSaveKey),before);assert.match(x.p('storage').textContent,/No se puede garantizar/);assert.match(x.p('storage').textContent,/Cambios sin guardar/);assert.match(x.p('save-timing').textContent,/fallido/);
 });
