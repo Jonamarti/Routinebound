@@ -80,6 +80,41 @@ try{
  await page.screenshot({path:'browser-results/'+label+'-conversation.png',fullPage:true});
  console.log('HYBRID_BROWSER_INTERACTION '+JSON.stringify({label,pausedMinute:paused,conversationMinutes:10,conversationSessions:1,reloadedMidEncounter:true}));
  await social.close();
+ // A fresh browser context has independent checkpoint bytes, but two actual
+ // tabs share the same origin. Hold the native writer lock to guarantee both
+ // Save buttons are queued before either can write.
+ const race=await browser.newContext(mobile?{...devices['Pixel 7']}:{viewport:{width:1280,height:900}});
+ const a=await race.newPage();page=a;a.on('pageerror',e=>errors.push(e.message));
+ const url='http://127.0.0.1:8080/hybrid-pilot.html',key='routinebound-hybrid-pilot-v1';
+ await a.goto(url);await a.selectOption('#p-size','4');await a.click('#p-start');
+ await a.waitForSelector('#p-clock[data-minute="0"]',{state:'visible'});
+ assert.equal(await a.evaluate(()=>typeof navigator.locks?.request),'function');
+ await a.evaluate(()=>localStorage.setItem('routinebound-minute-lab-v2','ordinary-sentinel'));
+ await a.click('#p-save');await a.waitForFunction(()=>document.getElementById('p-storage').textContent.includes('al día'));
+ const initial=await a.evaluate(k=>localStorage.getItem(k),key);
+ const b=await race.newPage();b.on('pageerror',e=>errors.push(e.message));await b.goto(url);
+ await b.waitForSelector('#p-clock[data-minute="0"]',{state:'visible'});
+ await Promise.all([a.click('#p-plus5'),b.click('#p-plus15')]);
+ await Promise.all([a.waitForSelector('#p-clock[data-minute="5"]',{state:'visible'}),b.waitForSelector('#p-clock[data-minute="15"]',{state:'visible'})]);
+ // Store a test-only release function in this page, not the application.
+ await a.evaluate(k=>new Promise((resolve,reject)=>{
+  navigator.locks.request(k,()=>new Promise(release=>{window.__qaReleaseSaveLock=release;resolve();})).catch(reject);
+ }),key);
+ try{
+  await Promise.all([a.click('#p-save'),b.click('#p-save')]);
+  await Promise.all([a,b].map(p=>p.waitForFunction(()=>document.getElementById('p-save').disabled&&document.getElementById('p-save-timing').textContent.includes('pendiente'))));
+  assert.equal(await a.evaluate(k=>localStorage.getItem(k),key),initial);
+ }finally{await a.evaluate(()=>{window.__qaReleaseSaveLock?.();delete window.__qaReleaseSaveLock;});}
+ await Promise.all([a,b].map(p=>p.waitForFunction(()=>!document.getElementById('p-save').disabled)));
+ const evidence=await Promise.all([a,b].map(p=>p.evaluate(()=>({minute:Number(document.getElementById('p-clock').dataset.minute),save:document.getElementById('p-save-timing').textContent,storage:document.getElementById('p-storage').textContent}))));
+ const winners=evidence.filter(x=>x.save.includes('confirmado')),losers=evidence.filter(x=>x.save.includes('fallido'));
+ assert.equal(winners.length,1);assert.equal(losers.length,1);assert.match(losers[0].storage,/Otra pestaña/);assert.match(losers[0].storage,/Cambios sin guardar/);
+ const fresh=await race.newPage();fresh.on('pageerror',e=>errors.push(e.message));await fresh.goto(url);
+ await fresh.waitForSelector('#p-clock[data-minute="'+winners[0].minute+'"]',{state:'visible'});
+ assert.equal(await fresh.evaluate(k=>JSON.parse(localStorage.getItem(k)).timeline.minute,key),winners[0].minute);
+ assert.equal(await fresh.evaluate(()=>localStorage.getItem('routinebound-minute-lab-v2')),'ordinary-sentinel');assert.deepEqual(errors,[]);
+ console.log('HYBRID_BROWSER_EXCLUSIVE_SAVE '+JSON.stringify({label,evidence,restored:winners[0].minute}));
+ await race.close();
 }catch(error){
  if(page&&!page.isClosed())await page.screenshot({path:'browser-results/'+label+'-failure.png',fullPage:true}).catch(()=>{});
  throw error;
