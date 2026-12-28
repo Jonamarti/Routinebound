@@ -352,6 +352,24 @@ test('retry does not replace a checkpoint committed by another tab while saving 
   assert.equal(x.get('plus1').disabled,true);
  }finally{x.dispose();}
 });
+test('a completed unsaved purchase survives in memory and offers recovery after a different tab wins',()=>{
+ const init=createMinuteGame({profile:'basic',walking:true,place:'work',food:true,minute:420});
+ const started=executeMinuteCommand(init,{type:'activity.start',id:'domestic.buy',quantities:{rice:2,vegetables:2}});assert.ok(started.ok);
+ let fail=true;const x=session({state:started.state,failWrite:()=>fail});
+ try{
+  assert.equal(x.get('recovery-save').hidden,true);
+  x.click('finish');x.drain();const after=x.state();
+  assert.equal(after.timeline.minute,440);assert.equal(after.moneyCents,'44560');
+  assert.equal(x.get('recovery-save').hidden,false);
+  const external=executeMinuteCommand(started.state,{type:'routine.advance',minutes:1});
+  assert.ok(external.ok);const raw=JSON.stringify(external.state);x.data.set(minuteSaveKey,raw);
+  fail=false;x.click('retry-save');
+  assert.equal(x.data.get(minuteSaveKey),raw);assert.deepEqual(x.state(),after);
+  assert.equal(x.get('retry-save').hidden,true);assert.equal(x.get('plus1').disabled,true);
+  assert.equal(x.get('recovery-save').hidden,false);assert.equal(x.get('recovery-save').disabled,false);
+  assert.match(x.get('storage-warning').textContent,/descarga una copia antes de recargar/);
+ }finally{x.dispose();}
+});
 test('routine editor saves valid blocks but cannot change a currently running activity',()=>{
  const x=session({state:createMinuteGame({food:false})});
  try{

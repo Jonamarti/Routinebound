@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Routinebound · Recuperar partida</title><link rel="stylesheet" href="style.css"></head>
+<body><main><section class="panel"><h1>Recuperar copia de una partida</h1>
+<p>Importa el archivo JSON descargado de una partida granular. Cada importación crea una partida independiente; no reemplaza la partida habitual ni las copias anteriores.</p>
+<p>El archivo permanece en tu dispositivo. Si falta espacio local, conserva el archivo y vuelve a intentarlo después.</p>
+<label for="recovery-file">Archivo de recuperación JSON</label><input id="recovery-file" type="file" accept=".json,application/json">
+<p id="recovery-preview" role="status" aria-live="polite"></p>
+<button id="recovery-import" type="button" disabled>Importar como partida independiente</button>
+<p id="recovery-status" role="alert"></p>
+<h2>Partidas recuperadas</h2><ul id="recovery-list"></ul><p><a href="minute.html">Volver a la partida habitual</a></p>
+</section></main><script type="module" src="minute-recovery-entry.mjs"></script></body></html>
