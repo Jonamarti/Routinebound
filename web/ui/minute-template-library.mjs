@@ -1,7 +1,7 @@
 import {createMinuteTemplateLibrary,minuteTemplateJSONLimit,routineTemplateDescriptionLimit,routineTemplateGoalLimit,routineTemplateMaxGoals} from '../application/routine-templates.mjs';
 import {dayNames} from '../domain/routines.mjs';
 
-export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication,previewSchedule,commitSchedule,templatePrefix}){
+export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCapture,activityLabel=id=>id,previewApplication,commitApplication,previewSchedule,commitSchedule,templatePrefix,withTemplateMutation}){
  const form=doc.getElementById('m-template-form');
  if(!form)return; // Existing embedding/test harnesses may omit the panel.
  const name=doc.getElementById('m-template-name'),list=doc.getElementById('m-template-list');
@@ -23,8 +23,32 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
  const download=doc.getElementById('m-template-download');
  const canTransfer=Boolean(transfer&&importForm&&importText&&importFile&&readFile&&exportText&&download);
  status.tabIndex=-1;
- let editorOpen=false;
+ let editorOpen=false,mutationPending=false;
+ function runMutation(operation,success,failure){
+  if(mutationPending)return;
+  if(!withTemplateMutation){
+   try{success(operation());}catch(error){failure(error);}
+   return;
+  }
+  mutationPending=true;
+  const controls=[form,list,importForm].filter(Boolean).flatMap(root=>Array.from(root.querySelectorAll('button,input,textarea,select')));
+  const previous=controls.map(control=>control.disabled);
+  for(const control of controls)control.disabled=true;
+  status.textContent='Esperando disponibilidad de la biblioteca…';
+  function finish(){mutationPending=false;controls.forEach((control,i)=>{control.disabled=previous[i];});}
+  return Promise.resolve().then(()=>withTemplateMutation(operation)).then(value=>{
+   finish();success(value);
+  },error=>{
+   finish();failure(error);
+  });
+ }
+ function mutationError(error,fallback){
+  return error?.message==='TEMPLATE_LOCK_UNAVAILABLE'
+   ?'No se puede garantizar la edición entre pestañas en este navegador. La plantilla anterior se ha conservado.'
+   :fallback;
+ }
  function canChangeList(){
+  if(mutationPending)return false;
   if(!editorOpen)return true;
   status.textContent='Guarda o cancela la edición abierta antes de cambiar otra plantilla.';
   return false;
@@ -32,15 +56,14 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
  function duplicate(item){
   if(!canChangeList())return;
   const copyName='Copia de '+item.name.slice(0,71).replace(/[\uD800-\uDBFF]$/,'').trimEnd();
-  try{
-   const copy=library.duplicate(item,copyName);
+  return runMutation(()=>library.duplicate(item,copyName),copy=>{
    status.textContent='Copia creada.'+render(copy.id);
-  }catch(error){
+  },error=>{
    status.textContent=error?.message==='TEMPLATE_SOURCE_CHANGED'
     ? 'La plantilla ha cambiado o ya no está disponible.'+render()
-    : 'No se ha podido duplicar la plantilla. No se han cambiado la partida ni las copias anteriores.';
+    : mutationError(error,'No se ha podido duplicar la plantilla. No se han cambiado la partida ni las copias anteriores.');
    status.focus();
-  }
+  });
  }
  function openRename(row,item){
   if(!canChangeList())return;
@@ -52,23 +75,23 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   const save=doc.createElement('button');save.type='submit';save.textContent='Guardar nombre';
   const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
   editor.append(label,' ',save,' ',cancel);
-  cancel.onclick=()=>{status.textContent='Renombrado cancelado.'+render(item.id);};
+  cancel.onclick=()=>{if(mutationPending)return;status.textContent='Renombrado cancelado.'+render(item.id);};
   editor.onsubmit=event=>{
    event.preventDefault();
-   try{
-    library.rename(item,input.value);
+   const submitted=input.value;
+   return runMutation(()=>library.rename(item,submitted),()=>{
     status.textContent='Nombre guardado.'+render(item.id);
-   }catch(error){
+   },error=>{
     if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
      status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();
      status.focus();
     }else{
      status.textContent=error?.message==='INVALID_TEMPLATE'
       ?'Escribe un nombre de hasta 80 caracteres.'
-      :'No se ha podido guardar el nombre. No se han cambiado la partida ni las copias anteriores.';
+      :mutationError(error,'No se ha podido guardar el nombre. No se han cambiado la partida ni las copias anteriores.');
      input.focus();
     }
-   }
+   });
   };
   row.replaceChildren(editor);input.focus();
  }
@@ -80,21 +103,20 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   const confirm=doc.createElement('button');confirm.type='button';confirm.textContent='Eliminar definitivamente';
   confirm.setAttribute('aria-label','Eliminar definitivamente «'+item.name+'»');
   const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
-  cancel.onclick=()=>{status.textContent='Eliminación cancelada.'+render(item.id);};
+  cancel.onclick=()=>{if(mutationPending)return;status.textContent='Eliminación cancelada.'+render(item.id);};
   confirm.onclick=()=>{
-   try{
-    library.remove(item);
+   return runMutation(()=>library.remove(item),()=>{
     status.textContent='Plantilla eliminada.'+render();
     status.focus();
-   }catch(error){
+   },error=>{
     if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
      status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();
      status.focus();
     }else{
-     status.textContent='No se ha podido eliminar la plantilla. No se han cambiado la partida ni las otras copias.';
+     status.textContent=mutationError(error,'No se ha podido eliminar la plantilla. No se han cambiado la partida ni las otras copias.');
      cancel.focus();
     }
-   }
+   });
   };
   row.replaceChildren(message,confirm,' ',cancel);cancel.focus();
  }
@@ -132,23 +154,23 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
    if(Object.hasOwn(catalog,id))draft[d][h]=id;
    refresh();
   };
-  cancel.onclick=()=>{status.textContent='Edición cancelada.'+render(item.id);};
+  cancel.onclick=()=>{if(mutationPending)return;status.textContent='Edición cancelada.'+render(item.id);};
   editor.onsubmit=event=>{
    event.preventDefault();
-   try{
-    library.replaceWeek(item,draft);
+   const submitted=draft.map(day=>[...day]);
+   return runMutation(()=>library.replaceWeek(item,submitted),()=>{
     status.textContent='Semana guardada.'+render(item.id);
-   }catch(error){
+   },error=>{
     if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
      status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();
      status.focus();
     }else{
      status.textContent=error?.message==='INVALID_TEMPLATE'
       ?'La semana contiene bloques no válidos.'
-      :'No se ha podido guardar la semana. No se han cambiado la partida ni las otras copias.';
+      :mutationError(error,'No se ha podido guardar la semana. No se han cambiado la partida ni las otras copias.');
      action.select.focus();
     }
-   }
+   });
   };
   editor.append(heading,day.label,' ',hour.label,' ',action.label,summary,save,' ',cancel);
   row.replaceChildren(editor);refresh();day.select.focus();
@@ -168,20 +190,20 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
   const hint=doc.createElement('p');hint.textContent=invalidMetadata+' Son notas de planificación; no se ejecutan automáticamente.';
   const save=doc.createElement('button');save.type='submit';save.textContent='Guardar detalles';
   const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancelar';
-  cancel.onclick=()=>{status.textContent='Edición de detalles cancelada.'+render(item.id);};
+  cancel.onclick=()=>{if(mutationPending)return;status.textContent='Edición de detalles cancelada.'+render(item.id);};
   editor.onsubmit=event=>{
    event.preventDefault();
-   try{
-    library.replaceMetadata(item,metadataFrom(description,goals));
+   const submitted=metadataFrom(description,goals);
+   return runMutation(()=>library.replaceMetadata(item,submitted),()=>{
     status.textContent=(item.version===1?'Plantilla actualizada al formato 2.':'Detalles guardados.')+render(item.id);
-   }catch(error){
+   },error=>{
     if(error?.message==='TEMPLATE_SOURCE_CHANGED'){
      status.textContent='La plantilla ha cambiado o ya no está disponible.'+render();status.focus();
     }else{
-     status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:'No se han podido guardar los detalles. La plantilla anterior se ha conservado.';
+     status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:mutationError(error,'No se han podido guardar los detalles. La plantilla anterior se ha conservado.');
      description.focus();
     }
-   }
+   });
   };
   editor.append(heading,descriptionLabel,goalsLabel,hint,save,' ',cancel);
   row.replaceChildren(editor);description.focus();
@@ -268,18 +290,18 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
    event.preventDefault();
    if(!canChangeList())return;
    readEpoch++;
-   try{
-    const copy=library.importJSON(importText.value);
+   const submitted=importText.value;
+   return runMutation(()=>library.importJSON(submitted),copy=>{
     importText.value='';importFile.value='';
     status.textContent='Plantilla importada como copia nueva.'+render(copy.id);
-   }catch(error){
+   },error=>{
     status.textContent=error?.message==='UNSUPPORTED_TEMPLATE_VERSION'
      ?'Versión de plantilla no compatible. El JSON se ha conservado.'
      :error?.message==='INVALID_TEMPLATE_JSON'
       ?'JSON de plantilla no válido o demasiado grande. Revisa el formato y los bloques.'
-      :'No se ha podido importar. El JSON y las copias anteriores se han conservado.';
+      :mutationError(error,'No se ha podido importar. El JSON y las copias anteriores se han conservado.');
     importText.focus();
-   }
+   });
   };
  }
  function render(focusId){
@@ -351,12 +373,15 @@ export function mountMinuteTemplateLibrary({doc,storage,catalog,getWeek,canCaptu
    status.textContent='La partida no está disponible para copiar su rutina.';
    return;
   }
-  try{
-   library.capture(name.value,getWeek(),metadataFrom(captureDescription,captureGoals));
+  function failure(error){
+   status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:error?.message==='INVALID_TEMPLATE'?'Escribe un nombre de hasta 80 caracteres.':mutationError(error,'No se ha podido guardar la plantilla. No se han cambiado la partida ni las copias anteriores.');
+  }
+  const submittedName=name.value,submittedMetadata=metadataFrom(captureDescription,captureGoals);
+  let submittedWeek;
+  try{submittedWeek=withTemplateMutation?structuredClone(getWeek()):getWeek();}catch(error){failure(error);return;}
+  return runMutation(()=>library.capture(submittedName,submittedWeek,submittedMetadata),()=>{
    name.value='';if(captureDescription)captureDescription.value='';if(captureGoals)captureGoals.value='';
    status.textContent='Plantilla guardada.'+render();
-  }catch(error){
-   status.textContent=error?.message==='INVALID_TEMPLATE_METADATA'?invalidMetadata:error?.message==='INVALID_TEMPLATE'?'Escribe un nombre de hasta 80 caracteres.':'No se ha podido guardar la plantilla. No se han cambiado la partida ni las copias anteriores.';
-  }
+  },failure);
  };
 }
