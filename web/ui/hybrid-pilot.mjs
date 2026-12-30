@@ -187,7 +187,14 @@ export function mountHybridPilot({doc=globalThis.document,win=globalThis}={}){
    if(result.ok)$('routine-schedule-note').focus();else status.focus();
   }catch(e){status.textContent=routineError(e.code??'PILOT_ROUTINE_PREVIEW_FAILED').message;status.focus();}
  };
- mountMinuteTemplateLibrary({doc,storage,templatePrefix:hybridPilotTemplatePrefix,catalog:minuteDurations,
+ // Templates are shared independently of the explicit world checkpoint.
+ // A short namespace lease serializes selection checks and mutations, including new copies.
+ const withTemplateMutation=operation=>{
+  let locks;try{locks=win.navigator?.locks;}catch{}
+  if(typeof locks?.request!=='function')throw Error('TEMPLATE_LOCK_UNAVAILABLE');
+  return locks.request(hybridPilotTemplatePrefix+'writer',operation);
+ };
+ mountMinuteTemplateLibrary({doc,storage,templatePrefix:hybridPilotTemplatePrefix,catalog:minuteDurations,withTemplateMutation,
   activityLabel:id=>minuteActivities[id].label,getWeek:()=>session.view().observation.player.week,
   canCapture:()=>!routineAvailability(),previewApplication:previewRoutine,previewSchedule:previewRoutine,
   commitApplication:commitRoutine,commitSchedule:commitRoutine});

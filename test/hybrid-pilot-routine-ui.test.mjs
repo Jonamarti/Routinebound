@@ -46,6 +46,13 @@ function mount(s,{confirm=()=>true,locks={request:async(_name,fn)=>fn()}}={}){
   replaceChildren(...nodes){this.children=nodes;}
   setAttribute(k,v){this.attributes[k]=v;}
   focus(){focused=this;}
+  querySelectorAll(selector){
+   const tags=selector.split(',');
+   const result=[];
+   function visit(node){if(!(node instanceof Element))return;if(tags.includes(node.tagName))result.push(node);for(const child of node.children)visit(child);}
+   for(const child of this.children)visit(child);
+   return result;
+  }
  }
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element(id)]));
  for(const [id,n] of Object.entries({plus1:1,plus5:5,plus15:15,hour:60,day:1440}))nodes['p-'+id].dataset.advance=String(n);
@@ -60,7 +67,7 @@ function mount(s,{confirm=()=>true,locks={request:async(_name,fn)=>fn()}}={}){
  function open(schedule=false){const row=rowButton(schedule?'Programar próximo lunes':'Aplicar ahora');
   return {row,confirm:row.children.find(x=>x.textContent===(schedule?'Confirmar programación':'Confirmar aplicación')),
    cancel:row.children.find(x=>x.textContent==='Cancelar')};}
- function submit(form){let prevented=false;form.onsubmit({preventDefault(){prevented=true;}});assert(prevented);}
+ function submit(form){let prevented=false;const result=form.onsubmit({preventDefault(){prevented=true;}});assert(prevented);return result;}
  function drain(){let budget=500;while(queue.size){assert(budget-->0,'timer loop');const [id,fn]=queue.entries().next().value;queue.delete(id);fn();}}
  return {p,m,click,rowButton,open,submit,drain,focused:()=>focused};
 }
@@ -154,8 +161,8 @@ test('changed template and running or intervening advance cannot silently confir
  assert.deepEqual(s.data,original);assert.equal(s.writes.length,0);
  assert(y.p('routine-schedule-cancel').hidden);assertOrdinary(s);
 });
-test('mounted library capture and transfer only write experimental template keys',()=>{
- const s=store(),x=mount(s);x.m('template-name').value='Capturada';x.submit(x.m('template-form'));
+test('mounted library capture and transfer only write experimental template keys',async()=>{
+ const s=store(),x=mount(s);x.m('template-name').value='Capturada';await x.submit(x.m('template-form'));
  assert.equal(x.m('template-list').children.length,2);
  const captureKey=s.writes[0];assert(captureKey.startsWith(hybridPilotTemplatePrefix));
  assert.deepEqual(JSON.parse(s.data.get(captureKey)).week,weekOf('rest'));
@@ -163,7 +170,7 @@ test('mounted library capture and transfer only write experimental template keys
  const portable=JSON.parse(x.m('template-export-text').value);assert.equal(portable.name,'Capturada');
  assert.deepEqual(portable.week,weekOf('rest'));
  x.m('template-import-text').value=JSON.stringify({...portable,name:'Importada'});
- x.submit(x.m('template-import-form'));assert.equal(x.m('template-list').children.length,3);
+ await x.submit(x.m('template-import-form'));assert.equal(x.m('template-list').children.length,3);
  assert(s.writes.every(k=>k.startsWith(hybridPilotTemplatePrefix)));
  assert.equal(saved(s).timeline.minute,8635);assert.deepEqual(saved(s).week,weekOf('rest'));assertOrdinary(s);
 });
@@ -212,4 +219,30 @@ test('guardado pendiente en interfaz no anuncia éxito ni escribe si el juego ca
 test('sin bloqueo nativo el guardado de interfaz rechaza sin perder cambios',async()=>{
  const s=store(fixture(100)),before=s.data.get(hybridPilotSaveKey),x=mount(s,{locks:null});x.click('plus5');x.drain();await x.click('save');
  assert.equal(s.data.get(hybridPilotSaveKey),before);assert.match(x.p('storage').textContent,/No se puede garantizar/);assert.match(x.p('storage').textContent,/Cambios sin guardar/);assert.match(x.p('save-timing').textContent,/fallido/);
+});
+
+test('template mutations wait on a separate namespace lock and reject a stale selected copy',async()=>{
+ const s=store(),before=s.data.get(hybridPilotSaveKey);let release,requests=0;
+ const locks={request(name,fn){assert.equal(name,hybridPilotTemplatePrefix+'writer');requests++;return new Promise((resolve,reject)=>{release=()=>{try{resolve(fn());}catch(error){reject(error);}};});}};
+ const x=mount(s,{locks});const row=x.rowButton('Renombrar'),editor=row.children[0];
+ const input=editor.children[0].children.find(node=>node.tagName==='input');
+ const save=editor.children.find(node=>node.textContent==='Guardar nombre');
+ const cancel=editor.children.find(node=>node.textContent==='Cancelar');
+ input.value='No debe sobrescribir';const pending=x.submit(editor);await Promise.resolve();
+ assert.equal(requests,1);assert(save.disabled&&cancel.disabled&&input.disabled);
+ assert.match(x.m('template-status').textContent,/Esperando/);
+ x.submit(editor);cancel.onclick();assert.equal(requests,1);assert.equal(s.writes.length,0);
+ const updated=JSON.stringify({...sample,name:'Gana otra pestaña'});s.data.set(key,updated);
+ release();await pending;
+ assert.equal(s.data.get(key),updated);assert.equal(s.data.get(hybridPilotSaveKey),before);
+ assert.match(x.m('template-status').textContent,/ha cambiado/);assert.equal(s.writes.length,0);
+ assertOrdinary(s);
+});
+test('template edits refuse when native lock is unavailable but export remains read-only',async()=>{
+ const s=store(),before=new Map(s.data),x=mount(s,{locks:null});
+ x.m('template-name').value='No guardar';await x.submit(x.m('template-form'));
+ assert.match(x.m('template-status').textContent,/No se puede garantizar/);
+ assert.equal(x.m('template-name').value,'No guardar');assert.deepEqual(s.data,before);
+ x.rowButton('Exportar JSON');assert.equal(JSON.parse(x.m('template-export-text').value).name,sample.name);
+ assert.deepEqual(s.data,before);assert.equal(s.writes.length,0);assertOrdinary(s);
 });
