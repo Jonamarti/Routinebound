@@ -173,3 +173,48 @@ test('explicit precommit fallback and handoff retire the owner only on success',
  assert.throws(()=>next.handoffCanonical(),{code:'HYBRID_OWNER_RETIRED'});
  assert(run(canonical,{type:'routine.advance',minutes:1}).ok);
 });
+
+test('a bus trip keeps its paid boarding boundary and exact position after hybrid restore',()=>{
+ const l=makeLab(fixture({place:'home',minute:345,id:'rest',profile:'learning'}));
+ const ride={type:'activity.start',id:'travel',destination:'park',mode:'bus'};
+ const trip=exec(l,ride).state;
+ assert.equal(trip.timeline.activity.route.arrivalMinute,374);
+ const ten={type:'advance',minutes:15};
+ const waited=exec(l,ten);
+ assert.equal(waited.state.timeline.minute,360);
+ assert.equal(waited.state.timeline.activity.transitFarePaid,false);
+ assert.equal(waited.state.moneyCents,'45000');
+ assert.deepEqual(waited.receipts,[]);
+ const before=reopen(l);normalize(l);
+ const one={type:'advance',minutes:1};
+ const canonicalBoard=run(loadMinuteGame(before.saveCanonical()),one);
+ const loadedBoard=exec(before,one), continuousBoard=exec(l,one);
+ assert.deepEqual(loadedBoard.state,canonicalBoard.state);
+ assert.deepEqual(continuousBoard.state,loadedBoard.state);
+ assert.equal(loadedBoard.state.timeline.activity.transitFarePaid,true);
+ assert.equal(loadedBoard.state.moneyCents,'44850');
+ assert.deepEqual(loadedBoard.receipts,canonicalBoard.receipts);
+ assert.deepEqual(loadedBoard.receipts.filter(r=>r.reason==='transport.fare').map(r=>[r.target,r.deltaCents]),[['L1','-150']]);
+ const after=reopen(before);normalize(before);normalize(l);
+ for(const owner of [after,before,l]){
+  const durable=checkpoint(owner);
+  const cancel=owner.execute({type:'activity.cancel'});
+  assert.equal(cancel.ok,false);assert.equal(cancel.code,'BUS_IN_MOTION');
+  assert.deepEqual(checkpoint(owner),durable);
+ }
+ const rest={type:'advance',minutes:13};
+ const canonicalArrival=run(loadMinuteGame(after.saveCanonical()),rest);
+ const arrived=exec(after,rest), withoutSecondReload=exec(before,rest), continuous=exec(l,rest);
+ assert.deepEqual(arrived.state,canonicalArrival.state);
+ assert.deepEqual(arrived.state,withoutSecondReload.state);
+ assert.deepEqual(arrived.state,continuous.state);
+ assert.equal(arrived.state.timeline.minute,374);
+ assert.equal(arrived.state.place,'park');
+ assert.deepEqual(arrived.state.mobility.position,{node:'park'});
+ assert.equal(arrived.state.moneyCents,'44850');
+ assert.equal(arrived.receipts.filter(r=>r.reason==='transport.fare').length,0);
+ assert.deepEqual(arrived.travelMeters,canonicalArrival.travelMeters);
+ assert.deepEqual(arrived.transitMinutes,canonicalArrival.transitMinutes);
+ assert.deepEqual(arrived.travelMeters,{walk:640,bike:0,car:0,bus:1280});
+ assert.deepEqual(arrived.transitMinutes,{walk:8,wait:0,ride:5});
+});
