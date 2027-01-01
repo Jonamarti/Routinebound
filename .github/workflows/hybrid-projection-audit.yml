@@ -1,0 +1,36 @@
+name: Hybrid projection audit
+on:
+  pull_request:
+    paths:
+      - 'web/domain/minute-needs.mjs'
+      - 'web/domain/compact-learning.mjs'
+      - 'test/compact-learning-projection.test.mjs'
+      - 'scripts/compare-hybrid-projection.mjs'
+      - '.github/workflows/hybrid-projection-audit.yml'
+permissions:
+  contents: read
+jobs:
+  projection-audit:
+    if: github.head_ref == 'perf/compact-learning-projection'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Compare exact indexed projection against PR base and replay seven days
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          baseline="$(mktemp -d "$RUNNER_TEMP/routinebound-projection-base.XXXXXX")"
+          rmdir "$baseline"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          trap 'git worktree remove --force "$baseline"' EXIT
+          test "$(git -C "$baseline" rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/compare-hybrid-projection.mjs --base="$baseline" --npcs=100 --pairs=5 --repeats=3 --days=7

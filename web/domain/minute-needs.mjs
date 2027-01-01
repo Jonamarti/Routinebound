@@ -83,6 +83,22 @@ function advanceConstantNeeds(next,rate,id,minutes){
  }
  for(const k of keys)next[k]=at(k,minutes);
 }
+// Reusable pre-completion physiology projection for compact learning.
+// The anchor and effects are private copies of validated ordinary needs
+// and scalar rates. Every query starts at that same anchor: no cumulative
+// rounding, no second clock, completion effect, drink or published state.
+// The caller owns validation of its absolute activity/time boundaries.
+export function createContinuousNeedsProjection(state,id,activity){
+ validateMinuteNeeds(state);
+ const {continuous}=minuteNeedEffects(id,activity),anchor={...state};
+ return elapsed=>{
+  requireValue(Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=MINUTES_PER_WEEK,'INVALID_NEED_SLICE');
+  const next={...anchor};
+  if(elapsed>1)advanceConstantNeeds(next,continuous,id,elapsed);
+  else if(elapsed===1)applyNeedMinute(next,continuous,{}, {},id);
+  return next;
+ };
+}
 // The timeline provides one fresh elapsed slice. It is the caller's
 // responsibility to commit the timeline and these effects atomically, never
 // replay a committed slice. No clock is stored in this needs component.
